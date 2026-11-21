@@ -211,6 +211,12 @@ delete sit in a «إيقاف وحذف» box at the bottom; a green message confi
 next step; «؟» hints and the «المساعدة» page explain the words. Option types and values that
 nothing uses can now be deleted. Text is 18 px; label bars are sized in whole printer dots.
 
+**Till printer (2026-11-21):** the shop's receipt printer is an Xprinter XP-T80Q (80 mm, USB) — the
+receipt's size already. `/cashier-setup.bat` (linked from «المساعدة») makes a desktop shortcut that
+opens the till in its own Chrome profile with `--kiosk-printing`, so receipts print with no dialog,
+and turns off Chrome's header and footer. **Not yet tried on the cashier PC.** The label printer is
+an Xprinter XP-480B (USB + Bluetooth).
+
 **Practice mode:** `pnpm dev:practice` runs the app on a separate `althobe_practice` database with a
 yellow «وضع التدريب» banner — for learning the scanner and printer without touching real stock.
 

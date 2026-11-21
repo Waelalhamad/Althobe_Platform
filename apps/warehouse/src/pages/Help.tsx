@@ -42,6 +42,43 @@ export function HelpPage() {
         </p>
       </Card>
 
+      <Card className="mb-6">
+        <h2 className="mb-2 text-lg font-bold">الكاشير وطابعة الفواتير</h2>
+        <h3 className="font-bold">كل يوم</h3>
+        <ol className="mb-3 list-inside list-decimal space-y-1">
+          <li>شغّل الطابعة، وافتح «Althobe Cashier» من سطح المكتب.</li>
+          <li>امسح القطع واختر طريقة الدفع: تُطبع الفاتورة وحدها، ويفرغ الكاشير للزبون التالي.</li>
+          <li>
+            لم تُطبع؟ تأكد أن الطابعة مشغّلة وفيها ورق، ثم «آخر فاتورة» ← «طباعة مرة أخرى». الفواتير
+            الأقدم من «فواتير الوردية».
+          </li>
+          <li>انتهى الورق؟ افتح الغطاء، ضع رولاً 80 ملم كما في الرسم داخله، أخرج طرفه وأغلق.</li>
+        </ol>
+        <h3 className="font-bold">تجهيز جهاز الكاشير — مرة واحدة</h3>
+        <ol className="list-inside list-decimal space-y-1">
+          <li>
+            صِل الطابعة XP-T80Q بالـUSB، ونزّل تعريف ويندوز من xprinter.net، واجعلها «الطابعة
+            الافتراضية».
+          </li>
+          <li>
+            على جهاز الكاشير شغّل{' '}
+            <a className="text-brand underline" href="/cashier-setup.bat" download>
+              ملف التجهيز
+            </a>{' '}
+            (إن حذّر ويندوز: «مزيد من المعلومات» ← «تشغيل على أي حال»). يضع على سطح المكتب «Althobe
+            Cashier» الذي يطبع دون نافذة الطباعة.
+          </li>
+          <li>افتحه وسجّل دخولك مرة واحدة، ثم جرّب بيعاً وتأكد من الورقة.</li>
+        </ol>
+        <p className="mt-2 text-sm text-ink-muted">
+          دون الملف: اختصار على سطح المكتب يفتح
+          <span dir="ltr" className="mx-1 font-mono text-xs">
+            chrome.exe --kiosk-printing --user-data-dir=%LocalAppData%\AlthobeCashier
+            --app=https://system.arabthob.com/pos
+          </span>
+        </p>
+      </Card>
+
       <h2 className="mb-3 text-lg font-bold">الكلمات</h2>
       <div className="mb-6 grid gap-3 md:grid-cols-2">
         {Object.values(TERMS).map((t) => (
