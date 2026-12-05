@@ -334,6 +334,13 @@ export function ScanSessionPage() {
         </div>
       )}
 
+      {session.status === 'COMMITTED' && session.kind === 'TRANSFER' && (
+        <div className="mb-4">
+          <Link to="/sessions/$sessionId/waybill" params={{ sessionId: session.id }}>
+            <Button size="lg">🖨 اطبع البوليصة</Button>
+          </Link>
+        </div>
+      )}
       {session.status === 'COMMITTED' && (
         <div className="mb-4">
           <Alert tone="ok">

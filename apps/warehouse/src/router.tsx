@@ -40,6 +40,7 @@ import { PartiesPage, PartyPage } from './pages/Parties';
 import { EmployeePage, PayrollPage, PayrollRunPage } from './pages/Payroll';
 import { LoyaltySettingsPage, MemberPage, MembersPage } from './pages/Members';
 import { PosPage } from './pages/Pos';
+import { WaybillPage } from './pages/Waybill';
 import { PosShiftPage, PosShiftsPage } from './pages/PosShifts';
 import { ReceiptPage } from './pages/Receipt';
 import { meQuery } from './queries';
@@ -130,6 +131,11 @@ const routes = [
     getParentRoute: () => appRoute,
     path: '/sessions/$sessionId',
     component: ScanSessionPage,
+  }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/sessions/$sessionId/waybill',
+    component: WaybillPage,
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/stocktakes', component: StocktakesPage }),
   createRoute({

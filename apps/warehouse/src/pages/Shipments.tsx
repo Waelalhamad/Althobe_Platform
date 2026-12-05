@@ -111,13 +111,22 @@ function ShipmentCard({ shipment: s }: { shipment: Shipment }) {
           </li>
         ))}
       </ul>
-      <Link
-        to="/sessions/$sessionId"
-        params={{ sessionId: s.sendSessionId }}
-        className="text-sm font-medium text-brand underline"
-      >
-        تفاصيل الإرسال
-      </Link>
+      <div className="flex flex-wrap gap-4">
+        <Link
+          to="/sessions/$sessionId"
+          params={{ sessionId: s.sendSessionId }}
+          className="text-sm font-medium text-brand underline"
+        >
+          تفاصيل الإرسال
+        </Link>
+        <Link
+          to="/sessions/$sessionId/waybill"
+          params={{ sessionId: s.sendSessionId }}
+          className="text-sm font-medium text-brand underline"
+        >
+          🖨 البوليصة
+        </Link>
+      </div>
       {receive.isError && <Alert>{errorText(receive.error)}</Alert>}
     </Card>
   );

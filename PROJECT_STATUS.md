@@ -237,6 +237,23 @@ nothing uses can now be deleted. Text is 18 px; label bars are sized in whole pr
   - Both run by themselves every few hours, and both are set on «العضوية والنقاط».
 - **Later:** member offers, and membership in Libya (once Libya has a till).
 
+**Waybill (2026-12-05):**
+
+- Every confirmed transfer prints «🖨 اطبع البوليصة»: a 100 × 150 mm thermal label that travels
+  with the goods.
+  - A transfer inside a branch is `TR-…`, from its id.
+  - A shipment between branches is `SH-n`, «بوليصة شحن دولي بين الفروع».
+- **On the label:**
+  - the number, the date and a QR code (a shipment's opens «الشحنات» to receive it);
+  - from → to, with the branch;
+  - the number of boxes, typed before printing;
+  - every piece with its size, barcode and quantity, and the totals;
+  - two signatures, sender and receiver.
+- No prices and no driver details. A long list runs on to further labels, with the header
+  repeated.
+- It is also on each shipment in «الشحنات». Frontend only (`pages/Waybill.tsx`).
+- **Test:** `e2e/waybill.spec.ts`.
+
 **Till printer (2026-11-21):** the shop's receipt printer is an Xprinter XP-T80Q (80 mm, USB) — the
 receipt's size already. `/cashier-setup.bat` (linked from «المساعدة») makes a desktop shortcut that
 opens the till in its own Chrome profile with `--kiosk-printing`, so receipts print with no dialog,
