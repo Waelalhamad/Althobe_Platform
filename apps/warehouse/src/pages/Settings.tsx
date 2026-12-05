@@ -78,6 +78,29 @@ export function SettingsPage() {
         ))}
       </div>
       <Card className="mt-6 max-w-3xl">
+        <h2 className="mb-2 text-lg font-bold">خلفية سطح المكتب</h2>
+        <p className="mb-3 text-ink-muted">
+          خلفيتين بهوية الثوب العربي، بدقة 4K. نزّل وحدة ← كبسة يمين عليها ← «تعيين كخلفية لسطح
+          المكتب».
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[
+            ['/wallpapers/althobe-wallpaper-light.png', 'الفاتحة'],
+            ['/wallpapers/althobe-wallpaper-red.png', 'الحمرا'],
+          ].map(([src, name]) => (
+            <a key={src} href={src} download className="block text-center text-brand underline">
+              <img
+                src={src}
+                alt={`الخلفية ${name}`}
+                className="mb-1 w-full rounded-lg border border-stone"
+                loading="lazy"
+              />
+              تنزيل الخلفية {name}
+            </a>
+          ))}
+        </div>
+      </Card>
+      <Card className="mt-6 max-w-3xl">
         <h2 className="mb-2 text-lg font-bold">السيستم كتطبيق على سطح المكتب</h2>
         <p className="mb-3 text-ink-muted">
           أيقونة الثوب العربي على سطح مكتب اللابتوب، بتفتح السيستم بنافذة لحاله متل أي برنامج.
