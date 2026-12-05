@@ -222,9 +222,15 @@ nothing uses can now be deleted. Text is 18 px; label bars are sized in whole pr
   worth 5 ¢, and at least 20 points to spend.
 - **The books:** the points are the store's debt in 2105, and what they cost goes to 5216.
 - **Tests:** 8 integration tests, 4 unit tests and 1 browser test.
-- **Not built yet:**
-  - the card template and printing on the Evolis printer (phase 2);
-  - points expiry, birthdays and Libya (phase 3).
+- **Phase 2, the card (2026-12-05):**
+  - Each member page shows both faces of the Kashkha card. The back carries the number as a QR
+    code and a barcode, and both scan.
+  - A photo can be added for the card. The faces can be downloaded.
+  - «🖨 اطبع الكرت» prints through a small agent on the PC beside the Evolis printer, set up once
+    with `install-card-agent.bat`.
+  - **Not yet tried on the real printer.** The name font (HSDream) is still missing, so the name
+    is in Somar Bold.
+- **Not built yet:** points expiry, birthdays and Libya (phase 3).
 
 **Till printer (2026-11-21):** the shop's receipt printer is an Xprinter XP-T80Q (80 mm, USB) — the
 receipt's size already. `/cashier-setup.bat` (linked from «المساعدة») makes a desktop shortcut that

@@ -1,11 +1,20 @@
 import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { writeAudit } from '../../shared/audit.js';
 import { inTransaction, type Db, type Queryable, type Tx } from '../../shared/db.js';
 import { NotFoundError, PermissionDeniedError } from '../../shared/errors.js';
 import { uuidv7 } from '../../shared/ids.js';
 import { assertPermission, PERMISSIONS, type ActorContext } from '../../shared/permissions.js';
 import { parse } from '../../shared/validation.js';
+import type { PhotoStorage } from '../../shared/storage.js';
 import type { AccountingService } from '../accounting/accounting.service.js';
+import {
+  ImageTooLargeError,
+  InvalidImageError,
+  MAX_IMAGE_BYTES,
+  PhotosDisabledError,
+  sniffImage,
+} from '../catalogue/photo.service.js';
 import { memberCode, memberNoOf, pointsEarned, pointsValue, refundShare } from './loyalty-money.js';
 import {
   MemberPhoneTakenError,
@@ -18,6 +27,7 @@ import {
 import {
   adjustPointsSchema,
   createMemberSchema,
+  memberPhotoSchema,
   membersQuerySchema,
   settingsSchema,
   updateMemberSchema,
@@ -25,7 +35,10 @@ import {
 
 export interface LoyaltyDeps {
   accounting: AccountingService;
+  storage: PhotoStorage | null;
 }
+
+const EXTENSION = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/png': 'png' } as const;
 
 export interface LoyaltySettingsView {
   enabled: boolean;
@@ -47,6 +60,8 @@ export interface MemberView {
   birthDate: string | null;
   notes: string | null;
   isActive: boolean;
+  /** A photo for the card (phase 2). */
+  hasPhoto: boolean;
   createdAt: Date;
   points: number;
   /** USD cents the points are worth now. */
@@ -152,6 +167,7 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
         birthDate: day(r.birthDate),
         notes: r.notes,
         isActive: r.isActive,
+        hasPhoto: r.photoKey !== null,
         createdAt: r.createdAt,
         points: balance,
         pointsValue: pointsValue(balance, settings.pointValueCents),
@@ -352,6 +368,55 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
       const row = no ? await db.member.findUnique({ where: { memberNo: no } }) : null;
       if (!row) throw new NotFoundError('member', code);
       return (await views(db, [row]))[0]!;
+    },
+
+    /** The photo printed on the card, shrunk by the browser like a product photo. */
+    async uploadPhoto(id: string, input: unknown, ctx: ActorContext): Promise<MemberView> {
+      assertPermission(ctx, PERMISSIONS.members.manage);
+      if (!deps.storage) throw new PhotosDisabledError();
+      const s3 = deps.storage;
+      const { image: base64 } = parse(memberPhotoSchema, input);
+      const image = Buffer.from(base64, 'base64');
+      const type = sniffImage(image);
+      if (!type) throw new InvalidImageError();
+      if (image.length > MAX_IMAGE_BYTES) {
+        throw new ImageTooLargeError(image.length, MAX_IMAGE_BYTES);
+      }
+      const member = await db.member.findUnique({ where: { id } });
+      if (!member) throw new NotFoundError('member', id);
+      // The key is made here, from ids — never from anything the client sent.
+      const key = `members/${id}/${randomUUID()}.${EXTENSION[type]}`;
+      await s3.put(key, image, type);
+      try {
+        await inTransaction(db, async (tx) => {
+          await tx.member.update({ where: { id }, data: { photoKey: key } });
+          await writeAudit(tx, {
+            actorId: ctx.userId,
+            action: 'loyalty.member.photo',
+            entityType: 'member',
+            entityId: id,
+            after: { bytes: image.length },
+          });
+        });
+      } catch (error) {
+        await s3.delete([key]).catch(() => undefined);
+        throw error;
+      }
+      if (member.photoKey) await s3.delete([member.photoKey]).catch(() => undefined);
+      return view(db, id);
+    },
+
+    /**
+     * The photo's bytes, sent from the app's own address: the card is drawn on a canvas, and an
+     * image from the S3 link would block exporting it.
+     */
+    async photo(id: string, ctx: ActorContext): Promise<{ body: Buffer; type: string }> {
+      assertCanRead(ctx);
+      if (!deps.storage) throw new PhotosDisabledError();
+      const member = await db.member.findUnique({ where: { id }, select: { photoKey: true } });
+      if (!member?.photoKey) throw new NotFoundError('member_photo', id);
+      const body = await deps.storage.get(member.photoKey);
+      return { body, type: sniffImage(body) ?? 'application/octet-stream' };
     },
 
     /** Points added or taken by hand, with a reason; the value posts at once. */

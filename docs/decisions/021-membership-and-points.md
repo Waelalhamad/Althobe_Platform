@@ -85,6 +85,33 @@ one. Owner's choices (2026-12-05):
   owner and the manager.
 - Spending points at the till is part of `retail.sell`.
 
+### The card and its printer (phase 2, 2026-12-05)
+
+- **Drawn in the browser** (`apps/warehouse/src/card.ts`): both faces on a canvas at exactly
+  1017 × 648 px, which is 85.6 × 54 mm at 300 dpi, one pixel per printer dot.
+  - It follows the design sent with the Evolis files, using Kashkha's logo, emblem and Sadu band
+    from the visual identity pack.
+  - Every fixed text lives in `CARD_TEXT`: changing the design changes this file only.
+  - The server renders nothing, and there is no headless Chrome on Railway.
+- **The number is on the back twice:** a QR code and a Code128 barcode, both from `bwip-js`,
+  which the label page already uses. Both were decoded from a rendered card (`zbarimg`) as
+  `KSH-000002`.
+- **The member's photo** is optional and stored in S3 under `members/`. The API serves the bytes
+  itself, because an S3 link would taint the canvas and block exporting the card.
+- **The name font:** HSDream, the design's face, is not in the app yet. The name is set in Somar
+  Bold until the font file and its licence arrive.
+- **The print agent** (`public/card-agent/card-agent.ps1`) is PowerShell, so nothing needs
+  installing on the Windows PC beside the printer.
+  - It listens on `localhost:9123` and answers only the system's address. Chrome's Private
+    Network Access header is set.
+  - `/print` needs a token that the PC makes once.
+  - A repeated `jobId` never prints twice, and every job is logged.
+  - It prints with the settings that worked in `print.ps1`.
+  - `install-card-agent.bat` downloads it, makes the token and starts it at every log-on. It
+    needs no administrator.
+- **Not yet tried on the real printer:** the `evocom -status` flag names are a best reading of
+  Evolis's names.
+
 ## Consequences
 
 - **The till scans a card like a piece:** `KSH…` opens the member.

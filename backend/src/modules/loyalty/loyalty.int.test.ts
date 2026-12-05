@@ -258,3 +258,33 @@ describe('points in the books (ADR-021)', () => {
     expect(await balance('5216')).toBe(700n);
   });
 });
+
+describe('the card photo (ADR-021, phase 2)', () => {
+  /** A 1×1 PNG. */
+  const PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  it('keeps one photo per member, served as bytes; refuses what is not an image or not allowed', async () => {
+    const m = await newMember();
+    expect(m.hasPhoto).toBe(false);
+    const withPhoto = await loyalty.uploadPhoto(m.id, { image: PNG }, clerk());
+    expect(withPhoto.hasPhoto).toBe(true);
+    const photo = await loyalty.photo(m.id, clerk());
+    expect(photo.type).toBe('image/png');
+    expect(photo.body.equals(Buffer.from(PNG, 'base64'))).toBe(true);
+
+    // A new photo replaces the old one in storage.
+    await loyalty.uploadPhoto(m.id, { image: PNG }, clerk());
+    expect(
+      [...t.storage.objects.keys()].filter((k) => k.startsWith(`members/${m.id}/`)),
+    ).toHaveLength(1);
+
+    await expect(
+      loyalty.uploadPhoto(m.id, { image: Buffer.from('not an image').toString('base64') }, clerk()),
+    ).rejects.toMatchObject({ code: 'INVALID_IMAGE' });
+    const keeper = actorWith(w.owner, [PERMISSIONS.inventory.view]);
+    await expect(loyalty.uploadPhoto(m.id, { image: PNG }, keeper)).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+  });
+});

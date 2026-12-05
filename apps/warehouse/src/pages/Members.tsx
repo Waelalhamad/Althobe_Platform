@@ -17,6 +17,7 @@ import { useState, type FormEvent } from 'react';
 import { api, type LoyaltyEntryKind, type LoyaltySettings, type Member } from '../api';
 import { errorText, formatMoney } from '../format';
 import { PAGES } from '../help';
+import { MemberCardSection } from './MemberCard';
 import { can, loyaltySettingsQuery, meQuery, memberQuery, membersQuery } from '../queries';
 
 // العضوية والنقاط (ADR-021): members of the store, their points, and the rules.
@@ -259,6 +260,8 @@ export function MemberPage() {
         </Card>
         {can(user, 'members.manage') && <EditMember member={m} />}
       </div>
+
+      <MemberCardSection member={m} canEdit={can(user, 'members.manage')} />
 
       {can(user, 'loyalty.settings') && <AdjustPoints memberId={m.id} />}
 

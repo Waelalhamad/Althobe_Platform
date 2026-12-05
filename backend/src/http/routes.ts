@@ -727,6 +727,19 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await loy.updateMember(request.params.id, request.body, actorOf(request)),
     }));
 
+    priv.post('/members/:id/photo', { bodyLimit: 5_000_000 }, async (request: Id) => ({
+      data: await loy.uploadPhoto(request.params.id, request.body, actorOf(request)),
+    }));
+
+    // The bytes, not a link to S3: the card is drawn on a canvas in the browser.
+    priv.get('/members/:id/photo', async (request: Id, reply) => {
+      const { body, type } = await loy.photo(request.params.id, actorOf(request));
+      return reply
+        .header('content-type', type)
+        .header('cache-control', 'private, max-age=300')
+        .send(body);
+    });
+
     priv.post('/members/:id/points', async (request: Id) => ({
       data: await loy.adjustPoints(request.params.id, request.body, actorOf(request)),
     }));

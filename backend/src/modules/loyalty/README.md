@@ -33,11 +33,14 @@ rules, every point earned and spent, and what the points are worth in the books.
   their shift. A new value or a hand adjustment posts at once.
 - **Points arithmetic** lives in `loyalty-money.ts`, in whole points and USD cents.
 
+- **The card photo** is optional, in S3 under `members/`. `photo()` returns the bytes rather
+  than a link, because the card is drawn on a canvas.
+
 ## Main Services
 
 ```
 getSettings  updateSettings  createMember  updateMember  listMembers  getMember
-findByCard  adjustPoints
+findByCard  adjustPoints  uploadPhoto  photo
 salePoints  recordSale  refundPoints  recordRefund  shiftPoints  membersByIds
 ```
 

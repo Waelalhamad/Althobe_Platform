@@ -79,6 +79,27 @@ export function HelpPage() {
         </p>
       </Card>
 
+      <Card className="mb-6">
+        <h2 className="mb-2 text-lg font-bold">كرت العضوية وطابعة الكروت</h2>
+        <ol className="list-inside list-decimal space-y-1">
+          <li>
+            على الكمبيوتر يلي جنب طابعة Evolis شغّل{' '}
+            <a className="text-brand underline" href="/card-agent/install-card-agent.bat" download>
+              ملف تجهيز طابعة الكروت
+            </a>{' '}
+            مرة وحدة. بيطلعلك «رمز الطابعة» وبينسخه لحاله.
+          </li>
+          <li>افتح صفحة أي عضو من نفس الكمبيوتر، والصق الرمز بخانة «رمز الطابعة» واحفظه.</li>
+          <li>
+            بصفحة العضو: «📷 صورة للكرت»، شوف الوجه والظهر، وبعدين «🖨 اطبع الكرت». كل كرت بيكلّف
+            ريبون وكرت، فتأكد من الاسم والصورة قبل.
+          </li>
+        </ol>
+        <p className="mt-2 text-sm text-ink-muted">
+          الكرت عليه رقم العضوية كباركود وكـ QR، والماسح بنقطة البيع بيقرا الاتنين.
+        </p>
+      </Card>
+
       <h2 className="mb-3 text-lg font-bold">الكلمات</h2>
       <div className="mb-6 grid gap-3 md:grid-cols-2">
         {Object.values(TERMS).map((t) => (

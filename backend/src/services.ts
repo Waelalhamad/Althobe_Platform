@@ -26,7 +26,7 @@ export function createServices(db: Db, options: { storage?: PhotoStorage | null 
   const accounting = createAccountingService(db, { inventory, locations, rates });
   const scanSessions = createScanSessionService(db, ledgerDeps);
   const parties = createPartiesService(db, { accounting, scanSessions });
-  const loyalty = createLoyaltyService(db, { accounting });
+  const loyalty = createLoyaltyService(db, { accounting, storage: options.storage ?? null });
 
   return {
     auth: createAuthService(db),

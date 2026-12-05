@@ -1326,6 +1326,8 @@ model Member {
   phone       String    @unique
   birthDate   DateTime? @map("birth_date") @db.Date
   notes       String?
+  // The card photo in S3 (members/…), optional.
+  photoKey    String?   @map("photo_key")
   branch      String    @default("SY") @db.Char(2)
   isActive    Boolean   @default(true) @map("is_active")
   createdById String    @map("created_by") @db.Uuid

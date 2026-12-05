@@ -348,6 +348,8 @@ export interface Member {
   birthDate: string | null;
   notes: string | null;
   isActive: boolean;
+  /** A photo for the card (phase 2). */
+  hasPhoto: boolean;
   createdAt: string;
   points: number;
   pointsValue: string;
@@ -1299,6 +1301,8 @@ export const api = {
       isActive: boolean;
     }>,
   ) => request<Member>('PATCH', `/members/${id}`, patch),
+  uploadMemberPhoto: async (id: string, image: string) =>
+    post<Member>(`/members/${id}/photo`, { image }),
   adjustPoints: async (id: string, input: { points: number; reason: string }) =>
     post<Member>(`/members/${id}/points`, input),
   refund: async (

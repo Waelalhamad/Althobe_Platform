@@ -14,6 +14,11 @@ export interface PhotoStorage {
   /** A link that works for at least `seconds`; anyone holding it can read the object until then. */
   signedUrl(key: string, seconds: number): Promise<string>;
   delete(keys: string[]): Promise<void>;
+  /**
+   * The bytes themselves, for images the app must draw on a canvas (the membership card,
+   * ADR-021): a cross-origin S3 link would taint the canvas and block exporting the card.
+   */
+  get(key: string): Promise<Buffer>;
 }
 
 const HOUR = 3_600_000;
@@ -60,6 +65,11 @@ export function createS3Storage(
       });
     },
 
+    async get(key) {
+      const res = await client.send(new GetObjectCommand({ Bucket, Key: prefix + key }));
+      return Buffer.from(await res.Body!.transformToByteArray());
+    },
+
     async delete(keys) {
       if (!keys.length) return;
       await client.send(
@@ -87,6 +97,10 @@ export function createMemoryStorage(): PhotoStorage & { objects: Map<string, Buf
     async delete(keys) {
       for (const key of keys) objects.delete(key);
       return Promise.resolve();
+    },
+    async get(key) {
+      const body = objects.get(key);
+      return body ? Promise.resolve(body) : Promise.reject(new Error(`No object ${key}`));
     },
   };
 }

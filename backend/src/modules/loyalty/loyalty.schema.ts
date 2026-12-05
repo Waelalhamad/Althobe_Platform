@@ -51,3 +51,11 @@ export const adjustPointsSchema = z.object({
     .refine((p) => Math.abs(p) <= 1_000_000, 'Too many points'),
   reason: z.string().trim().min(1).max(300),
 });
+
+/** The card photo, shrunk by the browser like a product photo (3 MB at most). */
+export const memberPhotoSchema = z.object({
+  image: z
+    .string()
+    .max(Math.ceil((3 * 1024 * 1024 * 4) / 3) + 4)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Expected base64'),
+});
