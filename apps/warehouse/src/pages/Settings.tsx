@@ -77,57 +77,6 @@ export function SettingsPage() {
           </Link>
         ))}
       </div>
-      <Card className="mt-6 max-w-3xl">
-        <h2 className="mb-2 text-lg font-bold">خلفية سطح المكتب</h2>
-        <p className="mb-3 text-ink-muted">
-          خلفيتين بهوية الثوب العربي، بدقة 4K. نزّل وحدة ← كبسة يمين عليها ← «تعيين كخلفية لسطح
-          المكتب».
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {[
-            ['/wallpapers/althobe-wallpaper-light.png', 'الفاتحة'],
-            ['/wallpapers/althobe-wallpaper-red.png', 'الحمرا'],
-          ].map(([src, name]) => (
-            <a key={src} href={src} download className="block text-center text-brand underline">
-              <img
-                src={src}
-                alt={`الخلفية ${name}`}
-                className="mb-1 w-full rounded-lg border border-stone"
-                loading="lazy"
-              />
-              تنزيل الخلفية {name}
-            </a>
-          ))}
-        </div>
-      </Card>
-      <Card className="mt-6 max-w-3xl">
-        <h2 className="mb-2 text-lg font-bold">السيستم كتطبيق على سطح المكتب</h2>
-        <p className="mb-3 text-ink-muted">
-          أيقونة الثوب العربي على سطح مكتب اللابتوب، بتفتح السيستم بنافذة لحاله متل أي برنامج.
-        </p>
-        <ol className="list-inside list-decimal space-y-1">
-          <li>
-            نزّل{' '}
-            <a className="text-brand underline" href="/icons/althobe-desktop.bat" download>
-              ملف أيقونة سطح المكتب
-            </a>{' '}
-            وشغّله مرة وحدة على اللابتوب (إذا حذّر ويندوز: «مزيد من المعلومات» ← «تشغيل على أي
-            حال»).
-          </li>
-          <li>
-            بتطلع أيقونة «الثوب العربي» على سطح المكتب. لتثبيتها بشريط المهام: افتحها، وكبسة يمين
-            على أيقونتها تحت ← «تثبيت على شريط المهام».
-          </li>
-        </ol>
-        <p className="mt-3 text-sm text-ink-muted">
-          أو من Chrome أو Edge: القائمة ⋮ ← «تثبيت الثوب العربي» (أو «التطبيقات» ← «تثبيت هذا الموقع
-          كتطبيق»). للأيقونة لحالها:{' '}
-          <a className="text-brand underline" href="/icons/althobe.ico" download>
-            althobe.ico
-          </a>
-          .
-        </p>
-      </Card>
     </>
   );
 }
