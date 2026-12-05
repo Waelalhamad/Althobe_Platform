@@ -230,7 +230,12 @@ nothing uses can now be deleted. Text is 18 px; label bars are sized in whole pr
     with `install-card-agent.bat`.
   - **Not yet tried on the real printer.** The name font (HSDream) is still missing, so the name
     is in Somar Bold.
-- **Not built yet:** points expiry, birthdays and Libya (phase 3).
+- **Phase 3 (2026-12-05):**
+  - Points expire 12 months after they were earned, first in first out. The member page warns
+    of what expires within 30 days.
+  - A member gets 100 points in the month of their birthday, once a year.
+  - Both run by themselves every few hours, and both are set on «العضوية والنقاط».
+- **Later:** member offers, and membership in Libya (once Libya has a till).
 
 **Till printer (2026-11-21):** the shop's receipt printer is an Xprinter XP-T80Q (80 mm, USB) — the
 receipt's size already. `/cashier-setup.bat` (linked from «المساعدة») makes a desktop shortcut that

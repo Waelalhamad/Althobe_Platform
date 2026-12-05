@@ -48,3 +48,16 @@ process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
 
 await app.listen({ port, host: production ? '0.0.0.0' : '127.0.0.1' });
+
+// Membership (ADR-021, phase 3): expired points and birthday gifts, every few hours. Each run is
+// idempotent, so a restart or a second instance does no harm.
+const loyaltyDaily = async () => {
+  try {
+    const r = await services.loyalty.runDaily();
+    if (r.expired.points || r.birthdays.points) app.log.info({ loyalty: r }, 'loyalty daily run');
+  } catch (error) {
+    app.log.error({ err: error }, 'loyalty daily run failed');
+  }
+};
+setTimeout(() => void loyaltyDaily(), 60_000).unref();
+setInterval(() => void loyaltyDaily(), 6 * 3_600_000).unref();

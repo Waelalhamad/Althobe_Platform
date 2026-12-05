@@ -28,6 +28,8 @@ const ENTRY_KIND: Record<LoyaltyEntryKind, string> = {
   REVERSE: 'سحب بمرتجع',
   RETURN: 'رجوع بمرتجع',
   ADJUST: 'تعديل يدوي',
+  EXPIRE: 'انتهت صلاحيتها',
+  BIRTHDAY: 'هدية عيد ميلاد',
 };
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('ar-SY-u-nu-latn');
@@ -256,6 +258,11 @@ export function MemberPage() {
           <div className="text-3xl font-bold">
             <PointsText points={m.points} value={m.pointsValue} />
           </div>
+          {m.expiringSoon > 0 && (
+            <div className="mt-2 font-bold text-warn">
+              {m.expiringSoon} نقطة بتنتهي خلال 30 يوم إذا ما انصرفت
+            </div>
+          )}
           <div className="mt-2 text-sm text-ink-muted">عضو من {date(m.createdAt)}</div>
         </Card>
         {can(user, 'members.manage') && <EditMember member={m} />}
@@ -455,8 +462,14 @@ function SettingsForm({ settings }: { settings: LoyaltySettings }) {
   const [perUsd, setPerUsd] = useState(String(settings.pointsPerUsd));
   const [valueCents, setValueCents] = useState(String(settings.pointValueCents));
   const [minRedeem, setMinRedeem] = useState(String(settings.minRedeem));
+  const [expiry, setExpiry] = useState(String(settings.expiryMonths));
+  const [birthday, setBirthday] = useState(String(settings.birthdayPoints));
   const ints = [perUsd, valueCents, minRedeem].map(Number);
-  const valid = ints.every((v) => Number.isInteger(v) && v >= 1);
+  const extras = [expiry, birthday].map(Number);
+  const valid =
+    ints.every((v) => Number.isInteger(v) && v >= 1) &&
+    extras.every((v) => Number.isInteger(v) && v >= 0) &&
+    extras[0]! <= 120;
   const [p, v] = ints as [number, number, number];
   const valueChanged = Number(valueCents) !== settings.pointValueCents;
   const save = useMutation({
@@ -466,6 +479,8 @@ function SettingsForm({ settings }: { settings: LoyaltySettings }) {
         pointsPerUsd: p,
         pointValueCents: v,
         minRedeem: ints[2]!,
+        expiryMonths: extras[0]!,
+        birthdayPoints: extras[1]!,
       }),
     onSuccess: async () => {
       await refresh();
@@ -519,11 +534,37 @@ function SettingsForm({ settings }: { settings: LoyaltySettings }) {
               />
             </Field>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="النقاط بتنتهي بعد (شهر، 0 = ما بتنتهي)">
+              <Input
+                dir="ltr"
+                inputMode="numeric"
+                value={expiry}
+                onChange={(e) => setExpiry(e.target.value)}
+              />
+            </Field>
+            <Field label="نقاط هدية بشهر عيد الميلاد (0 = بلا هدية)">
+              <Input
+                dir="ltr"
+                inputMode="numeric"
+                value={birthday}
+                onChange={(e) => setBirthday(e.target.value)}
+              />
+            </Field>
+          </div>
           {valid && (
             <p className="rounded-xl bg-blush p-3">
               على شرية بـ 100 $ بيكسب <b className="tabular">{p * 100}</b> نقطة، بتسوى{' '}
               <b className="tabular">{formatMoney(String(p * 100 * v), 'USD')}</b> — يعني بيرجعله{' '}
               <b className="tabular">{p * v}%</b> من شريته.
+              {extras[0]! > 0 && <> كل نقطة بتنتهي بعد {extras[0]} شهر من الشرية يلي جابتها.</>}
+              {extras[1]! > 0 && (
+                <>
+                  {' '}
+                  بشهر عيد ميلاده بتنزله {extras[1]} نقطة هدية ={' '}
+                  {formatMoney(String(extras[1]! * v), 'USD')}.
+                </>
+              )}
             </p>
           )}
           {valueChanged && (

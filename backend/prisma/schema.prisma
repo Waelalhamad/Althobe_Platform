@@ -1344,7 +1344,7 @@ model Member {
 
 model LoyaltyEntry {
   id             String   @id @default(uuid(7)) @db.Uuid
-  // EARN · REDEEM · REVERSE · RETURN · ADJUST · REVALUE (no member: all points at once)
+  // EARN · REDEEM · REVERSE · RETURN · ADJUST · EXPIRE · BIRTHDAY · REVALUE (no member: all points)
   kind           String
   memberId       String?  @map("member_id") @db.Uuid
   // Adds to the member's balance when > 0.
@@ -1374,6 +1374,9 @@ model LoyaltySettings {
   // USD cents one point is worth when spent.
   pointValueCents Int      @default(5) @map("point_value_cents")
   minRedeem       Int      @default(20) @map("min_redeem")
+  // Phase 3: months until a point expires (0: never), and the birthday gift (0: none).
+  expiryMonths    Int      @default(12) @map("expiry_months")
+  birthdayPoints  Int      @default(100) @map("birthday_points")
   updatedById     String?  @map("updated_by") @db.Uuid
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 

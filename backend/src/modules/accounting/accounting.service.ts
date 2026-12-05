@@ -101,7 +101,7 @@ export interface RetailShiftPosting {
 
 /** A change to the members' points outside a sale (ADR-021): an adjustment or a new value. */
 export interface LoyaltyPosting {
-  sourceType: 'LOYALTY_ADJUST' | 'LOYALTY_REVALUE';
+  sourceType: 'LOYALTY_ADJUST' | 'LOYALTY_REVALUE' | 'LOYALTY_EXPIRE' | 'LOYALTY_BIRTHDAY';
   sourceId: string;
   createdById: string;
   memo: string;

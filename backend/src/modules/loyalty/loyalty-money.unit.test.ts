@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  expiryCutoff,
   isMemberCode,
   memberCode,
   memberNoOf,
   pointsEarned,
+  pointsToExpire,
   pointsValue,
   refundShare,
 } from './loyalty-money.js';
@@ -49,5 +51,21 @@ describe('points arithmetic (ADR-021)', () => {
     expect(shares).toEqual([6n, 6n, 7n]);
     expect(shares.reduce((a, b) => a + b, 0n)).toBe(19n);
     expect(refundShare(0n, 3n, 0n, 1n)).toBe(0n);
+  });
+});
+
+describe('expiry (ADR-021, phase 3)', () => {
+  it('expires what was credited before the cutoff and not yet taken out, once', () => {
+    // 29 credited long ago, 20 spent: 9 expire. Once written, they count as taken out.
+    expect(pointsToExpire(29, 20)).toBe(9);
+    expect(pointsToExpire(29, 29)).toBe(0);
+    // Spent more than the old credits (out of newer ones): nothing old is left.
+    expect(pointsToExpire(10, 25)).toBe(0);
+  });
+
+  it('counts the period back from now in months', () => {
+    expect(expiryCutoff(new Date('2027-12-05T10:00:00Z'), 12).toISOString()).toBe(
+      '2026-12-05T10:00:00.000Z',
+    );
   });
 });

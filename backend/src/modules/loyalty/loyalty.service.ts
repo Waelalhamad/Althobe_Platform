@@ -15,7 +15,15 @@ import {
   PhotosDisabledError,
   sniffImage,
 } from '../catalogue/photo.service.js';
-import { memberCode, memberNoOf, pointsEarned, pointsValue, refundShare } from './loyalty-money.js';
+import {
+  expiryCutoff,
+  memberCode,
+  memberNoOf,
+  pointsEarned,
+  pointsToExpire,
+  pointsValue,
+  refundShare,
+} from './loyalty-money.js';
 import {
   MemberPhoneTakenError,
   MemberStoppedError,
@@ -46,7 +54,17 @@ export interface LoyaltySettingsView {
   /** USD cents a point is worth. */
   pointValueCents: number;
   minRedeem: number;
+  /** Months until a point expires; 0: never. */
+  expiryMonths: number;
+  /** Points given in the month of a member's birthday; 0: none. */
+  birthdayPoints: number;
   updatedAt: Date;
+}
+
+/** What one daily run did. */
+export interface DailyRun {
+  expired: { members: number; points: number };
+  birthdays: { members: number; points: number };
 }
 
 export interface MemberView {
@@ -70,7 +88,7 @@ export interface MemberView {
 
 export interface LoyaltyEntryView {
   id: string;
-  kind: 'EARN' | 'REDEEM' | 'REVERSE' | 'RETURN' | 'ADJUST';
+  kind: 'EARN' | 'REDEEM' | 'REVERSE' | 'RETURN' | 'ADJUST' | 'EXPIRE' | 'BIRTHDAY';
   points: number;
   valueBase: bigint;
   saleId: string | null;
@@ -104,6 +122,7 @@ export interface RefundPoints {
 type MemberRow = Prisma.MemberGetPayload<object>;
 
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const damascusDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Damascus' });
 
 /**
  * العضوية والنقاط (ADR-021). Members are registered at the till and collect points on what they
@@ -133,6 +152,8 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
       pointsPerUsd: row.pointsPerUsd,
       pointValueCents: row.pointValueCents,
       minRedeem: row.minRedeem,
+      expiryMonths: row.expiryMonths,
+      birthdayPoints: row.birthdayPoints,
       updatedAt: row.updatedAt,
     };
   }
@@ -192,6 +213,36 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
       SELECT "id", "is_active" FROM "members" WHERE "id" = ${id}::uuid FOR UPDATE`);
     if (!row) throw new NotFoundError('member', id);
     return row;
+  }
+
+  /**
+   * Per member: points credited before `cutoff` and everything ever taken out. Their difference
+   * is what has expired by then (pointsToExpire).
+   */
+  async function expiryFigures(q: Queryable, cutoff: Date, memberId?: string) {
+    return q.$queryRaw<{ member_id: string; credited: number; taken: number }[]>(Prisma.sql`
+      SELECT "member_id",
+        COALESCE(SUM(CASE WHEN "points" > 0 AND "created_at" < ${cutoff} THEN "points" END), 0)::int AS credited,
+        COALESCE(SUM(CASE WHEN "points" < 0 THEN -"points" END), 0)::int AS taken
+      FROM "loyalty_entries"
+      WHERE "member_id" IS NOT NULL
+        ${memberId ? Prisma.sql`AND "member_id" = ${memberId}::uuid` : Prisma.empty}
+      GROUP BY "member_id"`);
+  }
+
+  /**
+   * Who automatic entries are written by: whoever last set the points rules, else the first
+   * owner. There is no system user, and created_by is required.
+   */
+  async function automaticActor(tx: Tx): Promise<string | null> {
+    const settings = await tx.loyaltySettings.findUnique({ where: { id: 1 } });
+    if (settings?.updatedById) return settings.updatedById;
+    const owner = await tx.user.findFirst({
+      where: { roles: { has: 'owner' }, isActive: true },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    return owner?.id ?? null;
   }
 
   /** Every member's points at once, so a new point value revalues them all. */
@@ -340,6 +391,14 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
     async getMember(id: string, ctx: ActorContext) {
       assertCanRead(ctx);
       const member = await view(db, id);
+      const settings = await settingsOf(db);
+      // What expires in the next 30 days, if nothing is spent before.
+      let expiringSoon = 0;
+      if (settings.expiryMonths > 0) {
+        const soon = new Date(Date.now() + 30 * 24 * 3600 * 1000);
+        const [f] = await expiryFigures(db, expiryCutoff(soon, settings.expiryMonths), id);
+        expiringSoon = f ? pointsToExpire(f.credited, f.taken) : 0;
+      }
       const entries = await db.loyaltyEntry.findMany({
         where: { memberId: id },
         orderBy: { createdAt: 'desc' },
@@ -348,6 +407,7 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
       });
       return {
         ...member,
+        expiringSoon,
         entries: entries.map((e): LoyaltyEntryView => ({
           id: e.id,
           kind: e.kind as LoyaltyEntryView['kind'],
@@ -455,6 +515,90 @@ export function createLoyaltyService(db: Db, deps: LoyaltyDeps) {
           after: data,
         });
         return view(tx, id);
+      });
+    },
+
+    /**
+     * Once a day, by itself (main.ts): points older than the expiry period go, and members whose
+     * birthday month it is get their gift points, once a year. Both are idempotent: running
+     * twice in a day changes nothing the second time. Each posts one journal entry.
+     */
+    async runDaily(now: Date = new Date()): Promise<DailyRun> {
+      return inTransaction(db, async (tx) => {
+        // One run at a time, even with two app instances.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(72707370)`;
+        const result: DailyRun = {
+          expired: { members: 0, points: 0 },
+          birthdays: { members: 0, points: 0 },
+        };
+        const settings = await settingsOf(tx);
+        const actor = await automaticActor(tx);
+        if (!actor) return result;
+        const value = (points: number) => pointsValue(points, settings.pointValueCents);
+
+        if (settings.expiryMonths > 0) {
+          const due = (await expiryFigures(tx, expiryCutoff(now, settings.expiryMonths)))
+            .map((f) => ({ memberId: f.member_id, points: pointsToExpire(f.credited, f.taken) }))
+            .filter((d) => d.points > 0);
+          if (due.length) {
+            const total = due.reduce((s, d) => s + d.points, 0);
+            const journalEntryId = await deps.accounting.postLoyalty(tx, {
+              sourceType: 'LOYALTY_EXPIRE',
+              sourceId: uuidv7(),
+              createdById: actor,
+              memo: `نقاط عضوية انتهت صلاحيتها — ${total} نقطة لـ ${due.length} عضو`,
+              base: -value(total),
+            });
+            await tx.loyaltyEntry.createMany({
+              data: due.map((d) => ({
+                kind: 'EXPIRE',
+                memberId: d.memberId,
+                points: -d.points,
+                valueBase: -value(d.points),
+                journalEntryId,
+                note: `بعد ${settings.expiryMonths} شهر`,
+                createdById: actor,
+              })),
+            });
+            result.expired = { members: due.length, points: total };
+          }
+        }
+
+        if (settings.enabled && settings.birthdayPoints > 0) {
+          const [year, month] = damascusDay.format(now).split('-').map(Number) as [number, number];
+          const yearStart = new Date(`${year}-01-01T00:00:00+03:00`);
+          const due = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+            SELECT m."id" FROM "members" m
+            WHERE m."is_active" AND m."birth_date" IS NOT NULL
+              AND EXTRACT(MONTH FROM m."birth_date") = ${month}
+              AND NOT EXISTS (
+                SELECT 1 FROM "loyalty_entries" e
+                WHERE e."member_id" = m."id" AND e."kind" = 'BIRTHDAY'
+                  AND e."created_at" >= ${yearStart})`);
+          if (due.length) {
+            const total = due.length * settings.birthdayPoints;
+            const journalEntryId = await deps.accounting.postLoyalty(tx, {
+              sourceType: 'LOYALTY_BIRTHDAY',
+              sourceId: uuidv7(),
+              createdById: actor,
+              memo: `نقاط هدية عيد ميلاد — ${due.length} عضو`,
+              base: value(total),
+            });
+            await tx.loyaltyEntry.createMany({
+              data: due.map((m) => ({
+                kind: 'BIRTHDAY',
+                memberId: m.id,
+                points: settings.birthdayPoints,
+                valueBase: value(settings.birthdayPoints),
+                journalEntryId,
+                note: `عيد ميلاد ${year}`,
+                createdById: actor,
+              })),
+            });
+            result.birthdays = { members: due.length, points: total };
+          }
+        }
+        return result;
       });
     },
 

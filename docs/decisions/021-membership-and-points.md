@@ -112,6 +112,25 @@ one. Owner's choices (2026-12-05):
 - **Not yet tried on the real printer:** the `evocom -status` flag names are a best reading of
   Evolis's names.
 
+### Expiry and birthdays (phase 3, 2026-12-05)
+
+Owner's choices: points expire after a year; birthday gift points; member offers and Libya later.
+
+- **Expiry** (`expiry_months`, 12; 0 = never):
+  - **First in, first out:** what was credited before the cutoff, less everything ever taken out
+    (spent, taken back, expired), expires as an `EXPIRE` entry.
+  - Running it again finds nothing more.
+  - The value leaves 2105 back into 5216 in one entry per run.
+  - The member page shows what expires within 30 days.
+- **Birthday** (`birthday_points`, 100 = 5 $; 0 = none):
+  - Active members whose birth month it is (Damascus time) get a `BIRTHDAY` entry, once a calendar
+    year.
+  - It posts 5216 → 2105 in one entry per run.
+- **When:** both run by themselves (`runDaily`) a minute after start and every 6 hours after.
+  - An advisory lock keeps runs one at a time, and each run is idempotent.
+  - The entries are written in the name of whoever last set the points rules, else the first
+    owner, because `created_by` is required and there is no system user.
+
 ## Consequences
 
 - **The till scans a card like a piece:** `KSH…` opens the member.

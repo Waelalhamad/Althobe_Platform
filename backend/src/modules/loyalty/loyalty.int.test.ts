@@ -288,3 +288,81 @@ describe('the card photo (ADR-021, phase 2)', () => {
     });
   });
 });
+
+describe('expiry and birthdays (ADR-021, phase 3)', () => {
+  const rules = { enabled: true, pointsPerUsd: 1, pointValueCents: 5, minRedeem: 20 };
+  const later = (months: number) => {
+    const d = new Date();
+    d.setUTCMonth(d.getUTCMonth() + months);
+    return d;
+  };
+
+  it('points expire a year after they were earned, first in first out, once', async () => {
+    await loyalty.updateSettings({ ...rules, expiryMonths: 12, birthdayPoints: 0 }, w.owner);
+    const m = await newMember();
+    const shift = await openShift();
+    await pos.sell(sale(shift.id, m.id, 2), write(clerk())); // +20
+    await pos.sell(sale(shift.id, m.id, 1, 20, 109_800n), write(clerk())); // −20, +9
+    await pos.closeShift(shift.id, { counted: { SYP: 1_000_000n + 244_000n + 109_800n } }, w.owner);
+    expect(await balance('2105')).toBe(-45n);
+
+    // Today nothing is old enough.
+    expect((await loyalty.runDaily()).expired.points).toBe(0);
+    // In 13 months: 29 earned, 20 spent → the 9 left expire, and the debt goes with them.
+    expect((await loyalty.runDaily(later(13))).expired).toEqual({ members: 1, points: 9 });
+    expect(await pointsOf(m.id)).toBe(0);
+    expect(await balance('2105')).toBe(0n);
+    expect((await loyalty.runDaily(later(13))).expired.points).toBe(0);
+    const detail = await loyalty.getMember(m.id, w.owner);
+    expect(detail.entries[0]).toMatchObject({ kind: 'EXPIRE', points: -9 });
+    expect((await t.services.accounting.checkBooks(w.owner)).ok).toBe(true);
+  });
+
+  it('shows what expires within 30 days, and never expires when turned off', async () => {
+    const m = await newMember();
+    // 40 points from 340 days ago (inserted directly: entries cannot be back-dated through the
+    // service) and 10 from today. With a 12-month period the old 40 go within 30 days.
+    const owner = await t.db.user.findFirstOrThrow({ select: { id: true } });
+    await t.db.$executeRaw`
+      INSERT INTO "loyalty_entries" ("id", "kind", "member_id", "points", "value_base", "note", "created_by", "created_at")
+      VALUES (gen_random_uuid(), 'ADJUST', ${m.id}::uuid, 40, 200, 'قديم', ${owner.id}::uuid, now() - interval '340 days')`;
+    await loyalty.adjustPoints(m.id, { points: 10, reason: 'جديد' }, w.owner);
+    await loyalty.updateSettings({ ...rules, expiryMonths: 12, birthdayPoints: 0 }, w.owner);
+    expect((await loyalty.getMember(m.id, w.owner)).expiringSoon).toBe(40);
+    expect((await loyalty.runDaily()).expired.points).toBe(0);
+
+    await loyalty.updateSettings({ ...rules, expiryMonths: 0, birthdayPoints: 0 }, w.owner);
+    expect((await loyalty.runDaily(later(60))).expired.points).toBe(0);
+    expect((await loyalty.getMember(m.id, w.owner)).expiringSoon).toBe(0);
+    expect(await pointsOf(m.id)).toBe(50);
+  });
+
+  it('gives birthday points once a year, in the birthday month, to active members only', async () => {
+    await loyalty.updateSettings({ ...rules, expiryMonths: 12, birthdayPoints: 100 }, w.owner);
+    const now = new Date();
+    const thisMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Damascus' })
+      .format(now)
+      .slice(5, 7);
+    const otherMonth = thisMonth === '06' ? '07' : '06';
+    const born = await loyalty.createMember(
+      { nameAr: 'صاحب العيد', phone: '0933 000 001', birthDate: `1990-${thisMonth}-15` },
+      clerk(),
+    );
+    await loyalty.createMember(
+      { nameAr: 'مو شهره', phone: '0933 000 002', birthDate: `1990-${otherMonth}-15` },
+      clerk(),
+    );
+    const stopped = await loyalty.createMember(
+      { nameAr: 'موقوف', phone: '0933 000 003', birthDate: `1990-${thisMonth}-01` },
+      clerk(),
+    );
+    await loyalty.updateMember(stopped.id, { isActive: false }, clerk());
+
+    expect((await loyalty.runDaily(now)).birthdays).toEqual({ members: 1, points: 100 });
+    expect(await pointsOf(born.id)).toBe(100);
+    // Again the same month: nothing more.
+    expect((await loyalty.runDaily(now)).birthdays.points).toBe(0);
+    expect(await balance('2105')).toBe(-500n);
+    expect(await balance('5216')).toBe(500n);
+  });
+});

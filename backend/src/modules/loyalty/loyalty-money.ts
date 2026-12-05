@@ -45,3 +45,19 @@ export function refundShare(amount: bigint, total: bigint, before: bigint, now: 
   const upTo = (part: bigint) => (amount * (part > total ? total : part)) / total;
   return upTo(before + now) - upTo(before);
 }
+
+/**
+ * Points that have expired by `cutoff`, first in first out: what was credited before the
+ * cutoff, less everything ever taken out (spent, taken back, already expired). Running it again
+ * gives 0, because the expiry it writes counts as taken out.
+ */
+export function pointsToExpire(creditedBefore: number, takenOut: number): number {
+  return Math.max(0, creditedBefore - takenOut);
+}
+
+/** `months` before `now`, as a date: credits older than this expire. */
+export function expiryCutoff(now: Date, months: number): Date {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  return d;
+}

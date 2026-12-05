@@ -355,9 +355,12 @@ export interface Member {
   pointsValue: string;
 }
 
-export type LoyaltyEntryKind = 'EARN' | 'REDEEM' | 'REVERSE' | 'RETURN' | 'ADJUST';
+export type LoyaltyEntryKind =
+  'EARN' | 'REDEEM' | 'REVERSE' | 'RETURN' | 'ADJUST' | 'EXPIRE' | 'BIRTHDAY';
 
 export interface MemberDetail extends Member {
+  /** Points that expire within 30 days unless spent first. */
+  expiringSoon: number;
   entries: {
     id: string;
     kind: LoyaltyEntryKind;
@@ -376,6 +379,10 @@ export interface LoyaltySettings {
   /** USD cents one point is worth. */
   pointValueCents: number;
   minRedeem: number;
+  /** Months until a point expires; 0: never. */
+  expiryMonths: number;
+  /** Points in a member's birthday month; 0: none. */
+  birthdayPoints: number;
   updatedAt: string;
 }
 

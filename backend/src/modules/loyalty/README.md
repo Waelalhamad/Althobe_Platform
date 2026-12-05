@@ -40,7 +40,7 @@ rules, every point earned and spent, and what the points are worth in the books.
 
 ```
 getSettings  updateSettings  createMember  updateMember  listMembers  getMember
-findByCard  adjustPoints  uploadPhoto  photo
+findByCard  adjustPoints  uploadPhoto  photo  runDaily (expiry and birthdays)
 salePoints  recordSale  refundPoints  recordRefund  shiftPoints  membersByIds
 ```
 

@@ -41,6 +41,9 @@ export const settingsSchema = z.object({
   pointsPerUsd: z.number().int().min(1).max(1000),
   pointValueCents: z.number().int().min(1).max(10_000),
   minRedeem: z.number().int().min(1).max(1_000_000),
+  /** Phase 3; left out, it stays as it is. 0 turns it off. */
+  expiryMonths: z.number().int().min(0).max(120).optional(),
+  birthdayPoints: z.number().int().min(0).max(1_000_000).optional(),
 });
 
 export const adjustPointsSchema = z.object({
