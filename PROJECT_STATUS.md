@@ -237,6 +237,12 @@ nothing uses can now be deleted. Text is 18 px; label bars are sized in whole pr
   - Both run by themselves every few hours, and both are set on «العضوية والنقاط».
 - **Later:** member offers, and membership in Libya (once Libya has a till).
 
+**Printers (2026-12-05, ADR-022):** one setup file (`install-printers.bat`) per laptop installs a
+print agent that sends each paper to its printer with no dialog: receipts to the XP-T80Q, barcode
+labels to the XP-365B, waybills to the XP-480B, cards to the Evolis. «الإعدادات ← الطابعات» holds the
+token and prints a test page on each. Without the agent the browser's print is used, as before.
+**Not yet tried on a real Windows laptop.**
+
 **Waybill (2026-12-05):**
 
 - Every confirmed transfer prints «🖨 اطبع البوليصة»: a 100 × 150 mm thermal label that travels

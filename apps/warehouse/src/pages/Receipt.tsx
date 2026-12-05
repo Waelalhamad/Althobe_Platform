@@ -4,8 +4,34 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react';
 import { api, type PosSale } from '../api';
 import { CURRENCY_SYMBOL, errorText, formatMoney } from '../format';
+import { captureElement, mmToDots, padToWidth, png, printWithAgent } from '../print';
 import { can, meQuery } from '../queries';
 import { currentShiftQuery, useStore } from './Pos';
+
+/**
+ * Prints a receipt on the till's XP-T80Q through the print agent, with no dialog: drawn 72 mm wide
+ * at the printer's 203 dpi and centred on the 80 mm roll, as long as it is. Without an agent (or
+ * if it fails) the browser's print takes over, so a receipt always comes out.
+ * `jobId` keeps one sale from printing twice by accident; a reprint passes none.
+ */
+export async function printReceipt(sale: PosSale, storeName: string, jobId?: string) {
+  try {
+    const done = await printWithAgent(
+      'receipt',
+      async () => {
+        const canvas = padToWidth(
+          await captureElement(<Paper sale={sale} storeName={storeName} />, 72, 203),
+          mmToDots(80, 203),
+        );
+        return { pages: [png(canvas)], widthMm: 80, heightMm: (canvas.height / 203) * 25.4 };
+      },
+      jobId,
+    );
+    if (!done) window.print();
+  } catch {
+    window.print();
+  }
+}
 
 // The 80 mm thermal roll (ADR-014): the page is the paper, no margins, the app's frame hidden.
 export const PRINT_CSS = `@media print { @page { size: 80mm auto; margin: 3mm; } body { background: #fff; } }`;
@@ -23,7 +49,13 @@ export function ReceiptPage() {
 
   // Straight from the till: print at once, the way a cash register does.
   useEffect(() => {
-    if (sale && print) setTimeout(() => window.print(), 300);
+    if (sale && print) {
+      const t = setTimeout(
+        () => void printReceipt(sale, store?.nameAr ?? '', `receipt-${sale.id}`),
+        300,
+      );
+      return () => clearTimeout(t);
+    }
   }, [sale, print]);
 
   if (error) return <Alert>{errorText(error)}</Alert>;
@@ -36,7 +68,7 @@ export function ReceiptPage() {
         <Link to="/pos">
           <Button size="lg">بيع جديد</Button>
         </Link>
-        <Button variant="secondary" onClick={() => window.print()}>
+        <Button variant="secondary" onClick={() => void printReceipt(sale, store?.nameAr ?? '')}>
           طباعة مرة أخرى
         </Button>
         <Link to="/pos/shifts/$shiftId" params={{ shiftId: sale.shiftId }}>

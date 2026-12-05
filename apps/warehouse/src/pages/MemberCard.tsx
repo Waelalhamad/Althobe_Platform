@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Field, Input, useToast } from '@althobe/ui/components';
+import { Alert, Button, Card, useToast } from '@althobe/ui/components';
+import { Link } from '@tanstack/react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, type Member } from '../api';
@@ -6,13 +7,13 @@ import { drawCard, pngBase64, type CardFaces } from '../card';
 import { errorText } from '../format';
 import { shrinkPhoto } from '../photo';
 import {
-  AGENT_ERRORS,
-  AgentError,
+  agentErrorText,
   agentPrint,
   agentStatus,
   agentToken,
-  type AgentStatus,
+  type RoleState,
 } from '../print-agent';
+import { RoleStateText } from './Printers';
 
 /**
  * كرت العضوية (ADR-021, phase 2): the member's photo, both faces as they will print, and printing
@@ -25,8 +26,8 @@ export function MemberCardSection({ member, canEdit }: { member: Member; canEdit
   const fileRef = useRef<HTMLInputElement>(null);
   const [faces, setFaces] = useState<CardFaces | null>(null);
   const [drawError, setDrawError] = useState<string | null>(null);
-  const [status, setStatus] = useState<AgentStatus | null | undefined>(undefined);
-  const [token, setToken] = useState(agentToken.get());
+  // This PC's card printer through the print agent: undefined while asking, null with no agent.
+  const [status, setStatus] = useState<RoleState | null | undefined>(undefined);
   // One job per card as drawn: a second click on the same card does not print a second one.
   const [jobId, setJobId] = useState(() => crypto.randomUUID());
   // Bumped after a new photo, so the card is drawn again with it.
@@ -45,7 +46,7 @@ export function MemberCardSection({ member, canEdit }: { member: Member; canEdit
     };
   }, [member, photoVersion]);
 
-  const checkPrinter = async () => setStatus(await agentStatus());
+  const checkPrinter = async () => setStatus((await agentStatus())?.roles.card ?? null);
   useEffect(() => {
     void checkPrinter();
   }, []);
@@ -63,17 +64,15 @@ export function MemberCardSection({ member, canEdit }: { member: Member; canEdit
   const print = useMutation({
     mutationFn: async () => {
       if (!faces) return;
-      await agentPrint(jobId, pngBase64(faces.front), pngBase64(faces.back));
+      await agentPrint('card', jobId, [pngBase64(faces.front), pngBase64(faces.back)], {
+        widthMm: 85.6,
+        heightMm: 54,
+      });
     },
     onSuccess: () => toast(`انبعت الكرت للطابعة — ${member.code}`),
     onSettled: () => void checkPrinter(),
   });
-  const printError =
-    print.error instanceof AgentError
-      ? (AGENT_ERRORS[print.error.code] ?? AGENT_ERRORS.PRINT_FAILED)
-      : print.error
-        ? errorText(print.error)
-        : null;
+  const printError = print.error ? agentErrorText(print.error) : null;
 
   const download = (face: HTMLCanvasElement, side: string) => {
     const a = document.createElement('a');
@@ -136,34 +135,18 @@ export function MemberCardSection({ member, canEdit }: { member: Member; canEdit
       <div className="mt-4 rounded-xl bg-surface p-3">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <span className="font-bold">طابعة الكروت:</span>
-          <PrinterState status={status} />
+          <RoleStateText state={status} />
           <Button variant="ghost" onClick={() => void checkPrinter()}>
             تحديث
           </Button>
         </div>
-        {status !== null && status !== undefined && !token && (
-          <div className="mb-2 flex flex-wrap items-end gap-2">
-            <div className="min-w-64 flex-1">
-              <Field label="رمز الطابعة (من نافذة التجهيز، مرة وحدة على هالجهاز)">
-                <Input dir="ltr" onChange={(e) => setToken(e.target.value)} />
-              </Field>
-            </div>
-            <Button
-              variant="secondary"
-              disabled={!token.trim()}
-              onClick={() => agentToken.set(token)}
-            >
-              حفظ الرمز
-            </Button>
-          </div>
-        )}
-        {status === null && (
+        {(status === null || !agentToken.get()) && (
           <p className="mb-2 text-sm text-ink-muted">
-            الطباعة من الجهاز يلي جنب طابعة Evolis بس. شغّل عليه{' '}
-            <a className="text-brand underline" href="/card-agent/install-card-agent.bat" download>
-              ملف تجهيز طابعة الكروت
-            </a>{' '}
-            مرة وحدة، والصق الرمز يلي بيطلع.
+            الطباعة من الجهاز يلي جنب طابعة Evolis، بعد ما ينجهّز مرة وحدة من{' '}
+            <Link to="/settings/printers" className="text-brand underline">
+              الإعدادات ← الطابعات
+            </Link>
+            .
           </p>
         )}
         <Button
@@ -195,26 +178,5 @@ function Face({ canvas, label }: { canvas: HTMLCanvasElement; label: string }) {
       />
       <figcaption className="mt-1 text-center text-sm text-ink-muted">{label}</figcaption>
     </figure>
-  );
-}
-
-function PrinterState({ status }: { status: AgentStatus | null | undefined }) {
-  if (status === undefined) return <span className="text-ink-muted">عم أفحص…</span>;
-  if (status === null) return <span className="text-ink-muted">مو موصولة بهالجهاز</span>;
-  if (!status.ready) {
-    return (
-      <span className="font-bold text-bad">
-        {AGENT_ERRORS[status.error ?? 'PRINT_FAILED'] ?? status.error}
-      </span>
-    );
-  }
-  const warn = [
-    status.ribbon === 'low' && 'الريبون قرّب يخلص',
-    status.cards === 'low' && 'الكروت قرّبت تخلص',
-  ].filter(Boolean);
-  return (
-    <span className="font-bold text-ok">
-      جاهزة {warn.length > 0 && <span className="text-warn">· {warn.join(' · ')}</span>}
-    </span>
   );
 }

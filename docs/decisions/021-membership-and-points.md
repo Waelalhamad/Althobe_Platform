@@ -100,7 +100,7 @@ one. Owner's choices (2026-12-05):
   itself, because an S3 link would taint the canvas and block exporting the card.
 - **The name font:** HSDream, the design's face, is not in the app yet. The name is set in Somar
   Bold until the font file and its licence arrive.
-- **The print agent** (`public/card-agent/card-agent.ps1`) is PowerShell, so nothing needs
+- **The print agent** (`public/card-agent/card-agent.ps1`; since ADR-022 one agent serves every printer) is PowerShell, so nothing needs
   installing on the Windows PC beside the printer.
   - It listens on `localhost:9123` and answers only the system's address. Chrome's Private
     Network Access header is set.

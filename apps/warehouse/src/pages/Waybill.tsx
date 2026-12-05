@@ -2,7 +2,9 @@ import { Alert, Button, Card, Field, Input, PageTitle } from '@althobe/ui/compon
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { toSVG } from 'bwip-js/browser';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { captureNode, mmToDots, png, printWithAgent, slicePages } from '../print';
+import { agentErrorText } from '../print-agent';
 import type { Location, ScanSession } from '../api';
 import { BRANCH, errorText } from '../format';
 import { locationsQuery, meQuery, sessionQuery } from '../queries';
@@ -40,6 +42,32 @@ export function WaybillPage() {
   const { data: locations = [] } = useQuery(locationsQuery);
   const { data: me } = useQuery(meQuery);
   const [boxes, setBoxes] = useState('');
+  const labelRef = useRef<HTMLDivElement>(null);
+  const [printing, setPrinting] = useState(false);
+  const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // On the XP-480B through the print agent: the label at 203 dpi, cut into 150 mm pages. Without
+  // an agent on this PC, the browser's print dialog as before.
+  const print = async () => {
+    setPrinting(true);
+    setPrintMsg(null);
+    try {
+      const done = await printWithAgent('waybill', async () => {
+        const canvas = await captureNode(labelRef.current!, 203, { widthMm: 100 });
+        return {
+          pages: slicePages(canvas, mmToDots(150, 203)).map(png),
+          widthMm: 100,
+          heightMm: 150,
+        };
+      });
+      if (done) setPrintMsg({ ok: true, text: 'انبعتت البوليصة للطابعة' });
+      else window.print();
+    } catch (e) {
+      setPrintMsg({ ok: false, text: agentErrorText(e) });
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   if (error) return <Alert>{errorText(error)}</Alert>;
   if (!session) return <p className="text-ink-muted">جارٍ التحميل…</p>;
@@ -71,7 +99,7 @@ export function WaybillPage() {
               />
             </Field>
           </div>
-          <Button size="lg" onClick={() => window.print()}>
+          <Button size="lg" disabled={printing} onClick={() => void print()}>
             🖨 اطبع البوليصة
           </Button>
           <Link
@@ -83,14 +111,21 @@ export function WaybillPage() {
           </Link>
         </Card>
       </div>
+      {printMsg && (
+        <div className="mb-4 max-w-xl print:hidden">
+          <Alert tone={printMsg.ok ? 'ok' : 'bad'}>{printMsg.text}</Alert>
+        </div>
+      )}
       <div className="mx-auto w-[100mm] border border-stone shadow print:w-auto print:border-0 print:shadow-none">
-        <Label
-          session={session}
-          from={from}
-          to={to}
-          boxes={boxCount}
-          printedBy={me?.nameAr ?? ''}
-        />
+        <div ref={labelRef}>
+          <Label
+            session={session}
+            from={from}
+            to={to}
+            boxes={boxCount}
+            printedBy={me?.nameAr ?? ''}
+          />
+        </div>
       </div>
     </>
   );

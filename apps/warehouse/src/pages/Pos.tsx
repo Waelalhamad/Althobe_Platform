@@ -36,7 +36,7 @@ import {
   ratesQuery,
 } from '../queries';
 import { NewMemberForm } from './Members';
-import { Paper, PRINT_CSS } from './Receipt';
+import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 
 export const DRAWER: DrawerCurrency[] = ['SYP', 'USD', 'TRY'];
 
@@ -373,7 +373,10 @@ function Register({
   // The receipt prints by itself; the screen underneath is already empty for the next customer.
   useEffect(() => {
     if (!done) return;
-    const print = setTimeout(() => window.print(), 300);
+    const print = setTimeout(
+      () => void printReceipt(done, store.nameAr, `receipt-${done.id}`),
+      300,
+    );
     const close = setTimeout(() => setDone(null), 8000);
     return () => {
       clearTimeout(print);

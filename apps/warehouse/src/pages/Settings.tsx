@@ -11,6 +11,7 @@ type To =
   | '/users'
   | '/finance/accounts'
   | '/settings/loyalty'
+  | '/settings/printers'
   | '/account'
   | '/help';
 
@@ -50,6 +51,11 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     title: 'دليل الحسابات',
     hint: 'للمحاسب: أنواع المصاريف والصناديق',
     anyOf: ['accounting.close'],
+  },
+  {
+    to: '/settings/printers',
+    title: 'الطابعات',
+    hint: 'تجهيز اللابتوب: الفواتير والملصقات والبوالص والكروت',
   },
   { to: '/account', title: 'حسابي', hint: 'كلمة المرور' },
   { to: '/help', title: 'المساعدة', hint: 'شرح الكلمات والصفحات' },

@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Card,
   Code,
@@ -16,6 +17,8 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import type { Variant } from '../api';
 import { PAGES } from '../help';
 import { categoriesQuery, productsQuery, variantsQuery } from '../queries';
+import { captureElement, png, printWithAgent } from '../print';
+import { agentErrorText } from '../print-agent';
 import { markLabelsPrinted } from '../setup';
 import { categoryPath, categoryTree } from './Categories';
 
@@ -119,6 +122,8 @@ export function LabelsPage() {
     [variants, copies],
   );
   const pages = chunk(labels, perPage);
+  const [printing, setPrinting] = useState(false);
+  const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const pageRule =
     settings.format === 'thermal' ? `${settings.thermal.w}mm ${settings.thermal.h}mm` : 'A4';
 
@@ -128,25 +133,65 @@ export function LabelsPage() {
     if (validMm(w) && validMm(h)) update({ thermal: { w, h } });
   };
 
+  /**
+   * Thermal labels go to the XP-365B through the print agent, each drawn once at 203 dpi however
+   * many copies; A4 sheets, or a PC without the agent, use the browser's print.
+   */
+  const print = async () => {
+    markLabelsPrinted();
+    setPrintMsg(null);
+    if (settings.format !== 'thermal') {
+      window.print();
+      return;
+    }
+    setPrinting(true);
+    try {
+      const done = await printWithAgent('labels', async () => {
+        const drawn = new Map<string, string>();
+        for (const v of labels) {
+          if (!drawn.has(v.id)) {
+            const canvas = await captureElement(
+              <Label variant={v} size={labelSize} border={settings.border} />,
+              labelSize.w,
+              203,
+              labelSize.h,
+            );
+            drawn.set(v.id, png(canvas));
+          }
+        }
+        return {
+          pages: labels.map((v) => drawn.get(v.id)!),
+          widthMm: labelSize.w,
+          heightMm: labelSize.h,
+        };
+      });
+      if (done) setPrintMsg({ ok: true, text: `انبعت ${labels.length} ملصق للطابعة` });
+      else window.print();
+    } catch (e) {
+      setPrintMsg({ ok: false, text: agentErrorText(e) });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   return (
     <>
       <div className="print:hidden">
         <PageTitle
           intro={PAGES.labels}
           actions={
-            <Button
-              onClick={() => {
-                markLabelsPrinted();
-                window.print();
-              }}
-              disabled={labels.length === 0}
-            >
-              طباعة {labels.length} ملصق
+            <Button onClick={() => void print()} disabled={labels.length === 0 || printing}>
+              {printing ? 'عم يطبع…' : `طباعة ${labels.length} ملصق`}
             </Button>
           }
         >
           طباعة الملصقات
         </PageTitle>
+        {printMsg && (
+          <div className="mb-4">
+            <Alert tone={printMsg.ok ? 'ok' : 'bad'}>{printMsg.text}</Alert>
+          </div>
+        )}
 
         <Card className="grid gap-3 md:grid-cols-2">
           <Field label="التصنيف">
