@@ -54,7 +54,9 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
   // ── The shift opens from the last count, in one tap ─────────────────────────────────────────
   await page.goto('/pos');
   const start = page.getByRole('button', { name: 'ابدأ البيع' });
-  if (await start.isVisible({ timeout: 15_000 }).catch(() => false)) await start.click();
+  // A closed shift shows «ابدأ البيع»; an open one the scanner. isVisible() does not wait.
+  await expect(start.or(page.getByLabel('الباركود'))).toBeVisible({ timeout: 30_000 });
+  if (await start.isVisible()) await start.click();
   await expect(page.getByLabel('الباركود')).toBeFocused({ timeout: 30_000 });
 
   // ── Scan twice: one line of 2, the total in large figures ───────────────────────────────────
@@ -76,7 +78,10 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
 
   // ── Done: the message, one print, and the till empty again ──────────────────────────────────
   await expect(page.getByText(/تم البيع — فاتورة/)).toBeVisible({ timeout: 60_000 });
-  expect(await page.evaluate(() => (window as unknown as { prints: number }).prints)).toBe(1);
+  // The receipt prints 300 ms after the message.
+  await expect
+    .poll(async () => page.evaluate(() => (window as unknown as { prints: number }).prints))
+    .toBe(1);
   await page.getByRole('button', { name: /زبون جديد/ }).click();
   await expect(page.getByText('امسح أول قطعة')).toBeVisible();
   await expect(page.getByRole('link', { name: 'آخر فاتورة' })).toBeVisible();

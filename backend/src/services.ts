@@ -2,6 +2,7 @@ import type { Db } from './shared/db.js';
 import type { PhotoStorage } from './shared/storage.js';
 import { createAccountingService } from './modules/accounting/accounting.service.js';
 import { createGiftsService } from './modules/gifts/gifts.service.js';
+import { createLoyaltyService } from './modules/loyalty/loyalty.service.js';
 import { createPartiesService } from './modules/parties/parties.service.js';
 import { createPayrollService } from './modules/payroll/payroll.service.js';
 import { createRetailService } from './modules/retail/retail.service.js';
@@ -25,6 +26,7 @@ export function createServices(db: Db, options: { storage?: PhotoStorage | null 
   const accounting = createAccountingService(db, { inventory, locations, rates });
   const scanSessions = createScanSessionService(db, ledgerDeps);
   const parties = createPartiesService(db, { accounting, scanSessions });
+  const loyalty = createLoyaltyService(db, { accounting });
 
   return {
     auth: createAuthService(db),
@@ -41,8 +43,10 @@ export function createServices(db: Db, options: { storage?: PhotoStorage | null 
       rates,
       accounting,
       parties,
+      loyalty,
     }),
     parties,
+    loyalty,
     gifts: createGiftsService(db, {
       scanSessions,
       inventory,

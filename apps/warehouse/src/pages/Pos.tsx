@@ -8,6 +8,8 @@ import {
   type CashCount,
   type DrawerCurrency,
   type Location,
+  type LoyaltySettings,
+  type Member,
   type Party,
   type PosLookup,
   type PosSale,
@@ -18,12 +20,22 @@ import {
   errorText,
   formatMoney,
   fromMinorUnits,
+  isMemberCode,
   toMinorUnits,
   toSypMinor,
 } from '../format';
 import { PAGES } from '../help';
 import { PhotoThumb } from '../photo';
-import { can, locationsQuery, meQuery, partiesQuery, ratesQuery } from '../queries';
+import {
+  can,
+  locationsQuery,
+  loyaltySettingsQuery,
+  meQuery,
+  membersQuery,
+  partiesQuery,
+  ratesQuery,
+} from '../queries';
+import { NewMemberForm } from './Members';
 import { Paper, PRINT_CSS } from './Receipt';
 
 export const DRAWER: DrawerCurrency[] = ['SYP', 'USD', 'TRY'];
@@ -176,6 +188,26 @@ function roundUps(total: bigint): bigint[] {
 
 const NOTHING: Record<DrawerCurrency, bigint> = { SYP: 0n, USD: 0n, TRY: 0n };
 
+/**
+ * The most points a member may spend on `total` (SYP minor units): their balance, at least the
+ * minimum, and worth less than the bill — the server's rule (ADR-021), so the button never
+ * offers what the sale would refuse.
+ */
+function maxSpendable(
+  member: Member | null,
+  settings: LoyaltySettings | undefined,
+  total: bigint | null,
+  sypOf: (points: number) => bigint | null,
+): number {
+  if (!member || !member.isActive || !settings?.enabled || total === null || total <= 0n) return 0;
+  if (member.points < settings.minRedeem) return 0;
+  const per = sypOf(1);
+  if (!per || per <= 0n) return 0;
+  let n = Math.min(member.points, Number((total - 1n) / per));
+  while (n > 0 && (sypOf(n) ?? total) >= total) n--;
+  return n >= settings.minRedeem ? n : 0;
+}
+
 function Register({
   store,
   shiftId,
@@ -201,6 +233,10 @@ function Register({
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [done, setDone] = useState<PosSale | null>(null);
   const [lastSaleId, setLastSaleId] = useState<string | null>(null);
+  const [member, setMember] = useState<Member | null>(null);
+  const [spendOn, setSpendOn] = useState(false);
+  const [choosingMember, setChoosingMember] = useState(false);
+  const { data: loyalty } = useQuery(loyaltySettingsQuery);
   const manager = can(user, 'retail.manage');
 
   const rates: Partial<Record<DrawerCurrency, string>> = { USD: '1' };
@@ -233,6 +269,26 @@ function Register({
     },
   });
 
+  // A member card scanned like a piece (ADR-021).
+  const memberScan = useMutation({
+    mutationFn: async (card: string) => api.memberByCard(card),
+    onSuccess: (found) => {
+      if (!found.isActive) {
+        sound.bad();
+        setScanError(`${found.nameAr}: العضو موقوف`);
+        return;
+      }
+      sound.ok();
+      setScanError(null);
+      setMember(found);
+      setSpendOn(false);
+    },
+    onError: (error) => {
+      sound.bad();
+      setScanError(errorText(error));
+    },
+  });
+
   const subtotal = cart.reduce((s, l) => s + BigInt(l.lookup.price!) * BigInt(l.quantity), 0n);
   const discount = manager && discountText ? toMinorUnits(discountText, 'SYP') : '0';
   const total = discount === null ? null : subtotal - BigInt(discount);
@@ -241,7 +297,13 @@ function Register({
     return s === null || v === null ? null : s + v;
   }, 0n);
   const onAccount = account?.amount ?? 0n;
-  const remaining = total !== null && paidSyp !== null ? total - paidSyp - onAccount : null;
+  const sypOfPoints = (points: number) =>
+    toSypMinor(BigInt(points) * BigInt(loyalty?.pointValueCents ?? 0), 'USD', rates);
+  const maxSpend = maxSpendable(member, loyalty, total, sypOfPoints);
+  const spend = spendOn ? maxSpend : 0;
+  const pointsSyp = spend > 0 ? (sypOfPoints(spend) ?? 0n) : 0n;
+  const remaining =
+    total !== null && paidSyp !== null ? total - paidSyp - onAccount - pointsSyp : null;
   const pieces = cart.reduce((s, l) => s + l.quantity, 0);
   const overStock = cart.some(
     (l) => l.lookup.available !== null && l.quantity > l.lookup.available,
@@ -261,6 +323,8 @@ function Register({
     setPaid(NOTHING);
     setAccount(null);
     setDiscount('');
+    setMember(null);
+    setSpendOn(false);
     setScanError(null);
     setLastAdded(null);
     setKey(crypto.randomUUID());
@@ -281,6 +345,7 @@ function Register({
           ...(account && account.amount > 0n
             ? { account: { partyId: account.party.id, amount: account.amount.toString() } }
             : {}),
+          ...(member ? { member: { memberId: member.id, spend } } : {}),
         },
         key,
       ),
@@ -336,7 +401,8 @@ function Register({
         e.preventDefault();
         payExactSyp();
       } else if (e.key === 'Escape') {
-        if (searching) setSearching(false);
+        if (choosingMember) setChoosingMember(false);
+        else if (searching) setSearching(false);
         else if (stage === 'pay') setStage('cart');
         focusScan();
       } else if (e.key === 'Enter' && stage === 'pay') {
@@ -352,7 +418,8 @@ function Register({
     e.preventDefault();
     const barcode = code.trim();
     setCode('');
-    if (barcode) lookup.mutate(barcode);
+    if (barcode && isMemberCode(barcode)) memberScan.mutate(barcode);
+    else if (barcode) lookup.mutate(barcode);
     else if (canPay) setStage('pay');
     focusScan();
   };
@@ -453,6 +520,20 @@ function Register({
                 {total === null ? '—' : formatMoney(total.toString(), 'SYP')}
               </div>
               {manager && <DiscountField value={discountText} onChange={setDiscount} />}
+              <MemberBox
+                member={member}
+                maxSpend={maxSpend}
+                spendOn={spendOn}
+                pointsSyp={pointsSyp}
+                minRedeem={loyalty?.enabled ? loyalty.minRedeem : null}
+                onToggleSpend={() => setSpendOn((s) => !s)}
+                onChoose={() => setChoosingMember(true)}
+                onClear={() => {
+                  setMember(null);
+                  setSpendOn(false);
+                  focusScan();
+                }}
+              />
               {overStock && (
                 <p className="font-bold text-bad">في قطعة أكتر من الموجود بالمتجر — عدّل العدد</p>
               )}
@@ -489,6 +570,7 @@ function Register({
             remaining={remaining}
             account={account}
             setAccount={setAccount}
+            points={spend > 0 ? { points: spend, syp: pointsSyp } : null}
             ready={ready}
             busy={sell.isPending}
             error={sell.isError ? errorText(sell.error) : null}
@@ -501,6 +583,21 @@ function Register({
           />
         )}
       </div>
+
+      {choosingMember && (
+        <MemberPanel
+          onPick={(m) => {
+            setMember(m);
+            setSpendOn(false);
+            setChoosingMember(false);
+            focusScan();
+          }}
+          onClose={() => {
+            setChoosingMember(false);
+            focusScan();
+          }}
+        />
+      )}
 
       {searching && (
         <SearchPanel
@@ -539,6 +636,12 @@ function Register({
           {done.onAccount !== '0' && (
             <div className="text-2xl">
               على حساب {done.party?.nameAr}: {formatMoney(done.onAccount, 'SYP')}
+            </div>
+          )}
+          {done.member && (
+            <div className="text-2xl">
+              {done.member.nameAr}: {done.pointsEarned > 0 ? `+${done.pointsEarned} نقطة · ` : ''}
+              رصيده {done.member.points} نقطة
             </div>
           )}
           <div className="mt-4 rounded-xl bg-white px-8 py-4 text-2xl font-bold text-ok">
@@ -642,6 +745,7 @@ function PayStage({
   remaining,
   account,
   setAccount,
+  points,
   ready,
   busy,
   error,
@@ -656,6 +760,8 @@ function PayStage({
   remaining: bigint | null;
   account: { party: Party; amount: bigint } | null;
   setAccount: (a: { party: Party; amount: bigint } | null) => void;
+  /** Points the member spends on this bill, and their worth in SYP. */
+  points: { points: number; syp: bigint } | null;
   ready: boolean;
   busy: boolean;
   error: string | null;
@@ -669,7 +775,7 @@ function PayStage({
   const owed = remaining ?? 0n;
   const typedMinor = typed ? toMinorUnits(typed, currency) : null;
   const add = (c: DrawerCurrency, minor: bigint) => setPaid({ ...paid, [c]: paid[c] + minor });
-  const nothingYet = DRAWER.every((c) => paid[c] === 0n) && !account;
+  const nothingYet = DRAWER.every((c) => paid[c] === 0n) && !account && !points;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
@@ -786,6 +892,12 @@ function PayStage({
             </button>
           </div>
         ))}
+        {points && (
+          <div className="text-lg">
+            بالنقاط ({points.points} نقطة):{' '}
+            <span className="tabular font-bold">{formatMoney(points.syp.toString(), 'SYP')}</span>
+          </div>
+        )}
         {account && (
           <div className="flex items-center justify-between gap-2 text-lg">
             <span>
@@ -884,6 +996,130 @@ function Keypad({ onKey }: { onKey: (k: string) => void }) {
           {k}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** The bill's member (ADR-021): who they are, their points, and spending them on this bill. */
+function MemberBox({
+  member,
+  maxSpend,
+  spendOn,
+  pointsSyp,
+  minRedeem,
+  onToggleSpend,
+  onChoose,
+  onClear,
+}: {
+  member: Member | null;
+  maxSpend: number;
+  spendOn: boolean;
+  pointsSyp: bigint;
+  minRedeem: number | null;
+  onToggleSpend: () => void;
+  onChoose: () => void;
+  onClear: () => void;
+}) {
+  if (!member) {
+    return (
+      <Button variant="secondary" onClick={onChoose}>
+        👤 عضو — امسح الكرت أو دوّر عليه
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border-2 border-brand/40 bg-blush p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="font-bold">{member.nameAr}</div>
+          <div className="text-sm text-ink-muted">
+            <span dir="ltr">{member.code}</span> · {member.points} نقطة
+          </div>
+        </div>
+        <button
+          type="button"
+          className="min-h-10 rounded-lg px-3 text-bad"
+          aria-label="شيل العضو"
+          onClick={onClear}
+        >
+          ✕
+        </button>
+      </div>
+      {maxSpend > 0 ? (
+        <Button variant={spendOn ? 'primary' : 'secondary'} onClick={onToggleSpend}>
+          {spendOn
+            ? `✓ بيصرف ${maxSpend} نقطة = ${formatMoney(pointsSyp.toString(), 'SYP')} — إلغاء`
+            : `اصرف ${maxSpend} نقطة من الفاتورة`}
+        </Button>
+      ) : (
+        minRedeem !== null &&
+        member.points > 0 &&
+        member.points < minRedeem && (
+          <div className="text-sm text-ink-muted">بيصرف النقاط من {minRedeem} نقطة وفوق</div>
+        )
+      )}
+    </div>
+  );
+}
+
+/** عضو: find a member by name, phone or card number, or register a new one on the spot. */
+function MemberPanel({ onPick, onClose }: { onPick: (m: Member) => void; onClose: () => void }) {
+  const { data: user } = useQuery(meQuery);
+  const [q, setQ] = useState('');
+  const [adding, setAdding] = useState(false);
+  const term = q.trim();
+  const { data: found = [], isFetching } = useQuery({
+    ...membersQuery(term),
+    enabled: term.length >= 2,
+  });
+  const shown = found.filter((m) => m.isActive).slice(0, 12);
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col gap-3 overflow-y-auto bg-surface p-4 print:hidden">
+      <div className="flex gap-2">
+        <Input
+          autoFocus
+          value={q}
+          placeholder="اسم العضو أو تلفونه أو رقم كرته…"
+          onChange={(e) => setQ(e.target.value)}
+          className="min-h-16 text-2xl"
+          aria-label="بحث عن عضو"
+        />
+        <Button size="lg" variant="secondary" onClick={onClose}>
+          إغلاق <Kbd>Esc</Kbd>
+        </Button>
+      </div>
+      {can(user, 'members.manage') &&
+        (adding ? (
+          <NewMemberForm compact onDone={onPick} onCancel={() => setAdding(false)} />
+        ) : (
+          <Button
+            variant="secondary"
+            size="lg"
+            className="self-start"
+            onClick={() => setAdding(true)}
+          >
+            + سجّل عضو جديد
+          </Button>
+        ))}
+      {term.length >= 2 && !isFetching && shown.length === 0 && (
+        <p className="text-lg text-ink-muted">ما في عضو بهالبحث.</p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {shown.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            onClick={() => onPick(m)}
+            className="flex flex-col items-start rounded-xl border-2 border-stone bg-white p-3 text-start hover:border-brand"
+          >
+            <span className="text-lg font-bold">{m.nameAr}</span>
+            <span className="text-ink-muted">
+              <span dir="ltr">{m.code}</span> · <span dir="ltr">{m.phone}</span>
+            </span>
+            <span className="tabular font-bold">{m.points} نقطة</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

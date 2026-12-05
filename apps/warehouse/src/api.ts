@@ -324,11 +324,57 @@ export interface PosSale {
   /** على الحساب (ADR-016): what the customer owes for it; on a refund, what went back on it. */
   onAccount: string;
   party: { id: string; nameAr: string } | null;
+  /** ADR-021: the member with their balance now; points spent (given back) and earned (taken). */
+  member: { id: string; code: string; nameAr: string; points: number } | null;
+  pointsSpent: number;
+  pointsSyp: string;
+  pointsEarned: number;
   note: string | null;
   createdBy: { id: string; nameAr: string };
   createdAt: string;
   lines: PosSaleLine[];
   payments: { currency: DrawerCurrency; amount: string; rate: string; base: string }[];
+}
+
+/** العضوية (ADR-021). Money as strings: USD cents. */
+export interface Member {
+  id: string;
+  memberNo: number;
+  /** KSH-000127: the card's barcode and QR code. */
+  code: string;
+  nameAr: string;
+  nameEn: string | null;
+  phone: string;
+  birthDate: string | null;
+  notes: string | null;
+  isActive: boolean;
+  createdAt: string;
+  points: number;
+  pointsValue: string;
+}
+
+export type LoyaltyEntryKind = 'EARN' | 'REDEEM' | 'REVERSE' | 'RETURN' | 'ADJUST';
+
+export interface MemberDetail extends Member {
+  entries: {
+    id: string;
+    kind: LoyaltyEntryKind;
+    points: number;
+    valueBase: string;
+    saleId: string | null;
+    note: string | null;
+    createdBy: string;
+    createdAt: string;
+  }[];
+}
+
+export interface LoyaltySettings {
+  enabled: boolean;
+  pointsPerUsd: number;
+  /** USD cents one point is worth. */
+  pointValueCents: number;
+  minRedeem: number;
+  updatedAt: string;
 }
 
 export interface PosLookup {
@@ -1223,9 +1269,38 @@ export const api = {
       discount?: string;
       payments: { currency: DrawerCurrency; amount: string }[];
       account?: { partyId: string; amount: string };
+      member?: { memberId: string; spend: number };
     },
     idempotencyKey: string,
   ) => request<PosSale>('POST', '/retail/sales', input, { 'idempotency-key': idempotencyKey }),
+
+  // Membership and points (ADR-021).
+  loyaltySettings: async () => get<LoyaltySettings>('/loyalty/settings'),
+  updateLoyaltySettings: async (input: Omit<LoyaltySettings, 'updatedAt'>) =>
+    request<LoyaltySettings>('PUT', '/loyalty/settings', input),
+  members: async (q?: string) => get<Member[]>(`/members?${query({ q })}`),
+  member: async (id: string) => get<MemberDetail>(`/members/${id}`),
+  memberByCard: async (code: string) => get<Member>(`/members/card/${encodeURIComponent(code)}`),
+  createMember: async (input: {
+    nameAr: string;
+    nameEn?: string;
+    phone: string;
+    birthDate?: string;
+    notes?: string;
+  }) => post<Member>('/members', input),
+  updateMember: async (
+    id: string,
+    patch: Partial<{
+      nameAr: string;
+      nameEn: string;
+      phone: string;
+      birthDate: string | null;
+      notes: string;
+      isActive: boolean;
+    }>,
+  ) => request<Member>('PATCH', `/members/${id}`, patch),
+  adjustPoints: async (id: string, input: { points: number; reason: string }) =>
+    post<Member>(`/members/${id}/points`, input),
   refund: async (
     saleId: string,
     input: { shiftId: string; lines: { lineNo: number; quantity: number }[]; reason: string },

@@ -53,6 +53,14 @@ export const PERMISSIONS = {
     read: 'parties.read',
     manage: 'parties.manage',
   },
+  // Membership (ADR-021): register and look up members at the till; set the points rules and
+  // adjust a member's points by hand.
+  members: {
+    manage: 'members.manage',
+  },
+  loyalty: {
+    settings: 'loyalty.settings',
+  },
   admin: {
     users: 'admin.users.write',
     // Renaming warehouses and the store.

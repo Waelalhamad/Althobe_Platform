@@ -98,6 +98,13 @@ const ERRORS: Record<string, string> = {
   STOCKTAKE_STALE: 'هذا الجرد أقدم من 3 أيام والمخزون تغيّر بعده — ألغه واعمل جرد جديد',
   BACKDATED_NEEDS_REASON: 'القيد بتاريخ أقدم من يومين بده سبب مكتوب بالبيان',
   NOT_FOUND: 'غير موجود',
+  MEMBER_NOT_FOUND: 'ما في عضو بهالرقم',
+  MEMBER_PHONE_TAKEN: 'هالرقم مسجّل لعضو تاني — دوّر عليه بدل ما تسجّله مرة تانية',
+  MEMBER_STOPPED: 'هالعضو موقوف — رجّعه من صفحته أولاً',
+  POINTS_DISABLED: 'النقاط موقفة من «العضوية والنقاط» بالإعدادات',
+  NOT_ENOUGH_POINTS: 'ما عنده هالقد نقاط',
+  POINTS_BELOW_MINIMUM: 'أقل من الحد الأدنى لصرف النقاط',
+  POINTS_OVER_TOTAL: 'النقاط بتسوى أكتر من الفاتورة — اصرف أقل',
 };
 
 export function errorText(error: unknown): string {
@@ -301,6 +308,14 @@ export function toSypMinor(
   const n = amount * syp * 10n ** BigInt(EXPONENT.SYP);
   const d = own * 10n ** BigInt(EXPONENT[currency]);
   return (n * 2n + d) / (2n * d);
+}
+
+/**
+ * A membership card, not a piece (ADR-021): product barcodes are digits only; a card is three
+ * letters, a dash and its number (KSH-000127). A scanner on an Arabic layout types other letters.
+ */
+export function isMemberCode(code: string): boolean {
+  return /^\s*[^\d\s-]{3}-?\d{1,9}\s*$/u.test(code);
 }
 
 /** A selling price, or a clear "no price yet". */

@@ -120,6 +120,27 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
           value={formatMoney(sale.onAccount, 'SYP')}
         />
       )}
+      {sale.member && (
+        <>
+          <hr className="my-2 border-dashed border-black" />
+          <div>
+            العضو: {sale.member.nameAr} · <span dir="ltr">{sale.member.code}</span>
+          </div>
+          {sale.pointsSpent > 0 && (
+            <Row
+              label={`${refund ? 'رجعت نقاط' : 'بالنقاط'} (${sale.pointsSpent})`}
+              value={formatMoney(sale.pointsSyp, 'SYP')}
+            />
+          )}
+          {sale.pointsEarned > 0 && (
+            <Row
+              label={refund ? 'نقاط انسحبت' : 'نقاط هالفاتورة'}
+              value={`${refund ? '−' : '+'}${sale.pointsEarned}`}
+            />
+          )}
+          <Row label="رصيدك" value={`${sale.member.points} نقطة`} strong />
+        </>
+      )}
       {sale.note && <div className="mt-2 text-xs">{sale.note}</div>}
       <div className="mt-3 text-center text-xs">شكراً لزيارتكم</div>
     </div>

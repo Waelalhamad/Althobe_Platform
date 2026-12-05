@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 2026-10-19
+Last updated: 2026-12-05
 
 Read this first in every session. It is the only file that describes what actually exists.
 If it disagrees with the code, the code wins — and this file gets fixed in the same PR.
@@ -210,6 +210,21 @@ menu is grouped (الإعداد · المخزون · التقارير) and filte
 delete sit in a «إيقاف وحذف» box at the bottom; a green message confirms each save and names the
 next step; «؟» hints and the «المساعدة» page explain the words. Option types and values that
 nothing uses can now be deleted. Text is 18 px; label bars are sized in whole printer dots.
+
+**Membership and points, phase 1 (2026-12-05, ADR-021):**
+
+- **Members:** registered at the till or on «الأعضاء». Each has a card number `KSH-000127`, which
+  the card will carry as a barcode and a QR code.
+- **At the till:** the card is scanned like a piece. Each sale earns points on what is paid, and
+  the member can spend points on part of a bill. A refund gives spent points back and takes
+  earned ones back. The receipt shows the points and the balance.
+- **The rules** are on «العضوية والنقاط» in «الإعدادات». They start at 1 point per dollar, a point
+  worth 5 ¢, and at least 20 points to spend.
+- **The books:** the points are the store's debt in 2105, and what they cost goes to 5216.
+- **Tests:** 8 integration tests, 4 unit tests and 1 browser test.
+- **Not built yet:**
+  - the card template and printing on the Evolis printer (phase 2);
+  - points expiry, birthdays and Libya (phase 3).
 
 **Till printer (2026-11-21):** the shop's receipt printer is an Xprinter XP-T80Q (80 mm, USB) — the
 receipt's size already. `/cashier-setup.bat` (linked from «المساعدة») makes a desktop shortcut that

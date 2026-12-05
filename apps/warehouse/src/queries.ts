@@ -176,6 +176,15 @@ export const payrollRunQuery = (id: string) =>
   queryOptions({ queryKey: ['payroll', 'run', id], queryFn: async () => api.payrollRun(id) });
 
 // ─── Suppliers and customers (ADR-016). Keys start with 'parties'; moves also change 'books'. ──
+export const loyaltySettingsQuery = queryOptions({
+  queryKey: ['loyalty', 'settings'],
+  queryFn: api.loyaltySettings,
+});
+export const membersQuery = (q: string) =>
+  queryOptions({ queryKey: ['loyalty', 'members', q], queryFn: async () => api.members(q) });
+export const memberQuery = (id: string) =>
+  queryOptions({ queryKey: ['loyalty', 'member', id], queryFn: async () => api.member(id) });
+
 export const partiesQuery = (kind?: PartyKind, includeInactive = false) =>
   queryOptions({
     queryKey: ['parties', 'list', kind ?? 'all', includeInactive],

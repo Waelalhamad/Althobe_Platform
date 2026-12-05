@@ -17,6 +17,7 @@ import type { CatalogueService, VariantView } from '../catalogue/catalogue.servi
 import type { RatesService } from '../currency/rates.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LocationsService } from '../locations/locations.service.js';
+import type { LoyaltyService, RefundPoints, SalePoints } from '../loyalty/loyalty.service.js';
 import type { PartiesService } from '../parties/parties.service.js';
 import {
   DRAWER_CURRENCIES,
@@ -54,6 +55,7 @@ export interface RetailDeps {
   rates: RatesService;
   accounting: AccountingService;
   parties: PartiesService;
+  loyalty: LoyaltyService;
 }
 
 export interface ShiftCashView {
@@ -117,6 +119,14 @@ export interface SaleView {
   /** على الحساب: what the customer owes for it (on a refund: what went back on the account). */
   onAccount: bigint;
   party: { id: string; nameAr: string } | null;
+  /**
+   * The member (ADR-021) with their balance now. On a sale: points spent (and their SYP value)
+   * and points earned; on a refund: points given back and points taken back.
+   */
+  member: { id: string; code: string; nameAr: string; points: number } | null;
+  pointsSpent: number;
+  pointsSyp: bigint;
+  pointsEarned: number;
   note: string | null;
   createdBy: { id: string; nameAr: string };
   createdAt: Date;
@@ -130,7 +140,11 @@ const saleInclude = {
   payments: true,
   party: { select: { id: true, nameAr: true } },
   refunds: {
-    select: { onAccount: true, lines: { select: { refundOfLine: true, quantity: true } } },
+    select: {
+      total: true,
+      onAccount: true,
+      lines: { select: { refundOfLine: true, quantity: true } },
+    },
   },
 } satisfies Prisma.PosSaleInclude;
 
@@ -231,7 +245,15 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       ...new Set(rows.flatMap((r) => r.lines.map((l) => l.variantId))),
     ]);
     const byId = new Map(variants.map((v) => [v.id, v]));
+    const members = new Map(
+      (
+        await deps.loyalty.membersByIds(q, [
+          ...new Set(rows.flatMap((r) => (r.memberId ? [r.memberId] : []))),
+        ])
+      ).map((m) => [m.id, m]),
+    );
     return rows.map((r) => {
+      const member = r.memberId ? members.get(r.memberId) : undefined;
       const refunded = new Map<number, number>();
       for (const refund of r.refunds) {
         for (const l of refund.lines) {
@@ -256,6 +278,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         sypRate: r.sypRate.toString(),
         onAccount: r.onAccount,
         party: r.party,
+        member: member
+          ? { id: member.id, code: member.code, nameAr: member.nameAr, points: member.points }
+          : null,
+        pointsSpent: r.pointsSpent,
+        pointsSyp: r.pointsSyp,
+        pointsEarned: r.pointsEarned,
         note: r.note,
         createdBy: r.createdBy,
         createdAt: r.createdAt,
@@ -479,6 +507,22 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             const customer = data.account
               ? await deps.parties.customerForSale(tx, data.account.partyId)
               : null;
+            const totalBase = toBaseAmount(total, 'SYP', sypRate);
+            const points: SalePoints | null = data.member
+              ? await deps.loyalty.salePoints(tx, {
+                  memberId: data.member.memberId,
+                  spend: data.member.spend,
+                  total,
+                  totalBase,
+                  toSyp: (usdCents) => toSyp(usdCents, 'USD', rates),
+                })
+              : null;
+            const pointsSyp = points?.spentSyp ?? 0n;
+            if (onAccount + pointsSyp > total) {
+              throw new ValidationError([
+                { path: 'account', message: 'More on account than is left after the points' },
+              ]);
+            }
             const paid = new Map<DrawerCurrency, bigint>();
             for (const p of data.payments)
               paid.set(p.currency, (paid.get(p.currency) ?? 0n) + p.amount);
@@ -487,8 +531,9 @@ export function createRetailService(db: Db, deps: RetailDeps) {
               requireRate(rates, currency);
               paidSyp += toSyp(amount, currency, rates);
             }
-            // Change comes back from cash only; what goes on account is not paid now.
-            const cashDue = total - onAccount;
+            // Change comes back from cash only; what goes on account or is paid with points is
+            // not paid now.
+            const cashDue = total - onAccount - pointsSyp;
             if (paidSyp < cashDue) throw new PaymentTooLowError(cashDue, paidSyp);
 
             const saleId = uuidv7();
@@ -518,12 +563,17 @@ export function createRetailService(db: Db, deps: RetailDeps) {
                 subtotal,
                 discount,
                 total,
-                totalBase: toBaseAmount(total, 'SYP', sypRate),
+                totalBase,
                 change: paidSyp - cashDue,
                 sypRate,
                 partyId: customer?.id ?? null,
                 onAccount,
                 onAccountBase,
+                memberId: points?.memberId ?? null,
+                pointsSpent: points?.spent ?? 0,
+                pointsSyp,
+                pointsBase: points?.spentBase ?? 0n,
+                pointsEarned: points?.earned ?? 0,
                 note: data.note ?? null,
                 createdById: ctx.userId,
                 lines: {
@@ -559,6 +609,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
                 createdById: ctx.userId,
               });
             }
+            if (points) await deps.loyalty.recordSale(tx, saleId, points, ctx.userId);
             return saleView(tx, saleId);
           },
         ),
@@ -608,12 +659,26 @@ export function createRetailService(db: Db, deps: RetailDeps) {
 
             const sypRate = requireRate(await ownerRates(), 'SYP');
             const totalBase = toBaseAmount(total, 'SYP', sypRate);
+            // ADR-021: points spent on the returned part come back as points, not cash, and the
+            // points it earned are taken back.
+            const points: RefundPoints | null = original.memberId
+              ? await deps.loyalty.refundPoints(tx, {
+                  saleId: original.id,
+                  memberId: original.memberId,
+                  total: original.total,
+                  before: original.refunds.reduce((s, r) => s + r.total, 0n),
+                  now: total,
+                  spentSyp: original.pointsSyp,
+                })
+              : null;
+            const pointsBack = points?.returnedSyp ?? 0n;
             // A sale on account is refunded onto the account first, as far as it went on it;
             // only the rest leaves the drawer.
+            const due = total - pointsBack;
             const accountLeft =
               original.onAccount - original.refunds.reduce((s, r) => s + r.onAccount, 0n);
-            const toAccount = accountLeft > 0n ? (total < accountLeft ? total : accountLeft) : 0n;
-            const cashBack = total - toAccount;
+            const toAccount = accountLeft > 0n ? (due < accountLeft ? due : accountLeft) : 0n;
+            const cashBack = due - toAccount;
             const toAccountBase = toBaseAmount(toAccount, 'SYP', sypRate);
             const refundId = uuidv7();
             const receiptNo = await nextReceipt(tx, 'REFUND', year());
@@ -649,6 +714,11 @@ export function createRetailService(db: Db, deps: RetailDeps) {
                 partyId: toAccount > 0n ? original.partyId : null,
                 onAccount: toAccount,
                 onAccountBase: toAccountBase,
+                memberId: original.memberId,
+                pointsSpent: points?.returned ?? 0,
+                pointsSyp: pointsBack,
+                pointsBase: points?.returnedBase ?? 0n,
+                pointsEarned: points?.reversed ?? 0,
                 note: data.reason,
                 createdById: ctx.userId,
                 lines: {
@@ -687,6 +757,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
                 createdById: ctx.userId,
               });
             }
+            if (points) await deps.loyalty.recordRefund(tx, refundId, points, ctx.userId);
             return saleView(tx, refundId);
           },
         ),
@@ -707,8 +778,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         const before = await shiftView(tx, id);
         const sales = await tx.posSale.findMany({
           where: { shiftId: id },
-          select: { kind: true, totalBase: true, onAccountBase: true },
+          select: { id: true, kind: true, totalBase: true, onAccountBase: true },
         });
+        const points = await deps.loyalty.shiftPoints(
+          tx,
+          sales.map((s) => s.id),
+        );
         // What went on account is already in the books (ADR-016); the shift posts the cash part.
         const cashPart = (kind: string) =>
           sales
@@ -734,6 +809,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           cash,
           salesBase: cashPart('SALE'),
           refundsBase: cashPart('REFUND'),
+          pointsEarnedBase: points.earnedBase,
+          pointsSpentBase: points.spentBase,
         });
         for (const c of cash) {
           await tx.posShiftCash.update({

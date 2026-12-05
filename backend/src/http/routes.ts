@@ -692,6 +692,45 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await pos.refund(request.params.id, request.body as never, writeContextOf(request)),
     }));
 
+    // ── Membership and points (ADR-021) ───────────────────────────────────────────────────
+    const loy = s.loyalty;
+
+    priv.get('/loyalty/settings', async (request) => ({
+      data: await loy.getSettings(actorOf(request)),
+    }));
+
+    priv.put('/loyalty/settings', async (request) => ({
+      data: await loy.updateSettings(request.body, actorOf(request)),
+    }));
+
+    priv.get('/members', async (request: Query) => ({
+      data: await loy.listMembers(request.query, actorOf(request)),
+    }));
+
+    priv.post('/members', async (request) => ({
+      data: await loy.createMember(request.body, actorOf(request)),
+    }));
+
+    // A scanned or typed card: KSH-000127.
+    priv.get(
+      '/members/card/:code',
+      async (request: FastifyRequest<{ Params: { code: string } }>) => ({
+        data: await loy.findByCard(request.params.code, actorOf(request)),
+      }),
+    );
+
+    priv.get('/members/:id', async (request: Id) => ({
+      data: await loy.getMember(request.params.id, actorOf(request)),
+    }));
+
+    priv.patch('/members/:id', async (request: Id) => ({
+      data: await loy.updateMember(request.params.id, request.body, actorOf(request)),
+    }));
+
+    priv.post('/members/:id/points', async (request: Id) => ({
+      data: await loy.adjustPoints(request.params.id, request.body, actorOf(request)),
+    }));
+
     // ── Payroll (ADR-015). Advances, approving, paying and cancelling require Idempotency-Key.
     const pay = s.payroll;
     type LineId = FastifyRequest<{ Params: { id: string; lineId: string } }>;

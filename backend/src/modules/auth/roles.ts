@@ -29,6 +29,7 @@ export const ROLES = {
     P.inventory.return,
     P.products.read,
     P.retail.sell,
+    P.members.manage,
   ],
   accountant: [
     P.inventory.view,

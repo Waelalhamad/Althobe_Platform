@@ -41,6 +41,10 @@ export const saleSchema = z
         amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
       })
       .optional(),
+    /** العضوية (ADR-021): the member, and how many of their points pay part of the total. */
+    member: z
+      .object({ memberId: id, spend: z.number().int().min(0).max(100_000_000).default(0) })
+      .optional(),
     note: z.string().trim().max(300).optional(),
   })
   .refine((s) => s.payments.length > 0 || s.account, {

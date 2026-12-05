@@ -176,6 +176,9 @@ model User {
   employeeAdvances     EmployeeAdvance[]
   partyEntries         PartyEntry[]
   receiptTerms         ReceiptTerms[]
+  membersCreated       Member[]
+  loyaltyEntries       LoyaltyEntry[]
+  loyaltySettings      LoyaltySettings[]
   giftRecipients       GiftRecipient[]
   gifts                Gift[]
   shipmentsSent        Shipment[]            @relation("ShipmentSentBy")
@@ -708,23 +711,23 @@ model ScanSessionEvent {
 // ─── Stocktake ─────────────────────────────────────────────────────────────────────────────────
 
 model Stocktake {
-  id          String          @id @default(uuid(7)) @db.Uuid
-  locationId  String          @map("location_id") @db.Uuid
-  scope       StocktakeScope
+  id           String          @id @default(uuid(7)) @db.Uuid
+  locationId   String          @map("location_id") @db.Uuid
+  scope        StocktakeScope
   // Applied by whoever counted it, with nobody else who may apply (re-audit 2026-10-24).
-  appliedAlone Boolean  @default(false) @map("applied_alone")
-  status      StocktakeStatus @default(DRAFT)
-  note        String?
-  snapshotAt  DateTime?       @map("snapshot_at") @db.Timestamptz(3)
+  appliedAlone Boolean         @default(false) @map("applied_alone")
+  status       StocktakeStatus @default(DRAFT)
+  note         String?
+  snapshotAt   DateTime?       @map("snapshot_at") @db.Timestamptz(3)
   // Highest ledger seq included in the expected quantities. Movements at this location with a
   // higher seq happened after the snapshot, and review warns about them.
-  snapshotSeq BigInt?         @map("snapshot_seq")
-  createdById String          @map("created_by") @db.Uuid
-  appliedById String?         @map("applied_by") @db.Uuid
-  appliedAt   DateTime?       @map("applied_at") @db.Timestamptz(3)
-  cancelledAt DateTime?       @map("cancelled_at") @db.Timestamptz(3)
-  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  snapshotSeq  BigInt?         @map("snapshot_seq")
+  createdById  String          @map("created_by") @db.Uuid
+  appliedById  String?         @map("applied_by") @db.Uuid
+  appliedAt    DateTime?       @map("applied_at") @db.Timestamptz(3)
+  cancelledAt  DateTime?       @map("cancelled_at") @db.Timestamptz(3)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   location  Location @relation(fields: [locationId], references: [id])
   createdBy User     @relation("StocktakeCreatedBy", fields: [createdById], references: [id])
@@ -964,7 +967,16 @@ model PosSale {
   lines     PosSaleLine[]
   payments  PosPayment[]
 
-  party Party? @relation(fields: [partyId], references: [id])
+  // Membership (ADR-021): the member, and the points spent on it (on a refund: given back) with
+  // their value in SYP and USD cents, and the points it earned (on a refund: taken back).
+  memberId     String? @map("member_id") @db.Uuid
+  pointsSpent  Int     @default(0) @map("points_spent")
+  pointsSyp    BigInt  @default(0) @map("points_syp")
+  pointsBase   BigInt  @default(0) @map("points_base")
+  pointsEarned Int     @default(0) @map("points_earned")
+
+  party  Party?  @relation(fields: [partyId], references: [id])
+  member Member? @relation(fields: [memberId], references: [id], onDelete: Restrict)
 
   @@unique([kind, receiptYear, receiptNo], map: "uq_pos_sales_receipt")
   @@index([shiftId], map: "idx_pos_sales_shift_id")
@@ -1300,4 +1312,70 @@ model ShipmentLine {
 
   @@id([shipmentId, variantId])
   @@map("shipment_lines")
+}
+
+// ─── Membership and points (ADR-021) ─────────────────────────────────────────────────────────
+
+model Member {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  // Shown as KSH-000127; from member_no_seq, never reused.
+  memberNo    Int       @unique @default(dbgenerated("nextval('member_no_seq'::regclass)")) @map("member_no")
+  nameAr      String    @map("name_ar")
+  nameEn      String?   @map("name_en")
+  // Digits only.
+  phone       String    @unique
+  birthDate   DateTime? @map("birth_date") @db.Date
+  notes       String?
+  branch      String    @default("SY") @db.Char(2)
+  isActive    Boolean   @default(true) @map("is_active")
+  createdById String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy User           @relation(fields: [createdById], references: [id])
+  entries   LoyaltyEntry[]
+  posSales  PosSale[]
+
+  @@index([nameAr], map: "idx_members_name_ar")
+  @@map("members")
+}
+
+model LoyaltyEntry {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  // EARN · REDEEM · REVERSE · RETURN · ADJUST · REVALUE (no member: all points at once)
+  kind           String
+  memberId       String?  @map("member_id") @db.Uuid
+  // Adds to the member's balance when > 0.
+  points         Int
+  // The points' value in USD cents when it happened, same sign.
+  valueBase      BigInt   @map("value_base")
+  saleId         String?  @map("sale_id") @db.Uuid
+  // ADJUST and REVALUE post at once; sales post with their shift.
+  journalEntryId String?  @map("journal_entry_id") @db.Uuid
+  note           String?
+  createdById    String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  member    Member? @relation(fields: [memberId], references: [id])
+  createdBy User    @relation(fields: [createdById], references: [id])
+
+  @@index([memberId, createdAt], map: "idx_loyalty_entries_member")
+  @@index([saleId], map: "idx_loyalty_entries_sale")
+  @@map("loyalty_entries")
+}
+
+/// One row (id = 1): the rules the owner sets on «العضوية».
+model LoyaltySettings {
+  id              Int      @id @default(1) @db.SmallInt
+  enabled         Boolean  @default(true)
+  pointsPerUsd    Int      @default(1) @map("points_per_usd")
+  // USD cents one point is worth when spent.
+  pointValueCents Int      @default(5) @map("point_value_cents")
+  minRedeem       Int      @default(20) @map("min_redeem")
+  updatedById     String?  @map("updated_by") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id])
+
+  @@map("loyalty_settings")
 }

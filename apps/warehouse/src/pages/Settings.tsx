@@ -5,7 +5,14 @@ import { PAGES } from '../help';
 import { can, meQuery } from '../queries';
 
 type To =
-  '/options' | '/locations' | '/rates' | '/users' | '/finance/accounts' | '/account' | '/help';
+  | '/options'
+  | '/locations'
+  | '/rates'
+  | '/users'
+  | '/finance/accounts'
+  | '/settings/loyalty'
+  | '/account'
+  | '/help';
 
 const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
   {
@@ -31,6 +38,12 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     title: 'المستخدمون',
     hint: 'من يدخل النظام وما دوره',
     anyOf: ['admin.users.write'],
+  },
+  {
+    to: '/settings/loyalty',
+    title: 'العضوية والنقاط',
+    hint: 'كم نقطة على كل دولار، وقديش بتسوى النقطة',
+    anyOf: ['loyalty.settings'],
   },
   {
     to: '/finance/accounts',

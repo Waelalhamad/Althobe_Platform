@@ -90,6 +90,23 @@ export interface RetailShiftPosting {
   /** USD cents of the sales, valued when rung up. */
   salesBase: bigint;
   refundsBase: bigint;
+  /**
+   * Membership points (ADR-021), USD cents. Earned, net of those taken back by refunds: what
+   * the points cost (5216 → 2105). Spent, net of those given back: part of the sales paid out of
+   * the members' points instead of the drawer (2105 → sales).
+   */
+  pointsEarnedBase?: bigint;
+  pointsSpentBase?: bigint;
+}
+
+/** A change to the members' points outside a sale (ADR-021): an adjustment or a new value. */
+export interface LoyaltyPosting {
+  sourceType: 'LOYALTY_ADJUST' | 'LOYALTY_REVALUE';
+  sourceId: string;
+  createdById: string;
+  memo: string;
+  /** USD cents the store's debt to members grows by (< 0: shrinks). */
+  base: bigint;
 }
 
 export interface AccountingDeps {
@@ -390,6 +407,16 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
         const returns = await accountByRole(tx, 'SALES_RETURNS');
         lines.push(line(returns, 'USD', shift.refundsBase, '1', { branch }));
       }
+      const earned = shift.pointsEarnedBase ?? 0n;
+      const spent = shift.pointsSpentBase ?? 0n;
+      if (earned !== 0n || spent !== 0n) {
+        const points = await accountByRole(tx, 'LOYALTY_POINTS');
+        if (earned !== 0n) {
+          const cost = await accountByRole(tx, 'LOYALTY_EXPENSE');
+          lines.push(line(cost, 'USD', earned, '1', { branch }));
+        }
+        lines.push(line(points, 'USD', spent - earned, '1', { branch }));
+      }
       const kept = lines.filter((l) => l.amountBase !== 0n || l.amountCurrency !== 0n);
       const residual = kept.reduce((s, l) => s + l.amountBase, 0n);
       if (residual !== 0n) {
@@ -406,6 +433,28 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
           sourceId: shift.shiftId,
           createdById: shift.createdById,
           lines: kept,
+        },
+      ]);
+      return id!;
+    },
+
+    /** Membership points changed outside a sale (ADR-021), posted at once: 5216 ↔ 2105. */
+    async postLoyalty(tx: Tx, p: LoyaltyPosting): Promise<string> {
+      const branch: Branch = 'SY';
+      const points = await accountByRole(tx, 'LOYALTY_POINTS');
+      const cost = await accountByRole(tx, 'LOYALTY_EXPENSE');
+      const [id] = await postEntries(tx, [
+        {
+          voucherType: 'JOURNAL',
+          entryDate: businessDate(new Date()),
+          memo: p.memo,
+          sourceType: p.sourceType,
+          sourceId: p.sourceId,
+          createdById: p.createdById,
+          lines: [
+            line(cost, 'USD', p.base, '1', { branch }),
+            line(points, 'USD', -p.base, '1', { branch }),
+          ],
         },
       ]);
       return id!;

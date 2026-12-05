@@ -38,6 +38,7 @@ import { GiftsPage } from './pages/Gifts';
 import { ShipmentsPage } from './pages/Shipments';
 import { PartiesPage, PartyPage } from './pages/Parties';
 import { EmployeePage, PayrollPage, PayrollRunPage } from './pages/Payroll';
+import { LoyaltySettingsPage, MemberPage, MembersPage } from './pages/Members';
 import { PosPage } from './pages/Pos';
 import { PosShiftPage, PosShiftsPage } from './pages/PosShifts';
 import { ReceiptPage } from './pages/Receipt';
@@ -78,6 +79,17 @@ const routes = [
   createRoute({ getParentRoute: () => appRoute, path: '/', component: HomePage }),
   createRoute({ getParentRoute: () => appRoute, path: '/stock', component: StockHomePage }),
   createRoute({ getParentRoute: () => appRoute, path: '/settings', component: SettingsPage }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/settings/loyalty',
+    component: LoyaltySettingsPage,
+  }),
+  createRoute({ getParentRoute: () => appRoute, path: '/members', component: MembersPage }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/members/$memberId',
+    component: MemberPage,
+  }),
   createRoute({ getParentRoute: () => appRoute, path: '/products', component: CategoriesPage }),
   createRoute({
     getParentRoute: () => appRoute,

@@ -392,7 +392,7 @@ describe('who may do what', () => {
       { parentId: (await account('52')).id, nameAr: 'مصاريف السيارة' },
       w.owner,
     );
-    expect(created).toMatchObject({ code: '5216', class: 5, isPostable: true });
+    expect(created).toMatchObject({ code: '5217', class: 5, isPostable: true });
   });
 });
 

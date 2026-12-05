@@ -80,6 +80,7 @@ export const DEFAULT_CHART: AccountDef[] = [
   { code: '2102', nameAr: 'رواتب مستحقة', role: 'SALARIES_PAYABLE' },
   { code: '2103', nameAr: 'ضرائب ورسوم مستحقة' },
   { code: '2104', nameAr: 'دفعات مقدمة من الزبائن' },
+  { code: '2105', nameAr: 'نقاط عضوية الزبائن', role: 'LOYALTY_POINTS' },
 
   { code: '3', nameAr: 'حقوق الملكية', heading: true },
   { code: '3101', nameAr: 'رأس المال', role: 'CAPITAL' },
@@ -119,6 +120,7 @@ export const DEFAULT_CHART: AccountDef[] = [
   { code: '5213', nameAr: 'أجور شحن الطلبات' },
   { code: '5214', nameAr: 'إعلانات ممولة' },
   { code: '5215', nameAr: 'مصروف الإهلاك' },
+  { code: '5216', nameAr: 'تكلفة نقاط العضوية', role: 'LOYALTY_EXPENSE' },
   { code: '5298', nameAr: 'عجز وزيادة الصناديق', role: 'CASH_OVER_SHORT' },
   { code: '5299', nameAr: 'مصاريف متنوعة', role: 'MISC_EXPENSE' },
   { code: '55', nameAr: 'فروقات الصرف', heading: true },

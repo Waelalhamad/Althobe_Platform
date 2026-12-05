@@ -59,7 +59,10 @@ export type SystemRole =
   | 'MISC_EXPENSE'
   | 'GIFTS_EXPENSE'
   // Sent between branches and never arrived (F-04).
-  | 'SHIPPING_LOSS';
+  | 'SHIPPING_LOSS'
+  // Membership points (ADR-021): the store's debt to members, and what the points cost.
+  | 'LOYALTY_POINTS'
+  | 'LOYALTY_EXPENSE';
 
 /** A line about to be posted. amountBase is USD cents, debit positive. */
 export interface DraftLine {
