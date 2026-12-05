@@ -28,6 +28,11 @@ laptop with two printers could not send each paper to its own printer without a 
     Private Network Access header.
   - A token, made once per laptop, is pasted once per browser.
   - A repeated `jobId` never prints twice, and every job is logged.
+- **Choosing by hand (2026-12-05):** the Xprinter driver may name the receipt printer by its
+  class (XP-80C, POS-80) rather than its model. Two things handle this:
+  - The receipt pattern is wider.
+  - «الطابعات» lists every printer installed on the laptop, so a printer can be picked for each
+    role. `POST /config` saves the choice in `printers.json`.
 - **Roles, not printer names:** `receipt` · `labels` · `waybill` · `card`. Each role finds its
   printer by model (`T80`, `365`, `480`, `Evolis`). `printers.json` beside the agent can name
   another printer.

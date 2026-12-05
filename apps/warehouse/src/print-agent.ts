@@ -30,6 +30,8 @@ export interface RoleState {
 
 export interface AgentStatus {
   roles: Record<PrintRole, RoleState>;
+  /** Every printer installed on this PC (agent 3 and later). */
+  printers?: string[];
 }
 
 export const agentToken = {
@@ -50,6 +52,24 @@ export async function agentStatus(): Promise<AgentStatus | null> {
   } catch {
     return null;
   }
+}
+
+/** Chooses the Windows printer for a role on this PC (null: back to finding it by name). */
+export async function agentChoose(role: PrintRole, printer: string | null): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${AGENT}/config`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${agentToken.get()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ [role]: printer }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new AgentError('NO_AGENT');
+  }
+  if (res.status === 401) throw new AgentError('BAD_TOKEN');
+  // An agent from before this choice existed answers 404: it must be installed again.
+  if (!res.ok) throw new AgentError(res.status === 404 ? 'OLD_AGENT' : 'PRINT_FAILED');
 }
 
 export class AgentError extends Error {
@@ -95,6 +115,7 @@ export const AGENT_ERRORS: Record<string, string> = {
   RIBBON_OUT: 'الريبون خلص',
   NO_CARDS: 'الكروت خلصت من الطابعة',
   PRINT_FAILED: 'ما انطبعت — جرّب مرة تانية',
+  OLD_AGENT: 'برنامج الطابعات على هالجهاز قديم — شغّل ملف التجهيز مرة تانية لينزل الجديد',
 };
 
 export const agentErrorText = (error: unknown) =>

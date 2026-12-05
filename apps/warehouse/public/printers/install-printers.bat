@@ -28,10 +28,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObj
 start "" /min powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%DEST%\althobe-print-agent.ps1"
 
 echo.
-echo Printers found on this PC:
-powershell -NoProfile -Command "$roles = [ordered]@{ 'Receipts   (XP-T80Q)' = 'T80'; 'Labels     (XP-365B)' = '365'; 'Waybills   (XP-480B)' = '480'; 'Cards      (Evolis) ' = 'Evolis' }; $all = (Get-Printer).Name; foreach ($r in $roles.Keys) { $p = $all | Where-Object { $_ -like ('*' + $roles[$r] + '*') } | Select-Object -First 1; if ($p) { Write-Host ('  OK  ' + $r + ' : ' + $p) } else { Write-Host ('  --  ' + $r + ' : not installed') } }"
+echo Printers installed on this PC:
+powershell -NoProfile -Command "(Get-Printer).Name | ForEach-Object { Write-Host ('    ' + $_) }"
 echo.
-echo A printer marked "--": plug it in, install its driver (xprinter.net / evolis.com), run this again.
+echo Found by the system:
+powershell -NoProfile -Command "$roles = [ordered]@{ 'Receipts   (XP-T80Q)' = 'T80|XP-?80|POS-?80|80C|Receipt'; 'Labels     (XP-365B)' = '365'; 'Waybills   (XP-480B)' = '480'; 'Cards      (Evolis) ' = 'Evolis' }; $all = (Get-Printer).Name; foreach ($r in $roles.Keys) { $p = $all | Where-Object { $_ -match $roles[$r] } | Select-Object -First 1; if ($p) { Write-Host ('  OK  ' + $r + ' : ' + $p) } else { Write-Host ('  --  ' + $r + ' : not found by name - choose it on the system: Settings > Printers') } }"
+echo.
+echo A printer marked "--" that IS installed: pick it on the system, Settings ^> Printers.
+echo One not installed at all: plug it in, install its driver (xprinter.net / evolis.com).
 echo.
 echo Printer token for this PC (copied - paste it once on the system: Settings ^> Printers):
 type "%DEST%\token.txt"

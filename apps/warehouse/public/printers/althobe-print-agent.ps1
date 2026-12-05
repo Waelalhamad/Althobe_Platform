@@ -3,11 +3,13 @@
 #   GET  /status  each role's printer and its state
 #   POST /print   { jobId, role, pages: [base64 PNG], widthMm, heightMm, copies }
 #                 with  Authorization: Bearer <token>
-# Roles and the printer each one finds (or set printers.json beside this file):
-#   receipt  Xprinter XP-T80Q   till receipts, 80 mm roll (72 mm printed)
-#   labels   Xprinter XP-365B   barcode labels, e.g. 50 x 30 mm
-#   waybill  Xprinter XP-480B   waybills, 100 x 150 mm
-#   card     Evolis Primacy 2   membership cards, both sides, CR80
+#   POST /config  { role: "<exact Windows printer name>" | null }  with the token: the system's
+#                 «الطابعات» page picks a printer for a role; kept in printers.json
+# Roles and the Windows names each one finds by itself (a printer.json choice comes first):
+#   receipt  Xprinter XP-T80Q   till receipts, 80 mm roll    names like XP-T80Q, XP-80C, POS-80
+#   labels   Xprinter XP-365B   barcode labels, 50 x 30 mm   names like XP-365B
+#   waybill  Xprinter XP-480B   waybills, 100 x 150 mm       names like XP-480B
+#   card     Evolis Primacy 2   membership cards, CR80       names like Evolis Primacy 2
 # Every image arrives at the printer's own dots (203 dpi thermal, 300 dpi card), so nothing is
 # scaled. -DryRun saves the pages as files instead of printing (for testing).
 param([int]$Port = 9123, [switch]$DryRun)
@@ -18,11 +20,21 @@ $Token = (Get-Content (Join-Path $Dir 'token.txt') -Raw).Trim()
 $LogFile = Join-Path $Dir 'jobs.log'
 $Allowed = @('https://system.arabthob.com', 'http://localhost:5180')
 $Evocom = 'C:\Program Files\Evolis Card Printer 2\Evolis Premium Suite 2\tools\evocom.exe'
-$Patterns = @{ receipt = 'T80'; labels = '365'; waybill = '480'; card = 'Evolis' }
+# How each role recognises its printer by name. The Xprinter driver often names a receipt printer
+# by its class (XP-80C, POS-80) rather than its model.
+$Patterns = @{
+  receipt = 'T80|XP-?80|POS-?80|80C|Receipt'
+  labels  = '365'
+  waybill = '480'
+  card    = 'Evolis'
+}
+$Roles = @('receipt', 'labels', 'waybill', 'card')
+# The printer chosen for a role on «الطابعات»: an exact Windows name.
 $ConfigFile = Join-Path $Dir 'printers.json'
+$Chosen = @{}
 if (Test-Path $ConfigFile) {
   $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
-  foreach ($p in $cfg.PSObject.Properties) { $Patterns[$p.Name] = [string]$p.Value }
+  foreach ($p in $cfg.PSObject.Properties) { if ($p.Value) { $Chosen[$p.Name] = [string]$p.Value } }
 }
 if (-not $DryRun) { Add-Type -AssemblyName System.Drawing }
 
@@ -70,15 +82,14 @@ function Get-Installed {
   return Get-WindowsPrinters
 }
 
-# The Windows printer for a role: an exact name from printers.json, else the first whose name
-# holds the model.
+# The Windows printer for a role: the one chosen on «الطابعات», else the first whose name looks
+# like the model. A role's own model wins over a looser match (a label printer is never taken
+# for the receipt printer).
 function Resolve-Printer([string]$role) {
-  $want = $Patterns[$role]
-  if (-not $want) { return $null }
-  $all = Get-Installed
-  $exact = $all | Where-Object { $_ -eq $want } | Select-Object -First 1
-  if ($exact) { return $exact }
-  return $all | Where-Object { $_ -like "*$want*" } | Select-Object -First 1
+  $all = @(Get-Installed)
+  if ($Chosen.ContainsKey($role) -and ($all -contains $Chosen[$role])) { return $Chosen[$role] }
+  $others = @($Roles | Where-Object { $_ -ne $role } | ForEach-Object { $Chosen[$_] } | Where-Object { $_ })
+  return $all | Where-Object { $_ -match $Patterns[$role] -and -not ($others -contains $_) } | Select-Object -First 1
 }
 
 function Get-CardFlags([string]$printer) {
@@ -173,9 +184,21 @@ while ($listener.IsListening) {
     if ($req.HttpMethod -eq 'OPTIONS') { Send $ctx 204 $null; continue }
     $path = $req.Url.AbsolutePath
     if ($req.HttpMethod -eq 'GET' -and $path -eq '/status') {
-      $roles = @{}
-      foreach ($role in @('receipt', 'labels', 'waybill', 'card')) { $roles[$role] = Get-RoleState $role }
-      Send $ctx 200 @{ agent = 2; roles = $roles }; continue
+      # Not $roles: PowerShell names ignore case, and that would overwrite $Roles.
+      $states = @{}
+      foreach ($r in $Roles) { $states[$r] = Get-RoleState $r }
+      Send $ctx 200 @{ agent = 3; roles = $states; printers = @(Get-Installed) }; continue
+    }
+    if ($req.HttpMethod -eq 'POST' -and $path -eq '/config') {
+      if ($req.Headers['Authorization'] -ne "Bearer $Token") { Send $ctx 401 @{ error = 'BAD_TOKEN' }; continue }
+      $body = (New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)).ReadToEnd() | ConvertFrom-Json
+      foreach ($p in $body.PSObject.Properties) {
+        if (-not ($Roles -contains $p.Name)) { continue }
+        if ($p.Value) { $Chosen[$p.Name] = [string]$p.Value } else { $Chosen.Remove($p.Name) }
+      }
+      ($Chosen | ConvertTo-Json -Compress) | Set-Content -Encoding UTF8 -Path $ConfigFile
+      Write-Log '-' 'config' (($Chosen.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '; ')
+      Send $ctx 200 @{ ok = $true }; continue
     }
     if ($req.HttpMethod -ne 'POST' -or $path -ne '/print') { Send $ctx 404 @{ error = 'NOT_FOUND' }; continue }
     if ($req.Headers['Authorization'] -ne "Bearer $Token") { Send $ctx 401 @{ error = 'BAD_TOKEN' }; continue }
@@ -186,7 +209,7 @@ while ($listener.IsListening) {
     $role = if ($body.role) { [string]$body.role } else { 'card' }
     $images = if ($body.pages) { @($body.pages) } else { @($body.front, $body.back) | Where-Object { $_ } }
     if (-not $jobId) { Send $ctx 400 @{ status = 'failed'; error = 'NO_JOB_ID' }; continue }
-    if (-not $Patterns.ContainsKey($role)) { Send $ctx 400 @{ jobId = $jobId; status = 'failed'; error = 'UNKNOWN_ROLE' }; continue }
+    if (-not ($Roles -contains $role)) { Send $ctx 400 @{ jobId = $jobId; status = 'failed'; error = 'UNKNOWN_ROLE' }; continue }
     if ($images.Count -eq 0) { Send $ctx 400 @{ jobId = $jobId; status = 'failed'; error = 'NO_PAGES' }; continue }
     if ($Printed.ContainsKey($jobId)) { Send $ctx 200 @{ jobId = $jobId; status = 'sent'; repeated = $true }; continue }
     $state = Get-RoleState $role

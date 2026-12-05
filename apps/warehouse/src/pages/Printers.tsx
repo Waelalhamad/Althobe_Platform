@@ -1,9 +1,19 @@
-import { Alert, Button, Card, Field, Input, PageTitle, useToast } from '@althobe/ui/components';
+import {
+  Alert,
+  Button,
+  Card,
+  Field,
+  Input,
+  PageTitle,
+  Select,
+  useToast,
+} from '@althobe/ui/components';
 import { toSVG } from 'bwip-js/browser';
 import { useEffect, useState } from 'react';
 import { captureElement, mmToDots, padToWidth, png } from '../print';
 import {
   AGENT_ERRORS,
+  agentChoose,
   agentErrorText,
   agentPrint,
   agentStatus,
@@ -103,6 +113,17 @@ export function PrintersPage() {
     void check();
   }, []);
 
+  const choose = async (role: PrintRole, printer: string) => {
+    setError(null);
+    try {
+      await agentChoose(role, printer || null);
+      toast(printer ? `${ROLE_INFO[role].name}: ${printer}` : 'رجع يدوّر عليها لحاله');
+      await check();
+    } catch (e) {
+      setError(agentErrorText(e));
+    }
+  };
+
   const test = async (role: PrintRole) => {
     setBusy(role);
     setError(null);
@@ -192,6 +213,23 @@ export function PrintersPage() {
                 )}
               </div>
               <RoleStateText state={state} />
+              {status?.printers && (
+                <Field label="الطابعة على هالجهاز">
+                  <Select
+                    dir="ltr"
+                    value={state?.printer ?? ''}
+                    disabled={!saved}
+                    onChange={(e) => void choose(role, e.target.value)}
+                  >
+                    <option value="">— لحالها حسب الاسم —</option>
+                    {status.printers.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               <Button
                 variant="secondary"
                 disabled={!state?.ready || !saved || busy !== null}
