@@ -77,6 +77,34 @@ export function SettingsPage() {
           </Link>
         ))}
       </div>
+      <Card className="mt-6 max-w-3xl">
+        <h2 className="mb-2 text-lg font-bold">السيستم كتطبيق على سطح المكتب</h2>
+        <p className="mb-3 text-ink-muted">
+          أيقونة الثوب العربي على سطح مكتب اللابتوب، بتفتح السيستم بنافذة لحاله متل أي برنامج.
+        </p>
+        <ol className="list-inside list-decimal space-y-1">
+          <li>
+            نزّل{' '}
+            <a className="text-brand underline" href="/icons/althobe-desktop.bat" download>
+              ملف أيقونة سطح المكتب
+            </a>{' '}
+            وشغّله مرة وحدة على اللابتوب (إذا حذّر ويندوز: «مزيد من المعلومات» ← «تشغيل على أي
+            حال»).
+          </li>
+          <li>
+            بتطلع أيقونة «الثوب العربي» على سطح المكتب. لتثبيتها بشريط المهام: افتحها، وكبسة يمين
+            على أيقونتها تحت ← «تثبيت على شريط المهام».
+          </li>
+        </ol>
+        <p className="mt-3 text-sm text-ink-muted">
+          أو من Chrome أو Edge: القائمة ⋮ ← «تثبيت الثوب العربي» (أو «التطبيقات» ← «تثبيت هذا الموقع
+          كتطبيق»). للأيقونة لحالها:{' '}
+          <a className="text-brand underline" href="/icons/althobe.ico" download>
+            althobe.ico
+          </a>
+          .
+        </p>
+      </Card>
     </>
   );
 }
