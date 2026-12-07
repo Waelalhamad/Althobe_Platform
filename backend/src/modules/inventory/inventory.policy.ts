@@ -1,7 +1,8 @@
 import type { LocationKind, MovementType } from '@prisma/client';
 
 // docs/inventory.md → "Movement policy by location kind". The single place this rule lives.
-// The store is stocked by transfer, never straight from a supplier, and retail does not reserve.
+// Retail does not reserve. The store also receives straight from a supplier (owner, 2026-12-07):
+// some goods go on sale before they ever reach a warehouse.
 
 const ALL_MOVEMENTS: readonly MovementType[] = [
   'OPENING',
@@ -19,9 +20,7 @@ const ALL_MOVEMENTS: readonly MovementType[] = [
 
 const ALLOWED_MOVEMENTS: Record<LocationKind, ReadonlySet<MovementType>> = {
   WAREHOUSE: new Set(ALL_MOVEMENTS),
-  // Receipts happen at warehouses only. A receipt's cost put right later reaches its pieces
-  // wherever they went, the store too (the only correction that can happen there).
-  STORE: new Set(ALL_MOVEMENTS.filter((type) => type !== 'PURCHASE')),
+  STORE: new Set(ALL_MOVEMENTS),
   // The road between branches (F-04): shipments pass through it, and what never arrives is
   // lost from it. Nothing else happens there.
   TRANSIT: new Set(['TRANSFER_OUT', 'TRANSFER_IN', 'SHIPPING_LOSS']),

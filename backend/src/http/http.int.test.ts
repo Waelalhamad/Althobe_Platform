@@ -239,12 +239,14 @@ describe('opening count over HTTP — the first real use', () => {
     });
     expect(sale.statusCode).toBe(200);
 
+    // A location-policy refusal: nothing but shipments happens on the road.
+    const road = (await t.services.locations.transitLocation(t.db)).id;
     const keeper = await login('keeper@test.local');
     const refused = await app.inject({
       method: 'POST',
       url: '/api/v1/scan-sessions',
       headers: keeper.headers,
-      payload: { kind: 'RECEIVE', locationId: w.store.id },
+      payload: { kind: 'DAMAGE', locationId: road, reason: 'تجربة' },
     });
     expect(refused.statusCode).toBe(422);
     expect(refused.json()).toMatchObject({ error: { code: 'MOVEMENT_NOT_ALLOWED_AT_LOCATION' } });

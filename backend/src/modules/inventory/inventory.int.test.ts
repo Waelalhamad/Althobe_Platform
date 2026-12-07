@@ -58,13 +58,13 @@ describe('receiveStock', () => {
     expect(await movementCount()).toBe(0);
   });
 
-  it('rejects receiving at the store (location policy)', async () => {
-    await expect(
-      inv.receiveStock(
-        { variantId: w.x.id, locationId: w.store.id, quantity: 10, unitCost: USD(1) },
-        write(w.owner),
-      ),
-    ).rejects.toMatchObject({ code: 'MOVEMENT_NOT_ALLOWED_AT_LOCATION' });
+  it('receives straight into the store too (goods on sale before any warehouse)', async () => {
+    const r = await inv.receiveStock(
+      { variantId: w.x.id, locationId: w.store.id, quantity: 10, unitCost: USD(1) },
+      write(w.owner),
+    );
+    expect(r.movements[0]).toMatchObject({ type: 'PURCHASE', quantity: 10, balanceAfter: 10 });
+    expect((await balanceOf(w.x.id, w.store.id)).quantity).toBe(10);
   });
 
   it('rejects an actor without inventory.receive', async () => {

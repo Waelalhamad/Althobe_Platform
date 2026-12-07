@@ -96,12 +96,19 @@ describe('RECEIVE session', () => {
     expect(await t.db.inventoryMovement.count()).toBe(0);
   });
 
-  it('cannot even be opened at the store', async () => {
-    await expect(
-      sessions.openSession({ kind: 'RECEIVE', locationId: w.store.id }, w.owner),
-    ).rejects.toMatchObject({
-      code: 'MOVEMENT_NOT_ALLOWED_AT_LOCATION',
-    });
+  it('can be done at the store too, straight from the supplier', async () => {
+    const session = await sessions.openSession(
+      { kind: 'RECEIVE', locationId: w.store.id },
+      w.owner,
+    );
+    await scan(session.id, w.x.barcode);
+    await sessions.setLineCost(
+      { sessionId: session.id, variantId: w.x.id, unitCost: USD(1500) },
+      w.owner,
+    );
+    const committed = await receipt(session.id);
+    expect(committed.movements.map((m) => [m.type, m.quantity])).toEqual([['PURCHASE', 1]]);
+    expect(await quantityAt(w.x.id, w.store.id)).toBe(1);
   });
 
   it('refuses an actor without inventory.receive', async () => {
@@ -248,7 +255,7 @@ describe('TRANSFER session', () => {
 });
 
 describe('SALE and RETURN sessions — goods leaving to and coming back from customers', () => {
-  /** Puts `quantity` of X into the store the only legal way: received at WH1, then transferred. */
+  /** Puts `quantity` of X into the store the usual way: received at WH1, then transferred. */
   async function stockTheStore(quantity: number) {
     await stock(t.services, w, w.x, w.wh1, quantity, USD(1000));
     await t.services.inventory.transferStock(

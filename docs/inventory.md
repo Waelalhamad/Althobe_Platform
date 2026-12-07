@@ -56,18 +56,18 @@ Which movement types each kind accepts. Enforced in `InventoryService`, defined 
 | Movement | WAREHOUSE | STORE | Why |
 | --- | --- | --- | --- |
 | `OPENING` | yes | yes | Both need an initial count |
-| `PURCHASE` | yes | **no** | Supplier goods arrive at a warehouse; the store is stocked by transfer |
+| `PURCHASE` | yes | yes | Most goods arrive at a warehouse; some go to the store first (owner, 2026-12-07) |
 | `SALE` | yes | yes | Wholesale ships from a warehouse; retail sells from the store |
 | `RETURN` | yes | yes | |
 | `TRANSFER_OUT` / `TRANSFER_IN` | yes | yes | |
 | `ADJUSTMENT` | yes | yes | |
 | `DAMAGE` | yes | yes | |
 | `STOCKTAKE` | yes | yes | |
-| `RECEIPT_CORRECTION` | yes | yes, cost only | A receipt's cost put right later reaches its pieces wherever they went: in again at the right cost and out at the old one, at each location; pieces already gone take the difference to COGS (5101). Refused while pieces of that variant are on the road (`RECEIPT_COST_ON_THE_ROAD`) |
+| `RECEIPT_CORRECTION` | yes | yes | A receipt's cost put right later reaches its pieces wherever they went: in again at the right cost and out at the old one, at each location; pieces already gone take the difference to COGS (5101). Refused while pieces of that variant are on the road (`RECEIPT_COST_ON_THE_ROAD`) |
 | Reservation | yes | **no** | Retail does not reserve; stock leaves at the moment of sale |
 
-Assumption to confirm: the store never receives directly from a supplier. If it does, it is a
-one-line change to the policy table, not a redesign.
+The store receives directly from a supplier too (owner, 2026-12-07): some goods go on sale
+before they ever reach a warehouse. It is still stocked mostly by transfer.
 
 ## Units of measure
 

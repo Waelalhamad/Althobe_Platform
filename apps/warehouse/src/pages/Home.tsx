@@ -448,8 +448,7 @@ function StartActions({
         {SESSION_KIND.OPENING}
       </Button>
     ),
-    // The store is stocked by transfer, never straight from a supplier (inventory.policy.ts).
-    canReceive && location.kind === 'WAREHOUSE' && (
+    canReceive && (
       <Button key="receive" disabled={busy} onClick={() => onStart({ ...base, kind: 'RECEIVE' })}>
         {SESSION_KIND.RECEIVE}
       </Button>
