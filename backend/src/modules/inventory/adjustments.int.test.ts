@@ -66,16 +66,24 @@ describe('manual adjustments (developer report F-03)', () => {
     expect(listed.map((r) => r.status).sort()).toEqual(['APPROVED', 'REJECTED']);
   });
 
-  it('with nobody else who may approve, the asker decides alone, and it says so', async () => {
+  it('with nobody else who may approve, it applies at once and the record says the asker did it alone', async () => {
+    // One waiting from before, while someone else could still approve.
+    const before = await ask(1, 'COUNT_DIFFERENCE', 'قبل');
+    expect(before.status).toBe('PENDING');
     await t.db.user.update({ where: { id: w.approver.userId }, data: { isActive: false } });
+
     const up = await ask(2, 'COUNT_DIFFERENCE', 'لقيناهم');
-    const listed = await inv.listAdjustmentRequests({ status: 'PENDING' }, w.owner);
-    expect(listed[0]).toMatchObject({ decideAlone: true });
-    await inv.approveAdjustment(up.requestId!, {}, write(w.owner));
+    expect(up.status).toBe('APPLIED');
     expect(await quantity()).toBe(22);
     const [done] = await inv.listAdjustmentRequests({ status: 'APPROVED' }, w.owner);
-    expect(done).toMatchObject({ selfApproved: true });
+    expect(done).toMatchObject({ selfApproved: true, delta: 2 });
     expect(done!.decisionNote).toMatch(/لحالو/);
+
+    // The one from before: the asker may now decide it alone.
+    const [waiting] = await inv.listAdjustmentRequests({ status: 'PENDING' }, w.owner);
+    expect(waiting).toMatchObject({ decideAlone: true });
+    await inv.approveAdjustment(before.requestId!, {}, write(w.owner));
+    expect(await quantity()).toBe(23);
   });
 
   it('refuses a reason outside the list, an increase that is not a count, and a gift (F-06 has its own)', async () => {

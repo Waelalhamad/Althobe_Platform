@@ -310,7 +310,9 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
     /**
      * تعديل يدوي (developer report F-03). A small take-away (at most 3 pieces and 50 $) applies
      * at once; anything bigger, and any increase, waits for someone else with
-     * inventory.adjust.approve and changes nothing until then.
+     * inventory.adjust.approve and changes nothing until then. When nobody else may approve
+     * (the owner alone, 2026-12-07), it applies at once too, and the request is kept as approved
+     * by the asker alone, so the record still shows it.
      */
     async requestAdjustment(input: AdjustStockInput, ctx: WriteContext) {
       assertPermission(ctx, PERMISSIONS.inventory.adjust);
@@ -325,6 +327,30 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
         if (small) {
           const result = await applyAdjustment(tx, data, ctx);
           return { status: 'APPLIED' as const, movements: result.movements, requestId: null };
+        }
+        const alone =
+          ctx.permissions.has(PERMISSIONS.inventory.adjustApprove) &&
+          !(await someoneElseHolds(tx, ctx.userId, PERMISSIONS.inventory.adjustApprove));
+        if (alone) {
+          const result = await applyAdjustment(tx, data, ctx);
+          const request = await tx.adjustmentRequest.create({
+            data: {
+              variantId: data.variantId,
+              locationId: data.locationId,
+              delta: data.delta,
+              reasonCode: data.reasonCode,
+              note: data.note || null,
+              valueEstimate: estimate,
+              requestedById: ctx.userId,
+              status: 'APPROVED',
+              decidedById: ctx.userId,
+              decidedAt: new Date(),
+              decisionNote: 'طبّقه لحالو (ما في غيرو بيوافق)',
+              selfApproved: true,
+              movementId: result.movements[0]!.id,
+            },
+          });
+          return { status: 'APPLIED' as const, movements: result.movements, requestId: request.id };
         }
         const request = await tx.adjustmentRequest.create({
           data: {
