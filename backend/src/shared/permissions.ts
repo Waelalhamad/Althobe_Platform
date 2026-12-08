@@ -61,6 +61,10 @@ export const PERMISSIONS = {
   loyalty: {
     settings: 'loyalty.settings',
   },
+  // Hiring for كشخة (ADR-023): write and publish jobs, read applications (personal data).
+  hiring: {
+    manage: 'hiring.manage',
+  },
   admin: {
     users: 'admin.users.write',
     // Renaming warehouses and the store.

@@ -213,6 +213,21 @@ Errors: `ADJUSTMENT_NOT_PENDING` (409), `RECEIPT_CORRECTION_NOT_POSSIBLE`, `SELF
 Still to come: reservation endpoints (with wholesale), the OpenAPI document, and a generated
 client (the app uses a hand-typed client in `apps/warehouse/src/api.ts`).
 
+## Endpoints — Hiring for كشخة (ADR-023) — implemented
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `GET` | `/careers/jobs` · `/careers/jobs/:id` (open jobs only) | public |
+| `POST` | `/careers/jobs/:id/apply` — `{ fullName, gender: MALE\|FEMALE, age, city, phone, whatsapp?, email?, education: NONE\|BASIC\|SECONDARY\|INSTITUTE\|UNIVERSITY, experienceYears, experience?, skills?, currentlyWorking, expectedSalary?, availableFrom?, message?, cv? }` (`cv`: base64 PDF or image ≤ 4 MB) → `{ number }`; 5 per IP per 10 minutes | public |
+| `GET` / `POST` | `/hiring/jobs` / `{ title, place, workType: FULL_TIME\|PART_TIME, description, requirements? }` (new jobs are `DRAFT`) | `hiring.manage` |
+| `GET` / `PATCH` | `/hiring/jobs/:id` | `hiring.manage` |
+| `POST` | `/hiring/jobs/:id/status` — `{ status: DRAFT\|OPEN\|CLOSED }` | `hiring.manage` |
+| `GET` | `/hiring/applications?jobId=&status=&q=` · `/hiring/applications/:id` · `/hiring/new-count` | `hiring.manage` |
+| `PATCH` | `/hiring/applications/:id` — `{ status?, notes? }` | `hiring.manage` |
+| `GET` | `/hiring/applications/:id/cv` redirects to a short-lived link | `hiring.manage` |
+
+Errors: `JOB_NOT_OPEN` (409), `CV_TOO_LARGE` (413), `INVALID_CV` (422).
+
 ## Methods and status codes
 
 | Method | Use | Success |

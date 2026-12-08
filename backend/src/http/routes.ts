@@ -49,6 +49,23 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     return { data: { ok: true } };
   });
 
+  // ── Careers page for كشخة (ADR-023): public, no account ──────────────────────────────────
+  api.get('/careers/jobs', async () => ({ data: await s.hiring.openJobs() }));
+
+  api.get('/careers/jobs/:id', async (request: Params<{ id: string }>) => ({
+    data: await s.hiring.openJob(request.params.id),
+  }));
+
+  // The CV rides along as base64 in JSON, like product photos. Few per person: nobody applies
+  // ten times in ten minutes.
+  api.post(
+    '/careers/jobs/:id/apply',
+    { bodyLimit: 6_000_000, config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } },
+    async (request: Params<{ id: string }>) => ({
+      data: await s.hiring.apply(request.params.id, request.body, { ip: request.ip }),
+    }),
+  );
+
   // Everything below requires a session.
   await api.register((priv, _options, done) => {
     priv.addHook('preHandler', authenticate);
@@ -399,6 +416,52 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
         const url = await s.gifts.photoUrl(request.params.id, actorOf(request));
         return reply.header('cache-control', 'private, max-age=300').redirect(url, 302);
+      },
+    );
+
+    // ── Hiring (ADR-023): hiring.manage ──────────────────────────────────────────────────────
+    priv.get('/hiring/jobs', async (request) => ({
+      data: await s.hiring.listJobs(actorOf(request)),
+    }));
+
+    priv.post('/hiring/jobs', async (request) => ({
+      data: await s.hiring.createJob(request.body, actorOf(request)),
+    }));
+
+    priv.get('/hiring/jobs/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.hiring.getJob(request.params.id, actorOf(request)),
+    }));
+
+    priv.patch('/hiring/jobs/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.hiring.updateJob(request.params.id, request.body, actorOf(request)),
+    }));
+
+    // { status: DRAFT | OPEN | CLOSED }: OPEN publishes it to the careers page.
+    priv.post('/hiring/jobs/:id/status', async (request: Params<{ id: string }>) => ({
+      data: await s.hiring.setJobStatus(request.params.id, request.body, actorOf(request)),
+    }));
+
+    priv.get('/hiring/applications', async (request) => ({
+      data: await s.hiring.listApplications(request.query, actorOf(request)),
+    }));
+
+    priv.get('/hiring/new-count', async (request) => ({
+      data: { count: await s.hiring.newCount(actorOf(request)) },
+    }));
+
+    priv.get('/hiring/applications/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.hiring.getApplication(request.params.id, actorOf(request)),
+    }));
+
+    priv.patch('/hiring/applications/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.hiring.updateApplication(request.params.id, request.body, actorOf(request)),
+    }));
+
+    priv.get(
+      '/hiring/applications/:id/cv',
+      async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
+        const url = await s.hiring.cvUrl(request.params.id, actorOf(request));
+        return reply.header('cache-control', 'private, no-store').redirect(url, 302);
       },
     );
 

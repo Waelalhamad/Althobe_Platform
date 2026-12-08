@@ -35,6 +35,7 @@ import { FinanceReportsPage, type ReportTab } from './pages/FinanceReports';
 import { VoucherPage, type VoucherKind } from './pages/Voucher';
 import { AdjustmentsPage } from './pages/Adjustments';
 import { GiftsPage } from './pages/Gifts';
+import { ApplicationPage, HiringPage } from './pages/Hiring';
 import { ShipmentsPage } from './pages/Shipments';
 import { PartiesPage, PartyPage } from './pages/Parties';
 import { EmployeePage, PayrollPage, PayrollRunPage } from './pages/Payroll';
@@ -108,6 +109,13 @@ const routes = [
   createRoute({ getParentRoute: () => appRoute, path: '/options', component: OptionsPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/adjustments', component: AdjustmentsPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/gifts', component: GiftsPage }),
+  // Hiring for كشخة (ADR-023)
+  createRoute({ getParentRoute: () => appRoute, path: '/hiring', component: HiringPage }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/hiring/applications/$applicationId',
+    component: ApplicationPage,
+  }),
   createRoute({ getParentRoute: () => appRoute, path: '/shipments', component: ShipmentsPage }),
   createRoute({
     getParentRoute: () => appRoute,

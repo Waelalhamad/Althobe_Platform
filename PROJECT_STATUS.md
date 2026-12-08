@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 2026-12-05
+Last updated: 2026-12-09
 
 Read this first in every session. It is the only file that describes what actually exists.
 If it disagrees with the code, the code wins — and this file gets fixed in the same PR.
@@ -26,6 +26,14 @@ page, the scan screen and balances. The suit (الطقم) types موديل ال�
 **Photos (2026-10-07, ADR-010):** product photos in the private S3 bucket — uploaded from phone or
 PC (shrunk in the browser), tagged with the option values they show; every variant, the product list
 and the scan screen show the best-matching photo. **Next for products:** categories.
+
+**Hiring for كشخة (2026-12-09, ADR-023):** «المالية» ← «التوظيف»: write a job, publish it, and
+read the applications from the public careers page (`apps/careers`, under `/jobs/` until its own
+domain is set with `CAREERS_HOSTS` / `CAREERS_URL`). The CV is optional. Applications move
+جديد ← مراجعة ← مقابلة ← مقبول / مرفوض, with private notes; only `hiring.manage` reads them.
+
+**The store receives directly (2026-12-07):** «استلام» works at the store too, for goods on sale
+before they reach a warehouse (`docs/inventory.md` policy table).
 
 **Re-audit fixes (2026-10-24):**
 - **Approving alone:** with nobody else active who may approve, the asker approves their own

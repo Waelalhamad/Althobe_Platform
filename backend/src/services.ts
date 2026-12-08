@@ -1,6 +1,7 @@
 import type { Db } from './shared/db.js';
 import type { PhotoStorage } from './shared/storage.js';
 import { createAccountingService } from './modules/accounting/accounting.service.js';
+import { createHiringService } from './modules/hiring/hiring.service.js';
 import { createGiftsService } from './modules/gifts/gifts.service.js';
 import { createLoyaltyService } from './modules/loyalty/loyalty.service.js';
 import { createPartiesService } from './modules/parties/parties.service.js';
@@ -54,6 +55,7 @@ export function createServices(db: Db, options: { storage?: PhotoStorage | null 
       storage: options.storage ?? null,
     }),
     payroll: createPayrollService(db, { accounting }),
+    hiring: createHiringService(db, { storage: options.storage ?? null }),
     scanSessions,
     shipments: createShipmentsService(db, ledgerDeps),
     stocktakes: createStocktakeService(db, ledgerDeps),

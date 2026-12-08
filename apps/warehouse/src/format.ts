@@ -119,6 +119,27 @@ export function errorText(error: unknown): string {
   return ERRORS.NETWORK!;
 }
 
+export const JOB_STATUS: Record<string, string> = {
+  DRAFT: 'مسودة',
+  OPEN: 'منشورة',
+  CLOSED: 'مسكّرة',
+};
+export const WORK_TYPE: Record<string, string> = { FULL_TIME: 'دوام كامل', PART_TIME: 'دوام جزئي' };
+export const APPLICATION_STATUS: Record<string, string> = {
+  NEW: 'جديد',
+  REVIEWING: 'قيد المراجعة',
+  INTERVIEW: 'مقابلة',
+  ACCEPTED: 'مقبول',
+  REJECTED: 'مرفوض',
+};
+export const EDUCATION: Record<string, string> = {
+  NONE: 'بدون شهادة',
+  BASIC: 'إعدادي',
+  SECONDARY: 'ثانوي',
+  INSTITUTE: 'معهد',
+  UNIVERSITY: 'جامعة',
+};
+
 export const STOCKTAKE_STATUS: Record<string, string> = {
   DRAFT: 'مسودة',
   COUNTING: 'قيد العد',

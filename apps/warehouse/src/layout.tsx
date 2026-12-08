@@ -22,6 +22,7 @@ type To =
   | '/finance/close'
   | '/finance/payroll'
   | '/finance/parties'
+  | '/hiring'
   | '/pos'
   | '/pos/shifts'
   | '/members';
@@ -85,6 +86,7 @@ const NAV: { section: Section; group: string | null; items: NavItem[] }[] = [
       { to: '/finance', label: 'الصناديق', anyOf: ['accounting.view'] },
       { to: '/finance/parties', label: 'الموردون والزبائن', anyOf: ['parties.read'] },
       { to: '/finance/payroll', label: 'الرواتب والسلف', anyOf: ['payroll.manage'] },
+      { to: '/hiring', label: 'التوظيف', anyOf: ['hiring.manage'] },
       { to: '/finance/reports', label: 'الأرباح والتقارير', anyOf: ['accounting.view'] },
     ],
   },
@@ -126,7 +128,7 @@ function visibleNav(user: User | undefined) {
 const SHARED = ['/rates', '/help', '/account', '/users', '/settings', '/options', '/locations'];
 
 function sectionOf(pathname: string, previous: Section): Section {
-  if (pathname.startsWith('/finance')) return 'finance';
+  if (pathname.startsWith('/finance') || pathname.startsWith('/hiring')) return 'finance';
   if (pathname.startsWith('/pos') || pathname.startsWith('/members')) return 'store';
   if (pathname === '/' || SHARED.some((p) => pathname.startsWith(p))) return previous;
   return 'stock';
@@ -194,6 +196,24 @@ export function AppLayout() {
   useEffect(() => setSection((previous) => sectionOf(pathname, previous)), [pathname]);
   const current = sections.some((s) => s.key === section) ? section : first;
   const nav = allNav.filter((g) => g.section === current);
+  // New applications from the careers page, shown on «التوظيف» (ADR-023).
+  const { data: fresh } = useQuery({
+    queryKey: ['hiring-new'],
+    queryFn: api.newApplications,
+    enabled: can(user, 'hiring.manage'),
+    refetchInterval: 5 * 60_000,
+  });
+  const label = (item: NavItem) =>
+    item.to === '/hiring' && fresh?.count ? (
+      <>
+        {item.label}{' '}
+        <span className="tabular rounded-full bg-white px-2 text-xs font-bold text-brand">
+          {fresh.count}
+        </span>
+      </>
+    ) : (
+      item.label
+    );
 
   const logout = async () => {
     await api.logout().catch(() => undefined);
@@ -230,7 +250,7 @@ export function AppLayout() {
                       activeProps={active}
                       activeOptions={{ exact: exact(item.to) }}
                     >
-                      {item.label}
+                      {label(item)}
                     </Link>
                   ))}
                 </div>
@@ -279,7 +299,7 @@ export function AppLayout() {
                       activeProps={active}
                       activeOptions={{ exact: exact(item.to) }}
                     >
-                      {item.label}
+                      {label(item)}
                     </Link>
                   ))}
                 </div>

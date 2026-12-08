@@ -31,6 +31,55 @@ export interface Gift {
   valueBaseAmount: string;
   undone: boolean;
 }
+// ─── Hiring for كشخة (ADR-023) ────────────────────────────────────────────────────────────────
+
+export type JobStatus = 'DRAFT' | 'OPEN' | 'CLOSED';
+export type WorkType = 'FULL_TIME' | 'PART_TIME';
+export type ApplicationStatus = 'NEW' | 'REVIEWING' | 'INTERVIEW' | 'ACCEPTED' | 'REJECTED';
+
+export interface JobInput {
+  title: string;
+  place: string;
+  workType: WorkType;
+  description: string;
+  requirements: string;
+}
+
+export interface Job extends Omit<JobInput, 'requirements'> {
+  id: string;
+  requirements: string | null;
+  status: JobStatus;
+  publishedAt: string | null;
+  createdAt: string;
+  counts: Record<ApplicationStatus | 'total', number>;
+}
+
+export interface JobApplication {
+  id: string;
+  number: number;
+  job: { id: string; title: string };
+  fullName: string;
+  gender: 'MALE' | 'FEMALE';
+  age: number;
+  city: string;
+  phone: string;
+  whatsapp: string | null;
+  email: string | null;
+  education: string;
+  experienceYears: number;
+  experience: string | null;
+  skills: string | null;
+  currentlyWorking: boolean;
+  expectedSalary: string | null;
+  availableFrom: string | null;
+  message: string | null;
+  hasCv: boolean;
+  cvType: string | null;
+  status: ApplicationStatus;
+  notes: string | null;
+  createdAt: string;
+}
+
 export type Currency = 'SYP' | 'USD' | 'LYD' | 'TRY';
 
 /** ADR-012: retail in SYP (Syria) and LYD (Libya), wholesale in USD. One currency per list. */
@@ -920,7 +969,7 @@ export interface AdjustmentRequest {
 }
 
 export const api = {
-  mode: async () => get<{ practice: boolean; photos: boolean }>('/mode'),
+  mode: async () => get<{ practice: boolean; photos: boolean; careersUrl: string }>('/mode'),
   login: async (email: string, password: string) => post<User>('/auth/login', { email, password }),
   logout: async () => post<{ ok: true }>('/auth/logout'),
   me: async () => get<User>('/auth/me'),
@@ -1076,6 +1125,19 @@ export const api = {
   ) => post<Gift>(`/gifts/${id}`, body),
   giftPhoto: async (id: string, image: string) => post<Gift>(`/gifts/${id}/photo`, { image }),
   gift: async (id: string) => get<Gift>(`/gifts/${id}`),
+  // Hiring (ADR-023)
+  jobs: async () => get<Job[]>('/hiring/jobs'),
+  createJob: async (input: JobInput) => post<Job>('/hiring/jobs', input),
+  updateJob: async (id: string, input: JobInput) =>
+    request<Job>('PATCH', `/hiring/jobs/${id}`, input),
+  setJobStatus: async (id: string, status: JobStatus) =>
+    post<Job>(`/hiring/jobs/${id}/status`, { status }),
+  applications: async (params: { jobId?: string; status?: string; q?: string }) =>
+    get<JobApplication[]>(`/hiring/applications?${query(params)}`),
+  application: async (id: string) => get<JobApplication>(`/hiring/applications/${id}`),
+  updateApplication: async (id: string, patch: { status?: ApplicationStatus; notes?: string }) =>
+    request<JobApplication>('PATCH', `/hiring/applications/${id}`, patch),
+  newApplications: async () => get<{ count: number }>('/hiring/new-count'),
   gifts: async (params: {
     from?: string;
     to?: string;

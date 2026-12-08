@@ -22,8 +22,14 @@ export interface ServerOptions {
   services: Services;
   /** Built warehouse app to serve from the same origin (production). */
   staticDir?: string;
+  /** Built careers page (ADR-023), served under /jobs/ — and at / on its own domains. */
+  careersDir?: string;
+  /** Domains that show the careers page at their root, e.g. jobs.example.com. */
+  careersHosts?: string[];
   /** Secure cookies need HTTPS; off only for local development over http. */
   secureCookies: boolean;
+  /** The public careers page (ADR-023): its own domain once set, else /jobs/ here. */
+  careersUrl?: string;
   /** Running against the practice database; the app shows a banner. */
   practice?: boolean;
   /** Rejects when a dependency (the database) is unreachable; backs GET /api/v1/health. */
@@ -32,12 +38,26 @@ export interface ServerOptions {
 }
 
 export async function buildServer(options: ServerOptions) {
+  const careersHosts = new Set((options.careersHosts ?? []).map((h) => h.toLowerCase()));
   const app = Fastify({
     logger: options.logger
       ? { redact: ['req.headers.cookie', 'req.headers.authorization', 'body.password'] }
       : false,
     trustProxy: true,
     bodyLimit: 1_000_000,
+    // On the careers page's own domain, / is the careers app: the same server, one origin, so
+    // the page calls /api/v1 with no CORS.
+    rewriteUrl: (req) => {
+      const url = req.url ?? '/';
+      const host = (req.headers['x-forwarded-host'] ?? req.headers.host ?? '')
+        .toString()
+        .split(':')[0]!
+        .toLowerCase();
+      if (!careersHosts.has(host) || url.startsWith('/api/') || url.startsWith('/jobs/')) {
+        return url;
+      }
+      return `/jobs${url}`;
+    },
   });
 
   // JSON has no bigint. Money and sequence numbers cross the wire as strings (docs/api.md).
@@ -95,7 +115,11 @@ export async function buildServer(options: ServerOptions) {
   });
 
   app.get('/api/v1/mode', () => ({
-    data: { practice: options.practice ?? false, photos: options.services.photos.enabled },
+    data: {
+      practice: options.practice ?? false,
+      photos: options.services.photos.enabled,
+      careersUrl: options.careersUrl ?? '/jobs/',
+    },
   }));
 
   // The host's health check (Railway): a release goes live only once it can reach the database.
@@ -130,14 +154,26 @@ export async function buildServer(options: ServerOptions) {
       const html = String(reply.getHeader('content-type') ?? '').startsWith('text/html');
       reply.header(
         'cache-control',
-        request.url.startsWith('/assets/') && !html
+        request.url.includes('/assets/') && !html
           ? 'public, max-age=31536000, immutable'
           : 'no-cache',
       );
     });
     await app.register(fastifyStatic, { root: options.staticDir, cacheControl: false });
-    // Client-side routes: any non-API GET falls back to the SPA shell.
+    const careersDir =
+      options.careersDir && existsSync(options.careersDir) ? options.careersDir : null;
+    if (careersDir) {
+      await app.register(fastifyStatic, {
+        root: careersDir,
+        prefix: '/jobs/',
+        decorateReply: false,
+        cacheControl: false,
+      });
+    }
+    // Client-side routes: any non-API GET falls back to its SPA's shell.
     app.setNotFoundHandler(async (request, reply) => {
+      if (request.method === 'GET' && careersDir && /^\/jobs(\/|$)/.test(request.url))
+        return reply.sendFile('index.html', careersDir);
       if (request.method === 'GET' && !request.url.startsWith('/api/'))
         return reply.sendFile('index.html');
       return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });

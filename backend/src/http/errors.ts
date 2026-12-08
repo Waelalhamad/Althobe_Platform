@@ -39,6 +39,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   RECEIPT_NEEDS_SOURCE: 409,
   ADJUSTMENT_NOT_PENDING: 409,
   MEMBER_PHONE_TAKEN: 409,
+  CV_TOO_LARGE: 413,
+  JOB_NOT_OPEN: 409,
 };
 
 export function statusFor(error: DomainError): number {

@@ -33,6 +33,13 @@ if (installed) console.log(`accounting: installed ${installed} accounts`);
 const app = await buildServer({
   services,
   staticDir: join(import.meta.dirname, '..', '..', 'apps', 'warehouse', 'dist'),
+  careersDir: join(import.meta.dirname, '..', '..', 'apps', 'careers', 'dist'),
+  // The careers page's own domain(s), comma-separated; until set it lives at /jobs/.
+  careersHosts: (process.env.CAREERS_HOSTS ?? '')
+    .split(',')
+    .map((h) => h.trim())
+    .filter(Boolean),
+  careersUrl: process.env.CAREERS_URL || undefined,
   secureCookies: production,
   practice,
   checkHealth: async () => pingDb(db),

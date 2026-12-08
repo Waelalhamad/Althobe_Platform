@@ -71,6 +71,7 @@ stocktakes.applied_alone).
 Branch scope (ADR-020): users.branch SY | LY keeps a user to one branch's stock. Writes are checked
 in the stock ledger, and reads in each service (LOCATION_OUT_OF_BRANCH). Null means every branch.
 admin.gifts            (implemented, ADR-019: give gifts; owner only)
+hiring.manage          (implemented, ADR-023: jobs and applications — personal data)
 admin.undo             (implemented, ADR-018: undo a manual adjustment or damage; owner only)
 inventory.adjust.approve (implemented, ADR-017: accept or refuse someone else's adjustment)
 parties.read           (implemented, ADR-016: balances and statements of suppliers and customers)

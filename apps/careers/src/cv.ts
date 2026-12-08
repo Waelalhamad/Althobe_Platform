@@ -1,0 +1,40 @@
+// The CV, ready for the API as base64. A photo of a CV is shrunk in the browser (a phone photo is
+// 3–8 MB); a PDF goes as it is, up to the limit.
+
+const MAX_BYTES = 4 * 1024 * 1024;
+
+export class CvError extends Error {}
+
+export async function readCv(file: File): Promise<string> {
+  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+    if (file.size > MAX_BYTES) throw new CvError('ملف الـPDF أكبر من 4 ميغا.');
+    return toBase64(file);
+  }
+  if (!file.type.startsWith('image/')) throw new CvError('اختار ملف PDF أو صورة.');
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => {
+    throw new CvError('ما قدرنا نقرأ الصورة. جرّب صورة تانية أو PDF.');
+  });
+  try {
+    // 2000 px keeps a photographed page readable.
+    const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85),
+    );
+    if (!blob) throw new CvError('ما قدرنا نجهّز الصورة. جرّب PDF.');
+    return toBase64(blob);
+  } finally {
+    bitmap.close();
+  }
+}
+
+const toBase64 = async (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve((reader.result as string).split(',')[1] ?? '');
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.readAsDataURL(blob);
+  });

@@ -176,6 +176,7 @@ model User {
   employeeAdvances     EmployeeAdvance[]
   partyEntries         PartyEntry[]
   receiptTerms         ReceiptTerms[]
+  jobPostings          JobPosting[]
   membersCreated       Member[]
   loyaltyEntries       LoyaltyEntry[]
   loyaltySettings      LoyaltySettings[]
@@ -1383,4 +1384,72 @@ model LoyaltySettings {
   updatedBy User? @relation(fields: [updatedById], references: [id])
 
   @@map("loyalty_settings")
+}
+
+// ─── Hiring for كشخة (ADR-023) ───────────────────────────────────────────────────────────────
+// A job is written in the system and published to the public careers page; anyone may apply,
+// without an account. Applications are personal data: only hiring.manage reads them.
+
+model JobPosting {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  title        String
+  // Where the work is, as people say it: «دمشق — متجر كشخة».
+  place        String
+  // FULL_TIME · PART_TIME
+  workType     String    @default("FULL_TIME") @map("work_type")
+  description  String
+  requirements String?
+  // DRAFT · OPEN · CLOSED. Only OPEN shows on the careers page and takes applications.
+  status       String    @default("DRAFT")
+  publishedAt  DateTime? @map("published_at") @db.Timestamptz(3)
+  createdById  String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy    User             @relation(fields: [createdById], references: [id])
+  applications JobApplication[]
+
+  @@index([status], map: "idx_job_postings_status")
+  @@map("job_postings")
+}
+
+model JobApplication {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  // Told to the applicant: «رقم طلبك 42».
+  number           Int      @unique(map: "uq_job_applications_number") @default(autoincrement())
+  jobId            String   @map("job_id") @db.Uuid
+  fullName         String   @map("full_name")
+  // MALE · FEMALE
+  gender           String
+  age              Int
+  city             String
+  phone            String
+  whatsapp         String?
+  email            String?
+  // NONE · BASIC · SECONDARY · INSTITUTE · UNIVERSITY
+  education        String
+  experienceYears  Int      @map("experience_years")
+  experience       String?
+  skills           String?
+  currentlyWorking Boolean  @default(false) @map("currently_working")
+  expectedSalary   String?  @map("expected_salary")
+  availableFrom    String?  @map("available_from")
+  message          String?
+  // The CV is optional: a PDF or an image in the private bucket, under hiring/.
+  cvKey            String?  @map("cv_key")
+  cvType           String?  @map("cv_type")
+  // NEW · REVIEWING · INTERVIEW · ACCEPTED · REJECTED
+  status           String   @default("NEW")
+  // What the owner writes about the applicant; never shown to them.
+  notes            String?
+  ip               String?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  job JobPosting @relation(fields: [jobId], references: [id])
+
+  @@index([jobId, createdAt(sort: Desc)], map: "idx_job_applications_job")
+  @@index([status, createdAt(sort: Desc)], map: "idx_job_applications_status")
+  @@index([phone], map: "idx_job_applications_phone")
+  @@map("job_applications")
 }
