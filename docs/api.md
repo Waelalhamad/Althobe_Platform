@@ -213,6 +213,25 @@ Errors: `ADJUSTMENT_NOT_PENDING` (409), `RECEIPT_CORRECTION_NOT_POSSIBLE`, `SELF
 Still to come: reservation endpoints (with wholesale), the OpenAPI document, and a generated
 client (the app uses a hand-typed client in `apps/warehouse/src/api.ts`).
 
+## Endpoints — كشخة's online store (ADR-024) — phase 1 implemented
+
+Public routes need no session and are rate-limited per address (120 a minute; photos 600). Money
+is minor units in strings: `price: { syp, usd }`, where `usd` is whole dollars in cents at the
+owner's SYP rate, or null while no rate is set. Stock is never a count: `availability` is
+`IN | FEW | OUT`, with `left` (1 or 2) when `FEW`.
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| `GET` | `/store/catalogue` → `{ whatsapp, dollars, categories: [{ id, name, count }], products: [{ slug, title, category, photoId, price, priceFrom, available }] }` | public |
+| `GET` | `/store/products/:slug` → `{ slug, title, description, category, options: [{ group, value }], photos: [{ id, width, height }], price, sizes: [{ id, size, price, availability, left }] }`; 404 `PRODUCT_NOT_FOUND` when not shown | public |
+| `GET` | `/store/photos/:id?size=thumb\|full` → 302 to a signed link; 404 `PHOTO_NOT_FOUND` unless the product is shown | public |
+| `GET` | `/products/:id/store` → `{ productId, slug, title, defaultTitle, description, isPublished, publishedAt, problems: (NOT_PUBLISHED\|INACTIVE\|NO_PRICE)[], hasPhoto }` | `products.read` |
+| `PUT` | `/products/:id/store` — `{ published, title?, description? }` (the slug is set on the first save and never changes) | `store.publish` |
+
+The store page itself is served under `/shop/` (and at `/` on `STORE_HOSTS`), with
+`/shop/sitemap.xml` and `/shop/robots.txt`; each product address `/shop/p/<slug>` gets its own
+title, description, image and `Product` data in the HTML.
+
 ## Endpoints — Hiring for كشخة (ADR-023) — implemented
 
 | Method | Path | Permission |

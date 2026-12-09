@@ -25,6 +25,8 @@ const db = createDb();
 // Practice photos go under practice/ in the same bucket, apart from the real ones.
 const services = createServices(db, {
   storage: createS3Storage(process.env, practice ? 'practice/' : undefined),
+  // كشخة's online store (ADR-024): «اطلب عبر واتساب» goes to this number; unset hides it.
+  storeWhatsapp: process.env.STORE_WHATSAPP || null,
 });
 // The default chart of accounts (ADR-013): adds only what is missing, so it is safe every start.
 const installed = await services.accounting.installChart();
@@ -40,6 +42,13 @@ const app = await buildServer({
     .map((h) => h.trim())
     .filter(Boolean),
   careersUrl: process.env.CAREERS_URL || undefined,
+  // The online store (ADR-024): /shop/ here, and / on its own domain(s) once set (kashkha.sy).
+  storeDir: join(import.meta.dirname, '..', '..', 'apps', 'store', 'dist'),
+  storeHosts: (process.env.STORE_HOSTS ?? '')
+    .split(',')
+    .map((h) => h.trim())
+    .filter(Boolean),
+  storeUrl: process.env.STORE_URL || undefined,
   secureCookies: production,
   practice,
   checkHealth: async () => pingDb(db),

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import fastifyCookie from '@fastify/cookie';
 import fastifyRateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
@@ -9,6 +10,7 @@ import type { Authenticated } from '../modules/auth/auth.service.js';
 import type { Services } from '../services.js';
 import { errorBody, isDomainError, statusFor } from './errors.js';
 import { registerRoutes } from './routes.js';
+import { registerStorePages } from './store-pages.js';
 
 export const SESSION_COOKIE = 'althobe_session';
 
@@ -26,6 +28,12 @@ export interface ServerOptions {
   careersDir?: string;
   /** Domains that show the careers page at their root, e.g. jobs.example.com. */
   careersHosts?: string[];
+  /** Built online store for كشخة (ADR-024), served under /shop/ — and at / on its own domains. */
+  storeDir?: string;
+  /** Domains that show the store at their root, e.g. kashkha.sy. */
+  storeHosts?: string[];
+  /** The store's canonical home, e.g. https://kashkha.sy; else /shop/ on the request's host. */
+  storeUrl?: string;
   /** Secure cookies need HTTPS; off only for local development over http. */
   secureCookies: boolean;
   /** The public careers page (ADR-023): its own domain once set, else /jobs/ here. */
@@ -39,24 +47,24 @@ export interface ServerOptions {
 
 export async function buildServer(options: ServerOptions) {
   const careersHosts = new Set((options.careersHosts ?? []).map((h) => h.toLowerCase()));
+  const storeHosts = new Set((options.storeHosts ?? []).map((h) => h.toLowerCase()));
   const app = Fastify({
     logger: options.logger
       ? { redact: ['req.headers.cookie', 'req.headers.authorization', 'body.password'] }
       : false,
     trustProxy: true,
     bodyLimit: 1_000_000,
-    // On the careers page's own domain, / is the careers app: the same server, one origin, so
-    // the page calls /api/v1 with no CORS.
+    // On the careers page's own domain, / is the careers app, and on the store's, the store:
+    // the same server, one origin, so each page calls /api/v1 with no CORS.
     rewriteUrl: (req) => {
       const url = req.url ?? '/';
       const host = (req.headers['x-forwarded-host'] ?? req.headers.host ?? '')
         .toString()
         .split(':')[0]!
         .toLowerCase();
-      if (!careersHosts.has(host) || url.startsWith('/api/') || url.startsWith('/jobs/')) {
-        return url;
-      }
-      return `/jobs${url}`;
+      const prefix = careersHosts.has(host) ? '/jobs' : storeHosts.has(host) ? '/shop' : null;
+      if (!prefix || url.startsWith('/api/') || url.startsWith(`${prefix}/`)) return url;
+      return `${prefix}${url}`;
     },
   });
 
@@ -119,6 +127,7 @@ export async function buildServer(options: ServerOptions) {
       practice: options.practice ?? false,
       photos: options.services.photos.enabled,
       careersUrl: options.careersUrl ?? '/jobs/',
+      storeUrl: options.storeUrl ?? '/shop/',
     },
   }));
 
@@ -170,10 +179,34 @@ export async function buildServer(options: ServerOptions) {
         cacheControl: false,
       });
     }
+    const storeDir =
+      options.storeDir && existsSync(join(options.storeDir, 'index.html'))
+        ? options.storeDir
+        : null;
+    const sendStorePage = storeDir
+      ? registerStorePages(app, options.services.store, {
+          dir: storeDir,
+          hosts: storeHosts,
+          url: options.storeUrl,
+        })
+      : null;
+    if (storeDir) {
+      // The shell is never served as a file: its head is written per address (store-pages.ts).
+      await app.register(fastifyStatic, {
+        root: storeDir,
+        prefix: '/shop/',
+        decorateReply: false,
+        cacheControl: false,
+        index: false,
+        allowedPath: (path) => !path.endsWith('index.html'),
+      });
+    }
     // Client-side routes: any non-API GET falls back to its SPA's shell.
     app.setNotFoundHandler(async (request, reply) => {
       if (request.method === 'GET' && careersDir && /^\/jobs(\/|$)/.test(request.url))
         return reply.sendFile('index.html', careersDir);
+      if (request.method === 'GET' && sendStorePage && /^\/shop(\/|$|\?)/.test(request.url))
+        return sendStorePage(request, reply);
       if (request.method === 'GET' && !request.url.startsWith('/api/'))
         return reply.sendFile('index.html');
       return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found' } });

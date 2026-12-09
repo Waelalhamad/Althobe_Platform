@@ -186,6 +186,7 @@ model User {
   shipmentsReceived    Shipment[]            @relation("ShipmentReceivedBy")
   adjustmentsRequested AdjustmentRequest[]   @relation("AdjustmentRequestedBy")
   adjustmentsDecided   AdjustmentRequest[]   @relation("AdjustmentDecidedBy")
+  storeListings        StoreListing[]
 
   @@map("users")
 }
@@ -310,11 +311,12 @@ model Product {
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  category    Category            @relation(fields: [categoryId], references: [id])
-  styleValues ProductStyleValue[]
-  variants    ProductVariant[]
-  prices      ProductPrice[]
-  photos      ProductPhoto[]
+  category     Category            @relation(fields: [categoryId], references: [id])
+  styleValues  ProductStyleValue[]
+  variants     ProductVariant[]
+  prices       ProductPrice[]
+  photos       ProductPhoto[]
+  storeListing StoreListing?
 
   @@unique([categoryId, styleKey], map: "uq_products_category_style")
   @@map("products")
@@ -1452,4 +1454,26 @@ model JobApplication {
   @@index([status, createdAt(sort: Desc)], map: "idx_job_applications_status")
   @@index([phone], map: "idx_job_applications_phone")
   @@map("job_applications")
+}
+
+// ─── كشخة's online store (ADR-024) ────────────────────────────────────────────────────────────
+
+// A product as the store shows it. No row, or not published: hidden from the store. The slug is
+// the product's address (/p/<slug>), set once and never changed, so shared links keep working.
+model StoreListing {
+  productId   String    @id @map("product_id") @db.Uuid
+  slug        String    @unique(map: "uq_store_listings_slug")
+  title       String
+  description String?
+  isPublished Boolean   @default(false) @map("is_published")
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  updatedById String    @map("updated_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product   Product @relation(fields: [productId], references: [id])
+  updatedBy User    @relation(fields: [updatedById], references: [id])
+
+  @@index([isPublished], map: "idx_store_listings_is_published")
+  @@map("store_listings")
 }

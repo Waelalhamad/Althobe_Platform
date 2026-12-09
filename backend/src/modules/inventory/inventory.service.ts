@@ -666,6 +666,28 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
       return rows.map((r) => ({ movement: toMovementView(r), undone: r.reversedBy !== null }));
     },
 
+    /**
+     * Trusted call for the online store (ADR-024): pieces free to sell (on hand less held) per
+     * variant, summed over the given locations. A variant with none is absent.
+     */
+    async freeQuantities(
+      q: Queryable,
+      variantIds: string[],
+      locationIds: string[],
+    ): Promise<Map<string, number>> {
+      if (variantIds.length === 0 || locationIds.length === 0) return new Map();
+      const rows = await q.inventoryBalance.findMany({
+        where: { variantId: { in: variantIds }, locationId: { in: locationIds } },
+        select: { variantId: true, quantity: true, reservedQuantity: true },
+      });
+      const free = new Map<string, number>();
+      for (const r of rows) {
+        const n = Math.max(0, r.quantity - r.reservedQuantity);
+        free.set(r.variantId, (free.get(r.variantId) ?? 0) + n);
+      }
+      return free;
+    },
+
     /** Trusted call for accounting's books check: total stock value per location, USD cents. */
     async valueByLocation(
       q: Queryable,

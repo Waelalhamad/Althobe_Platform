@@ -13,6 +13,7 @@ variants (one value per type), SKUs, and barcodes — internal EAN-13 codes allo
 ## Used By
 
 - inventory — `variantsByIds`, `lookupBarcode` (trusted, inside inventory's transaction)
+- store (ADR-024) — `productsWithVariants` (trusted, read-only)
 
 ## Important Rules
 

@@ -245,6 +245,7 @@ export async function searchVariants(
   args: {
     q?: string | undefined;
     productId?: string | undefined;
+    productIds?: string[] | undefined;
     categoryId?: string | undefined;
     limit: number;
   },
@@ -258,6 +259,7 @@ export async function searchVariants(
         ...(args.categoryId ? { categoryId: args.categoryId } : {}),
       },
       ...(args.productId ? { productId: args.productId } : {}),
+      ...(args.productIds ? { productId: { in: args.productIds } } : {}),
       ...(text
         ? {
             OR: [

@@ -760,6 +760,21 @@ export class ApiError extends Error {
   }
 }
 
+/** What كشخة's online store shows of a product (ADR-024). */
+export interface StoreListing {
+  productId: string;
+  /** The product's address in the store; null until first saved. */
+  slug: string | null;
+  title: string;
+  defaultTitle: string;
+  description: string | null;
+  isPublished: boolean;
+  publishedAt: string | null;
+  /** Why the customer does not see it; empty: they do. */
+  problems: ('NOT_PUBLISHED' | 'INACTIVE' | 'NO_PRICE')[];
+  hasPhoto: boolean;
+}
+
 async function request<T>(
   method: string,
   path: string,
@@ -969,7 +984,8 @@ export interface AdjustmentRequest {
 }
 
 export const api = {
-  mode: async () => get<{ practice: boolean; photos: boolean; careersUrl: string }>('/mode'),
+  mode: async () =>
+    get<{ practice: boolean; photos: boolean; careersUrl: string; storeUrl: string }>('/mode'),
   login: async (email: string, password: string) => post<User>('/auth/login', { email, password }),
   logout: async () => post<{ ok: true }>('/auth/logout'),
   me: async () => get<User>('/auth/me'),
@@ -1051,6 +1067,12 @@ export const api = {
   setVariantActive: async (id: string, isActive: boolean) =>
     request<Variant>('PATCH', `/variants/${id}`, { isActive }),
   deleteVariant: async (id: string) => request<{ ok: true }>('DELETE', `/variants/${id}`),
+
+  storeListing: async (productId: string) => get<StoreListing>(`/products/${productId}/store`),
+  setStoreListing: async (
+    productId: string,
+    listing: { published: boolean; title?: string; description?: string | null },
+  ) => request<StoreListing>('PUT', `/products/${productId}/store`, listing),
 
   photos: async (productId: string) => get<Photo[]>(`/products/${productId}/photos`),
   uploadPhoto: async (

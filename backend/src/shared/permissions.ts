@@ -65,6 +65,10 @@ export const PERMISSIONS = {
   hiring: {
     manage: 'hiring.manage',
   },
+  // كشخة's online store (ADR-024): publish a product to the store, with its title and text.
+  store: {
+    publish: 'store.publish',
+  },
   admin: {
     users: 'admin.users.write',
     // Renaming warehouses and the store.

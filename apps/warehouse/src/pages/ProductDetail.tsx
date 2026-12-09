@@ -27,6 +27,7 @@ import { can, categoriesQuery, meQuery, optionGroupsQuery, productQuery } from '
 import { EditableAmount, useCatalogueRefresh } from './catalogue-parts';
 import { TermHint } from './Help';
 import { ProductPhotos } from './ProductPhotos';
+import { ProductStore } from './ProductStore';
 
 const route = getRouteApi('/app/products/$productId');
 
@@ -68,6 +69,7 @@ export function ProductDetailPage() {
 
       <PricesCard product={product} canPrice={canPrice} />
       <ProductPhotos productId={productId} canWrite={canWrite} />
+      <ProductStore productId={productId} canPublish={can(user, 'store.publish')} />
       <SizesTable variants={variants} canWrite={canWrite} canPrice={canPrice} />
       {canWrite && product.isActive && <AddSizes product={product} variants={variants} />}
       <NextStep

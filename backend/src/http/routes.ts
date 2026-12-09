@@ -66,6 +66,36 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     }),
   );
 
+  // ── كشخة's online store (ADR-024): public, no account ──────────────────────────────────
+  // Rate-limited per address: the pages read a lot, and nobody browses 120 pages a minute.
+  const storeLimit = { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } };
+
+  api.get('/store/catalogue', storeLimit, async () => ({ data: await s.store.catalogue() }));
+
+  api.get('/store/products/:slug', storeLimit, async (request: Params<{ slug: string }>) => ({
+    data: await s.store.product(request.params.slug),
+  }));
+
+  // <img src="/api/v1/store/photos/:id?size=thumb">: only photos of products the store shows,
+  // sent on to a signed link of the private bucket (valid for the rest of the hour and more).
+  api.get(
+    '/store/photos/:id',
+    { config: { rateLimit: { max: 600, timeWindow: '1 minute' } } },
+    async (
+      request: FastifyRequest<{ Params: { id: string }; Querystring: { size?: string } }>,
+      reply,
+    ) => {
+      const size = request.query.size === 'thumb' ? 'thumb' : 'full';
+      const url = await s.store.photoUrl(request.params.id, size);
+      if (!url) {
+        return reply
+          .code(404)
+          .send({ error: { code: 'PHOTO_NOT_FOUND', message: 'No such photo' } });
+      }
+      return reply.header('cache-control', 'public, max-age=300').redirect(url, 302);
+    },
+  );
+
   // Everything below requires a session.
   await api.register((priv, _options, done) => {
     priv.addHook('preHandler', authenticate);
@@ -244,6 +274,15 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
         return reply.header('cache-control', 'private, max-age=300').redirect(url, 302);
       },
     );
+
+    // What the online store shows of a product (ADR-024).
+    priv.get('/products/:id/store', async (request: Params<{ id: string }>) => ({
+      data: await s.store.getListing(request.params.id, actorOf(request)),
+    }));
+
+    priv.put('/products/:id/store', async (request: Params<{ id: string }>) => ({
+      data: await s.store.setListing(request.params.id, request.body as never, actorOf(request)),
+    }));
 
     // Option types (القصة، الزر، …) and their values.
     priv.get('/option-groups', async (request) => ({

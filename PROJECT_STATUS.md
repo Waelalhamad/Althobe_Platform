@@ -27,6 +27,26 @@ page, the scan screen and balances. The suit (الطقم) types موديل ال�
 PC (shrunk in the browser), tagged with the option values they show; every variant, the product list
 and the scan screen show the best-matching photo. **Next for products:** categories.
 
+**كشخة's online store in Syria, phase 1 (2026-12-09, ADR-024):**
+
+- **What it is:** the catalogue in a public store (`apps/store`, served under `/shop/`).
+  - On **kashkha.sy** once its DNS points here: set `STORE_HOSTS=kashkha.sy` and
+    `STORE_URL=https://kashkha.sy`, and add it as a Railway custom domain.
+- **Staff:** publish a product from its page («المتجر الإلكتروني»), with its title and
+  description (`store.publish`).
+  - It shows only with a Syrian retail price, while the product is active.
+- **The customer sees:**
+  - categories, photos and sizes;
+  - the price in pounds or dollars (the SYP rate);
+  - «متوفر / آخر قطعة / نفد», from the Syrian store and warehouses.
+- **Orders** go by «اطلب عبر واتساب» to `STORE_WHATSAPP`. Unset, the button is hidden.
+- **For search engines and WhatsApp:** each product address gets its own title, image and
+  product data in the HTML, and there is a sitemap.
+- **Tests:** 10 integration tests, 5 HTTP tests and 4 unit tests.
+- **Next (phase 2):**
+  - the cart, and orders paid on delivery, with stock held;
+  - holds at the store need an inventory policy change first (ADR-024).
+
 **Hiring for كشخة (2026-12-09, ADR-023):** «المالية» ← «التوظيف»: write a job, publish it, and
 read the applications from the public careers page (`apps/careers`, under `/jobs/` until its own
 domain is set with `CAREERS_HOSTS` / `CAREERS_URL`). The CV is optional. Applications move

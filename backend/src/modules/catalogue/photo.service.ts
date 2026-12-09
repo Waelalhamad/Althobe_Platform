@@ -241,6 +241,37 @@ export function createPhotoService(db: Db, storage: PhotoStorage | null) {
       return { ok: true };
     },
 
+    /** Trusted call for the online store (ADR-024): the photos of these products, in order. */
+    async photosOfProducts(productIds: string[]): Promise<(PhotoView & { productId: string })[]> {
+      if (productIds.length === 0) return [];
+      return db.productPhoto.findMany({
+        where: { productId: { in: productIds }, deletedAt: null },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        select: { ...photoSelect, productId: true },
+      });
+    },
+
+    /**
+     * Trusted call for the online store: a link to the image and the product it shows, so the
+     * store can refuse photos of products it does not show. Null for an unknown photo.
+     */
+    async publicPhotoLink(
+      id: string,
+      size: 'full' | 'thumb',
+    ): Promise<{ productId: string; url: string } | null> {
+      const s3 = store();
+      const photo = await db.productPhoto.findFirst({
+        where: { id, deletedAt: null },
+        select: { productId: true, imageKey: true, thumbKey: true },
+      });
+      if (!photo) return null;
+      const url = await s3.signedUrl(
+        size === 'thumb' ? photo.thumbKey : photo.imageKey,
+        LINK_SECONDS,
+      );
+      return { productId: photo.productId, url };
+    },
+
     /** A short-lived link to the image, for the browser to load. */
     async photoUrl(id: string, size: 'full' | 'thumb', ctx: ActorContext): Promise<string> {
       assertPermission(ctx, PERMISSIONS.products.read);

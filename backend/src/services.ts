@@ -16,9 +16,17 @@ import { createInventoryService } from './modules/inventory/inventory.service.js
 import { createScanSessionService } from './modules/inventory/scan-session.service.js';
 import { createShipmentsService } from './modules/inventory/shipments.service.js';
 import { createStocktakeService } from './modules/inventory/stocktake.service.js';
+import { createStoreService } from './modules/store/store.service.js';
 
 /** Composition root: the only place modules are wired together. No DI container needed. */
-export function createServices(db: Db, options: { storage?: PhotoStorage | null } = {}) {
+export function createServices(
+  db: Db,
+  options: {
+    storage?: PhotoStorage | null;
+    /** كشخة's online store (ADR-024): its WhatsApp number for «اطلب عبر واتساب». */
+    storeWhatsapp?: string | null;
+  } = {},
+) {
   const catalogue = createCatalogueService(db);
   const locations = createLocationsService(db);
   const ledgerDeps = { catalogue, locations };
@@ -28,11 +36,12 @@ export function createServices(db: Db, options: { storage?: PhotoStorage | null 
   const scanSessions = createScanSessionService(db, ledgerDeps);
   const parties = createPartiesService(db, { accounting, scanSessions });
   const loyalty = createLoyaltyService(db, { accounting, storage: options.storage ?? null });
+  const photos = createPhotoService(db, options.storage ?? null);
 
   return {
     auth: createAuthService(db),
     catalogue,
-    photos: createPhotoService(db, options.storage ?? null),
+    photos,
     locations,
     rates,
     inventory,
@@ -56,6 +65,11 @@ export function createServices(db: Db, options: { storage?: PhotoStorage | null 
     }),
     payroll: createPayrollService(db, { accounting }),
     hiring: createHiringService(db, { storage: options.storage ?? null }),
+    store: createStoreService(
+      db,
+      { catalogue, photos, inventory, locations, rates },
+      { whatsapp: options.storeWhatsapp ?? null },
+    ),
     scanSessions,
     shipments: createShipmentsService(db, ledgerDeps),
     stocktakes: createStocktakeService(db, ledgerDeps),

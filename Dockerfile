@@ -1,5 +1,5 @@
 # Production image: one service serves the API (/api/v1), the built warehouse app (ADR-007) and
-# the كشخة careers page under /jobs/ (ADR-023).
+# the كشخة careers page under /jobs/ (ADR-023) and the كشخة online store under /shop/ (ADR-024).
 # Build:  docker build -t althobe .
 # Run:    docker run -p 3000:3000 -e DATABASE_URL=… -e DIRECT_URL=… althobe
 
@@ -16,6 +16,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY backend/package.json backend/
 COPY apps/warehouse/package.json apps/warehouse/
 COPY apps/careers/package.json apps/careers/
+COPY apps/store/package.json apps/store/
 COPY packages/ui/package.json packages/ui/
 RUN pnpm install --frozen-lockfile
 COPY . .

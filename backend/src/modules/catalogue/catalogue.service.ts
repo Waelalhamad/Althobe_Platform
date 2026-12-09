@@ -857,6 +857,23 @@ export function createCatalogueService(db: Db) {
     },
 
     /**
+     * Trusted call for the online store (ADR-024): these products (not deleted) and their sizes
+     * (not deleted). The store decides what of it may be shown.
+     */
+    async productsWithVariants(
+      q: Queryable,
+      productIds: string[],
+    ): Promise<{ product: ProductView; variants: VariantView[] }[]> {
+      if (productIds.length === 0) return [];
+      const products = await repo.listProducts(q, { ids: productIds });
+      const variants = await repo.searchVariants(q, { productIds, limit: 100_000 });
+      return products.map((product) => ({
+        product,
+        variants: variants.filter((v) => v.product.id === product.id),
+      }));
+    },
+
+    /**
      * Resolution order (docs/barcode.md): internal barcode → external barcode → SKU.
      * A 13-digit code with a wrong check digit that matches nothing is reported as a misread,
      * never guessed.

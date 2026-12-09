@@ -1,0 +1,16 @@
+@import 'tailwindcss';
+@import '@althobe/ui/theme.css';
+
+/* Kashkha's own colours (Althobe-Site DESIGN.md): charcoal and bronze. */
+@theme {
+  --color-charcoal: #3e4145;
+  --color-charcoal-dark: #2c2e31;
+  --color-bronze: #a77a43;
+  --color-bronze-dark: #8c632f;
+  --color-sand: #f6f1ea;
+}
+
+body {
+  background: var(--color-sand);
+  color: var(--color-ink);
+}
