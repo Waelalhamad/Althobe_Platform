@@ -67,20 +67,21 @@ export const api = {
 export const WORK_TYPE = { FULL_TIME: 'دوام كامل', PART_TIME: 'دوام جزئي' } as const;
 
 export function errorText(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'ما قدرنا نوصل. تأكد من الإنترنت وجرّب مرة تانية.';
+  if (!(error instanceof ApiError))
+    return 'تعذّر الاتصال. تأكّد من اتصالك بالإنترنت وحاول مرة أخرى.';
   switch (error.code) {
     case 'JOB_NOT_OPEN':
     case 'JOB_NOT_FOUND':
-      return 'هالوظيفة تسكّرت وما عاد فيها تقديم.';
+      return 'أُغلق باب التقديم على هذه الوظيفة.';
     case 'RATE_LIMITED':
-      return 'بعتت طلبات كتير ورا بعض. استنى شوي وجرّب.';
+      return 'أرسلت عدة طلبات متتالية. يُرجى الانتظار قليلًا ثم المحاولة مجددًا.';
     case 'INVALID_CV':
-      return 'السيرة الذاتية لازم تكون PDF أو صورة.';
+      return 'يجب أن تكون السيرة الذاتية ملف PDF أو صورة.';
     case 'CV_TOO_LARGE':
-      return 'ملف السيرة الذاتية كبير. الحد 4 ميغا.';
+      return 'حجم ملف السيرة الذاتية كبير، والحد الأقصى 4 ميغابايت.';
     case 'VALIDATION_FAILED':
-      return 'في معلومة ناقصة أو مكتوبة غلط. راجع الحقول وجرّب.';
+      return 'بعض المعلومات ناقصة أو غير صحيحة. يُرجى مراجعة الحقول والمحاولة مجددًا.';
     default:
-      return 'صار خطأ. جرّب مرة تانية بعد شوي.';
+      return 'حدث خطأ غير متوقّع. يُرجى المحاولة بعد قليل.';
   }
 }

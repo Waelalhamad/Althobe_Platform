@@ -7,12 +7,12 @@ export class CvError extends Error {}
 
 export async function readCv(file: File): Promise<string> {
   if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-    if (file.size > MAX_BYTES) throw new CvError('ملف الـPDF أكبر من 4 ميغا.');
+    if (file.size > MAX_BYTES) throw new CvError('حجم ملف PDF يتجاوز 4 ميغابايت.');
     return toBase64(file);
   }
-  if (!file.type.startsWith('image/')) throw new CvError('اختار ملف PDF أو صورة.');
+  if (!file.type.startsWith('image/')) throw new CvError('يُرجى اختيار ملف PDF أو صورة.');
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => {
-    throw new CvError('ما قدرنا نقرأ الصورة. جرّب صورة تانية أو PDF.');
+    throw new CvError('تعذّرت قراءة الصورة. جرّب صورة أخرى أو ملف PDF.');
   });
   try {
     // 2000 px keeps a photographed page readable.
@@ -24,7 +24,7 @@ export async function readCv(file: File): Promise<string> {
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/jpeg', 0.85),
     );
-    if (!blob) throw new CvError('ما قدرنا نجهّز الصورة. جرّب PDF.');
+    if (!blob) throw new CvError('تعذّر تجهيز الصورة. جرّب ملف PDF.');
     return toBase64(blob);
   } finally {
     bitmap.close();

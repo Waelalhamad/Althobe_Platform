@@ -19,6 +19,14 @@ function hrefFor(id: string | null): string {
   return id ? `${prefix}${id}` : prefix;
 }
 
+// Latin digits, as everywhere else in the brand (docs/brand.md).
+const dateText = (iso: string) =>
+  new Intl.DateTimeFormat('ar-SY-u-nu-latn', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(iso));
+
 export function App() {
   const [jobId, setJobId] = useState(jobIdFromUrl);
   useEffect(() => {
@@ -34,8 +42,8 @@ export function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="bg-charcoal text-white">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-4">
+      <header className="bg-charcoal-dark text-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-3">
           <a
             href={hrefFor(null)}
             onClick={(e) => {
@@ -45,14 +53,21 @@ export function App() {
           >
             <img src={`${BASE}kashkha-logo.svg`} alt="كشخة" className="h-12 w-auto" />
           </a>
-          <span className="text-lg font-semibold text-bronze">الوظائف</span>
+          <span className="rounded-full border border-bronze/50 px-4 py-1 text-sm font-semibold text-bronze-light">
+            بوابة التوظيف
+          </span>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8">
+      <main className="flex-1">
         {jobId ? <JobScreen id={jobId} onBack={() => go(null)} /> : <JobList onOpen={go} />}
       </main>
-      <footer className="bg-charcoal py-5 text-center text-sm text-white/70">
-        كشخة · من الثوب العربي
+      <footer className="bg-charcoal-dark py-6 text-center text-sm text-white/60">
+        <img
+          src={`${BASE}kashkha-emblem.svg`}
+          alt=""
+          className="mx-auto mb-2 h-8 w-auto opacity-80"
+        />
+        كشخة · إحدى علامات الثوب العربي
       </footer>
     </div>
   );
@@ -75,52 +90,139 @@ function useLoad<T>(load: () => Promise<T>, key: string) {
   return state;
 }
 
+/** The dark band at the top of each screen, with the emblem drawn faintly behind. */
+function Hero({ children }: { children: ReactNode }) {
+  return (
+    <section className="relative overflow-hidden bg-charcoal text-white">
+      <img
+        src={`${BASE}kashkha-emblem.svg`}
+        alt=""
+        className="pointer-events-none absolute -bottom-16 -left-10 h-72 w-auto opacity-[0.07] sm:h-96"
+      />
+      <div className="relative mx-auto max-w-5xl px-5 py-10 sm:py-14">{children}</div>
+    </section>
+  );
+}
+
 // ─── The list ────────────────────────────────────────────────────────────────────────────────
 
 function JobList({ onOpen }: { onOpen: (id: string) => void }) {
   const { data: jobs, error } = useLoad(api.jobs, 'jobs');
   return (
     <>
-      <section className="mb-8">
-        <h1 className="text-3xl font-bold text-charcoal">اشتغل معنا بكشخة</h1>
-        <p className="mt-2 max-w-2xl text-lg text-ink-muted">
-          نحنا عم ندوّر على ناس بتحب الشغل وبتعرف تستقبل الزبون. اختار الوظيفة المناسبة إلك وقدّم
-          طلبك، ومنتواصل معك.
+      <Hero>
+        <p className="mb-3 font-semibold text-bronze-light">وظائف كشخة</p>
+        <h1 className="max-w-2xl text-3xl leading-snug font-bold sm:text-4xl">
+          انضمّ إلى فريق كشخة
+        </h1>
+        <p className="mt-4 max-w-2xl text-lg leading-8 text-white/80">
+          نبحث عن أشخاص يحبّون عملهم ويُحسنون استقبال الزبائن. اختر الوظيفة التي تناسبك وقدّم طلبك
+          خلال دقائق، وسنتواصل معك.
         </p>
-      </section>
-      {error !== undefined && <Notice>{errorText(error)}</Notice>}
-      {!jobs && error === undefined && <p className="text-ink-muted">عم نحمّل الوظائف…</p>}
-      {jobs?.length === 0 && (
-        <Notice tone="calm">
-          ما في وظائف مفتوحة هلق. ارجع زورنا بعدين، منعلن عن الوظائف الجديدة هون.
-        </Notice>
-      )}
-      <div className="grid gap-4">
-        {jobs?.map((j) => (
-          <a
-            key={j.id}
-            href={hrefFor(j.id)}
-            onClick={(e) => {
-              e.preventDefault();
-              onOpen(j.id);
-            }}
-            className="group block rounded-2xl border border-stone bg-white p-5 shadow-sm transition hover:border-bronze hover:shadow-md"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-bold text-charcoal">{j.title}</h2>
-                <p className="mt-1 text-ink-muted">
-                  📍 {j.place} · {WORK_TYPE[j.workType]}
-                </p>
+        {jobs && jobs.length > 0 && (
+          <p className="mt-6 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm">
+            <span className="size-2 rounded-full bg-bronze-light" />
+            {jobs.length === 1 ? 'وظيفة واحدة متاحة' : `${jobs.length} وظائف متاحة`}
+          </p>
+        )}
+      </Hero>
+
+      <div className="mx-auto max-w-5xl px-5 py-10">
+        <h2 className="mb-5 text-xl font-bold text-charcoal">الوظائف المتاحة</h2>
+        {error !== undefined && <Notice>{errorText(error)}</Notice>}
+        {!jobs && error === undefined && <Skeleton />}
+        {jobs?.length === 0 && (
+          <Notice tone="calm">
+            لا توجد وظائف متاحة حاليًا. يُرجى زيارة الصفحة لاحقًا، فنحن نعلن عن الوظائف الجديدة هنا.
+          </Notice>
+        )}
+        <div className="grid gap-4">
+          {jobs?.map((j) => (
+            <a
+              key={j.id}
+              href={hrefFor(j.id)}
+              onClick={(e) => {
+                e.preventDefault();
+                onOpen(j.id);
+              }}
+              className="group relative block overflow-hidden rounded-2xl border border-stone/70 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:border-bronze hover:shadow-lg"
+            >
+              <span className="absolute inset-y-0 right-0 w-1.5 bg-bronze" />
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="text-xl font-bold text-charcoal">{j.title}</h3>
+                  <JobFacts job={j} />
+                </div>
+                <span className="inline-flex items-center gap-2 rounded-xl bg-charcoal px-5 py-3 font-semibold text-white transition group-hover:bg-bronze">
+                  التفاصيل والتقديم
+                  <Arrow />
+                </span>
               </div>
-              <span className="rounded-full bg-bronze px-5 py-2 font-semibold text-white group-hover:bg-bronze-dark">
-                التفاصيل والتقديم
-              </span>
-            </div>
-          </a>
-        ))}
+            </a>
+          ))}
+        </div>
+
+        <Steps />
       </div>
     </>
+  );
+}
+
+function JobFacts({ job, light = false }: { job: Job; light?: boolean }) {
+  const chip = light
+    ? 'inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-sm text-white/90'
+    : 'inline-flex items-center gap-1.5 rounded-full bg-sand px-3 py-1 text-sm text-ink-muted';
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      <span className={chip}>
+        <PinIcon />
+        {job.place}
+      </span>
+      <span className={chip}>
+        <ClockIcon />
+        {WORK_TYPE[job.workType]}
+      </span>
+      {job.publishedAt && (
+        <span className={chip}>
+          <CalendarIcon />
+          نُشرت في {dateText(job.publishedAt)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Steps() {
+  const steps = [
+    ['اختر الوظيفة', 'اطّلع على تفاصيل الوظيفة وشروطها.'],
+    ['املأ الطلب', 'معلوماتك وخبرتك، والسيرة الذاتية اختيارية.'],
+    ['نتواصل معك', 'نراجع الطلبات ونتصل بالمرشّحين المناسبين.'],
+  ] as const;
+  return (
+    <section className="mt-14">
+      <h2 className="mb-5 text-xl font-bold text-charcoal">كيف تتقدّم؟</h2>
+      <ol className="grid gap-4 sm:grid-cols-3">
+        {steps.map(([title, text], i) => (
+          <li key={title} className="rounded-2xl bg-white p-5 shadow-sm">
+            <span className="mb-3 flex size-10 items-center justify-center rounded-full bg-bronze/15 text-lg font-bold text-bronze-dark">
+              {i + 1}
+            </span>
+            <h3 className="font-bold text-charcoal">{title}</h3>
+            <p className="mt-1 text-ink-muted">{text}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className="grid gap-4" aria-label="جارٍ تحميل الوظائف">
+      {[0, 1].map((i) => (
+        <div key={i} className="h-28 animate-pulse rounded-2xl bg-white/70" />
+      ))}
+    </div>
   );
 }
 
@@ -131,48 +233,127 @@ function JobScreen({ id, onBack }: { id: string; onBack: () => void }) {
   const [done, setDone] = useState<number | null>(null);
 
   const back = (
-    <button type="button" onClick={onBack} className="mb-4 text-bronze hover:underline">
-      → كل الوظائف
+    <button
+      type="button"
+      onClick={onBack}
+      className="mb-5 inline-flex items-center gap-1 text-sm font-semibold text-bronze-light hover:text-white"
+    >
+      <Arrow back /> جميع الوظائف
     </button>
   );
   if (error !== undefined) {
     return (
-      <>
-        {back}
+      <div className="mx-auto max-w-5xl px-5 py-10">
+        <button
+          type="button"
+          onClick={onBack}
+          className="mb-4 inline-flex items-center gap-1 font-semibold text-bronze hover:underline"
+        >
+          <Arrow back /> جميع الوظائف
+        </button>
         <Notice>{errorText(error)}</Notice>
-      </>
+      </div>
     );
   }
-  if (!job) return <p className="text-ink-muted">عم نحمّل…</p>;
+  if (!job) {
+    return (
+      <div className="mx-auto max-w-5xl px-5 py-10">
+        <Skeleton />
+      </div>
+    );
+  }
   if (done !== null) return <Done number={done} job={job} onBack={onBack} />;
 
   return (
     <>
-      {back}
-      <article className="mb-6 rounded-2xl border border-stone bg-white p-6 shadow-sm">
-        <h1 className="text-2xl font-bold text-charcoal">{job.title}</h1>
-        <p className="mt-1 text-ink-muted">
-          📍 {job.place} · {WORK_TYPE[job.workType]}
-        </p>
-        <p className="mt-4 whitespace-pre-line text-lg leading-8">{job.description}</p>
-        {job.requirements && (
-          <>
-            <h2 className="mt-5 font-bold text-charcoal">الشروط</h2>
-            <ul className="mt-2 list-disc ps-6 leading-8">
-              {job.requirements
-                .split('\n')
-                .map((r) => r.replace(/^[-•*\s]+/, '').trim())
-                .filter(Boolean)
-                .map((r) => (
-                  <li key={r}>{r}</li>
+      <Hero>
+        {back}
+        <h1 className="text-3xl leading-snug font-bold sm:text-4xl">{job.title}</h1>
+        <JobFacts job={job} light />
+        <a
+          href="#apply"
+          className="mt-7 inline-flex min-h-12 items-center gap-2 rounded-xl bg-bronze px-7 font-bold text-white transition hover:bg-bronze-dark"
+        >
+          قدّم الآن
+          <Arrow />
+        </a>
+      </Hero>
+
+      <div className="mx-auto max-w-5xl px-5 py-10">
+        <article className="rounded-2xl bg-white p-6 shadow-sm sm:p-8">
+          <h2 className="mb-4 text-xl font-bold text-charcoal">عن الوظيفة</h2>
+          <RichText text={job.description} />
+          {job.requirements && (
+            <>
+              <h2 className="mt-8 mb-4 text-xl font-bold text-charcoal">الشروط</h2>
+              <ul className="grid gap-2.5">
+                {lines(job.requirements).map((r) => (
+                  <li key={r} className="flex items-start gap-3 leading-7">
+                    <CheckIcon />
+                    <span>{r}</span>
+                  </li>
                 ))}
-            </ul>
-          </>
-        )}
-      </article>
-      <ApplyForm job={job} onDone={setDone} />
+              </ul>
+            </>
+          )}
+        </article>
+
+        <ApplyForm job={job} onDone={setDone} />
+      </div>
     </>
   );
+}
+
+const BULLET = /^[-•*·]\s*/;
+const lines = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => l.replace(BULLET, '').trim())
+    .filter(Boolean);
+
+/** The description as typed in the system: a line ending in ":" is a heading, "•" lines a list. */
+function RichText({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  let list: string[] = [];
+  const flush = () => {
+    if (list.length) {
+      blocks.push(
+        <ul key={`l${blocks.length}`} className="mb-4 grid gap-2">
+          {list.map((item) => (
+            <li key={item} className="flex items-start gap-3 leading-7">
+              <span className="mt-3 size-1.5 shrink-0 rounded-full bg-bronze" />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>,
+      );
+      list = [];
+    }
+  };
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) {
+      flush();
+    } else if (BULLET.test(line)) {
+      list.push(line.replace(BULLET, ''));
+    } else if (/[:：]$/.test(line)) {
+      flush();
+      blocks.push(
+        <h3 key={`h${blocks.length}`} className="mt-2 mb-2 font-bold text-bronze-dark">
+          {line.replace(/[:：]$/, '')}
+        </h3>,
+      );
+    } else {
+      flush();
+      blocks.push(
+        <p key={`p${blocks.length}`} className="mb-4 text-lg leading-8">
+          {line}
+        </p>,
+      );
+    }
+  }
+  flush();
+  return <div>{blocks}</div>;
 }
 
 const EMPTY: Application = {
@@ -196,14 +377,14 @@ const EMPTY: Application = {
 
 const EDUCATION = [
   ['NONE', 'بدون شهادة'],
-  ['BASIC', 'إعدادي'],
-  ['SECONDARY', 'ثانوي'],
-  ['INSTITUTE', 'معهد'],
-  ['UNIVERSITY', 'جامعة'],
+  ['BASIC', 'التعليم الأساسي'],
+  ['SECONDARY', 'الشهادة الثانوية'],
+  ['INSTITUTE', 'معهد متوسط'],
+  ['UNIVERSITY', 'شهادة جامعية'],
 ] as const;
 
 const input =
-  'min-h-12 w-full rounded-xl border border-stone bg-white px-4 text-base outline-none focus:border-bronze focus:ring-2 focus:ring-bronze/20';
+  'min-h-12 w-full rounded-xl border border-stone bg-surface px-4 text-base outline-none transition focus:border-bronze focus:bg-white focus:ring-2 focus:ring-bronze/20';
 
 /** Arabic-Indic digits typed on a phone keyboard become Latin, so numbers parse. */
 const latin = (s: string) =>
@@ -259,14 +440,17 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
 
   return (
     <form
+      id="apply"
       onSubmit={(e) => void submit(e)}
-      className="rounded-2xl border border-stone bg-white p-6 shadow-sm"
+      className="mt-8 scroll-mt-6 rounded-2xl bg-white p-6 shadow-sm sm:p-8"
     >
-      <h2 className="mb-1 text-2xl font-bold text-charcoal">قدّم على الوظيفة</h2>
-      <p className="mb-6 text-ink-muted">الحقول يلي عليها * لازم تتعبّى.</p>
+      <h2 className="text-2xl font-bold text-charcoal">طلب التقديم</h2>
+      <p className="mt-1 mb-8 text-ink-muted">
+        على وظيفة «{job.title}». الحقول المميّزة بـ <span className="text-bronze">*</span> إلزامية.
+      </p>
 
-      <Section title="معلوماتك">
-        <Label text="الاسم الكامل *">
+      <Section n={1} title="المعلومات الشخصية">
+        <Label text="الاسم الكامل" required>
           <input
             className={input}
             value={a.fullName}
@@ -275,7 +459,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             required
           />
         </Label>
-        <Label text="الجنس *">
+        <Label text="الجنس" required>
           <Choice
             value={a.gender}
             options={[
@@ -285,7 +469,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             onChange={(v) => set({ gender: v as Application['gender'] })}
           />
         </Label>
-        <Label text="العمر *">
+        <Label text="العمر" required>
           <input
             className={input}
             inputMode="numeric"
@@ -294,7 +478,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             required
           />
         </Label>
-        <Label text="المدينة والمنطقة *" hint="مثل: دمشق — المزة">
+        <Label text="المدينة والمنطقة" required hint="مثال: حلب — الباب">
           <input
             className={input}
             value={a.city}
@@ -304,8 +488,8 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
         </Label>
       </Section>
 
-      <Section title="كيف منتواصل معك">
-        <Label text="رقم الموبايل *">
+      <Section n={2} title="معلومات التواصل">
+        <Label text="رقم الهاتف المحمول" required>
           <input
             className={input}
             dir="ltr"
@@ -318,7 +502,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             required
           />
         </Label>
-        <Label text="رقم الواتساب" hint="إذا غير رقم الموبايل">
+        <Label text="رقم واتساب" hint="إن كان مختلفًا عن رقم الهاتف">
           <input
             className={input}
             dir="ltr"
@@ -328,7 +512,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             onChange={(e) => set({ whatsapp: e.target.value })}
           />
         </Label>
-        <Label text="الإيميل" hint="اختياري">
+        <Label text="البريد الإلكتروني" hint="اختياري">
           <input
             className={input}
             dir="ltr"
@@ -340,15 +524,15 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
         </Label>
       </Section>
 
-      <Section title="الدراسة والخبرة">
-        <Label text="الدراسة *">
+      <Section n={3} title="المؤهلات والخبرة">
+        <Label text="المؤهل الدراسي" required>
           <select
             className={input}
             value={a.education}
             onChange={(e) => set({ education: e.target.value })}
             required
           >
-            <option value="">اختار…</option>
+            <option value="">اختر…</option>
             {EDUCATION.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
@@ -356,7 +540,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             ))}
           </select>
         </Label>
-        <Label text="كم سنة خبرة عندك؟ *" hint="إذا ما في خبرة اكتب 0">
+        <Label text="سنوات الخبرة" required hint="اكتب 0 إن لم تكن لديك خبرة">
           <input
             className={input}
             inputMode="numeric"
@@ -365,18 +549,18 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             required
           />
         </Label>
-        <Label text="عم تشتغل هلق؟ *">
+        <Label text="هل تعمل حاليًا؟" required>
           <Choice
             value={a.currentlyWorking === null ? '' : a.currentlyWorking ? 'yes' : 'no'}
             options={[
-              ['yes', 'إي'],
+              ['yes', 'نعم'],
               ['no', 'لا'],
             ]}
             onChange={(v) => set({ currentlyWorking: v === 'yes' })}
           />
         </Label>
         <div className="sm:col-span-2">
-          <Label text="خبرتك" hint="وين اشتغلت قبل، وشو كنت تعمل، وقديش">
+          <Label text="الخبرات السابقة" hint="أين عملت سابقًا، وما طبيعة عملك، ولأي مدة">
             <textarea
               className={`${input} py-3`}
               rows={4}
@@ -386,7 +570,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
           </Label>
         </div>
         <div className="sm:col-span-2">
-          <Label text="مهاراتك" hint="مثل: بيع، خياطة، كمبيوتر، لغات…">
+          <Label text="المهارات" hint="مثال: البيع، الخياطة، الحاسوب، اللغات…">
             <input
               className={input}
               value={a.skills}
@@ -396,15 +580,15 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
         </div>
       </Section>
 
-      <Section title="تفاصيل تانية">
-        <Label text="الراتب يلي بتتوقعه" hint="اختياري">
+      <Section n={4} title="معلومات إضافية">
+        <Label text="الراتب المتوقّع" hint="اختياري">
           <input
             className={input}
             value={a.expectedSalary}
             onChange={(e) => set({ expectedSalary: e.target.value })}
           />
         </Label>
-        <Label text="إيمت بتقدر تبلّش؟" hint="مثل: فوراً، بعد أسبوعين">
+        <Label text="متى يمكنك المباشرة؟" hint="مثال: فورًا، بعد أسبوعين">
           <input
             className={input}
             value={a.availableFrom}
@@ -412,14 +596,15 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
           />
         </Label>
         <div className="sm:col-span-2">
-          <Label text="السيرة الذاتية" hint="اختيارية: PDF أو صورة، لحد 4 ميغا">
+          <Label text="السيرة الذاتية" hint="اختيارية: ملف PDF أو صورة، بحجم أقصاه 4 ميغابايت">
             {/* The browser's own file button speaks the device's language; this one is Arabic. */}
-            <span className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-stone bg-sand p-3">
-              <span className="rounded-lg bg-charcoal px-4 py-2 font-semibold text-white">
-                {cvFile ? 'غيّر الملف' : 'اختار ملف'}
+            <span className="flex min-h-16 cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-stone bg-sand p-3 transition hover:border-bronze">
+              <span className="inline-flex items-center gap-2 rounded-lg bg-charcoal px-4 py-2 font-semibold text-white">
+                <UploadIcon />
+                {cvFile ? 'تغيير الملف' : 'اختيار ملف'}
               </span>
               <span className="truncate text-ink-muted" dir="auto">
-                {cvFile ? cvFile.name : 'ما اخترت ملف'}
+                {cvFile ? cvFile.name : 'لم يتم اختيار أي ملف'}
               </span>
               <input
                 type="file"
@@ -431,7 +616,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
           </Label>
         </div>
         <div className="sm:col-span-2">
-          <Label text="بدك تحكيلنا شي؟" hint="اختياري">
+          <Label text="هل تودّ إضافة شيء؟" hint="اختياري">
             <textarea
               className={`${input} py-3`}
               rows={3}
@@ -454,69 +639,105 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
         aria-hidden="true"
       />
 
-      <label className="mb-5 flex items-start gap-3">
-        <input
-          type="checkbox"
-          checked={agree}
-          onChange={(e) => setAgree(e.target.checked)}
-          className="mt-1 size-5 accent-bronze"
-        />
-        <span>بوافق إنو كشخة تحتفظ بمعلوماتي لتراجع طلب التوظيف بس، وما تعطيها لحدا.</span>
-      </label>
+      <div className="border-t border-stone/60 pt-6">
+        <label className="mb-5 flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={agree}
+            onChange={(e) => setAgree(e.target.checked)}
+            className="mt-1 size-5 shrink-0 accent-bronze"
+          />
+          <span className="leading-7">
+            أوافق على احتفاظ كشخة بمعلوماتي لغرض دراسة طلب التوظيف فقط، دون مشاركتها مع أي جهة أخرى.
+          </span>
+        </label>
 
-      {problem && <Notice>{problem}</Notice>}
-      <button
-        type="submit"
-        disabled={missing || busy}
-        className="mt-2 min-h-14 w-full rounded-xl bg-bronze text-lg font-bold text-white transition hover:bg-bronze-dark disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:px-12"
-      >
-        {busy ? 'عم نبعت…' : 'ابعت الطلب'}
-      </button>
+        {problem && <Notice>{problem}</Notice>}
+        <button
+          type="submit"
+          disabled={missing || busy}
+          className="min-h-14 w-full rounded-xl bg-bronze text-lg font-bold text-white shadow-sm transition hover:bg-bronze-dark disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:px-14"
+        >
+          {busy ? 'جارٍ الإرسال…' : 'إرسال الطلب'}
+        </button>
+        {missing && !busy && (
+          <p className="mt-3 text-sm text-ink-muted">
+            يُفعَّل زر الإرسال بعد تعبئة الحقول الإلزامية والموافقة على الشرط أعلاه.
+          </p>
+        )}
+      </div>
     </form>
   );
 }
 
 function Done({ number, job, onBack }: { number: number; job: Job; onBack: () => void }) {
   return (
-    <div className="rounded-2xl border border-stone bg-white p-8 text-center shadow-sm">
-      <div className="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-bronze text-3xl text-white">
-        ✓
-      </div>
-      <h1 className="text-2xl font-bold text-charcoal">وصلنا طلبك، شكراً إلك</h1>
-      <p className="mt-2 text-lg">على وظيفة «{job.title}»</p>
-      {number > 0 && (
-        <p className="mt-4 text-lg">
-          رقم طلبك: <span className="tabular text-2xl font-bold text-bronze">{number}</span>
+    <div className="mx-auto max-w-2xl px-5 py-14">
+      <div className="rounded-2xl bg-white p-8 text-center shadow-sm sm:p-10">
+        <div className="mx-auto mb-5 flex size-20 items-center justify-center rounded-full bg-bronze/15">
+          <span className="flex size-14 items-center justify-center rounded-full bg-bronze text-3xl text-white">
+            ✓
+          </span>
+        </div>
+        <h1 className="text-2xl font-bold text-charcoal">تم استلام طلبك بنجاح</h1>
+        <p className="mt-2 text-lg text-ink-muted">شكرًا لتقدّمك إلى وظيفة «{job.title}»</p>
+        {number > 0 && (
+          <div className="mx-auto mt-6 w-fit rounded-2xl border border-bronze/40 bg-sand px-8 py-4">
+            <p className="text-sm text-ink-muted">رقم الطلب</p>
+            <p className="tabular text-3xl font-bold text-bronze-dark">{number}</p>
+          </div>
+        )}
+        <p className="mx-auto mt-6 max-w-md leading-7 text-ink-muted">
+          سنراجع طلبك ونتواصل معك عبر الهاتف أو واتساب في حال توافقه مع متطلبات الوظيفة. يُرجى
+          الاحتفاظ برقم الطلب للاستفسار عنه.
         </p>
-      )}
-      <p className="mx-auto mt-4 max-w-md text-ink-muted">
-        منراجع الطلب ومنتواصل معك على الموبايل أو الواتساب إذا كان مناسب. احتفظ برقم الطلب إذا بدك
-        تسأل عنه.
-      </p>
-      <button type="button" onClick={onBack} className="mt-6 text-bronze hover:underline">
-        شوف باقي الوظائف
-      </button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="mt-7 rounded-xl border border-charcoal px-6 py-3 font-semibold text-charcoal transition hover:bg-charcoal hover:text-white"
+        >
+          تصفّح الوظائف الأخرى
+        </button>
+      </div>
     </div>
   );
 }
 
 // ─── Small parts ─────────────────────────────────────────────────────────────────────────────
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
-    <fieldset className="mb-6">
-      <legend className="mb-3 text-lg font-bold text-bronze">{title}</legend>
-      <div className="grid gap-4 sm:grid-cols-2">{children}</div>
+    <fieldset className="mb-9">
+      <legend className="mb-4 flex items-center gap-3 text-lg font-bold text-charcoal">
+        <span className="flex size-8 items-center justify-center rounded-full bg-charcoal text-sm text-white">
+          {n}
+        </span>
+        {title}
+      </legend>
+      <div className="grid gap-5 sm:grid-cols-2">{children}</div>
     </fieldset>
   );
 }
 
-function Label({ text, hint, children }: { text: string; hint?: string; children: ReactNode }) {
+function Label({
+  text,
+  hint,
+  required = false,
+  children,
+}: {
+  text: string;
+  hint?: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="font-semibold text-charcoal">{text}</span>
+      <span className="font-semibold text-charcoal">
+        {text}
+        {required && <span className="ms-1 text-bronze">*</span>}
+      </span>
       {children}
-      {hint && <span className="text-sm text-ink-muted">{hint}</span>}
+      {hint && <span className="text-sm text-ink-muted/80">{hint}</span>}
     </label>
   );
 }
@@ -541,7 +762,7 @@ function Choice({
           className={`min-h-12 flex-1 rounded-xl border text-base font-semibold transition ${
             value === v
               ? 'border-charcoal bg-charcoal text-white'
-              : 'border-stone bg-white text-charcoal hover:border-bronze'
+              : 'border-stone bg-surface text-charcoal hover:border-bronze'
           }`}
         >
           {label}
@@ -555,10 +776,80 @@ function Notice({ children, tone = 'bad' }: { children: ReactNode; tone?: 'bad' 
   return (
     <div
       className={`mb-4 rounded-xl px-5 py-4 font-medium ${
-        tone === 'bad' ? 'bg-bad-soft text-bad' : 'bg-white text-ink-muted'
+        tone === 'bad' ? 'bg-bad-soft text-bad' : 'bg-white text-ink-muted shadow-sm'
       }`}
     >
       {children}
     </div>
+  );
+}
+
+// ─── Icons (inline, so the page needs no icon package) ───────────────────────────────────────
+
+const icon = 'size-4 shrink-0';
+const stroke = {
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+} as const;
+
+function PinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} {...stroke} aria-hidden="true">
+      <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </svg>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} {...stroke} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} {...stroke} aria-hidden="true">
+      <rect x="3.5" y="5" width="17" height="15" rx="2" />
+      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <span className="mt-1 flex size-5 shrink-0 items-center justify-center rounded-full bg-bronze/15 text-bronze-dark">
+      <svg viewBox="0 0 24 24" className="size-3.5" {...stroke} strokeWidth={3} aria-hidden="true">
+        <path d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+    </span>
+  );
+}
+
+function UploadIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className={icon} {...stroke} aria-hidden="true">
+      <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+    </svg>
+  );
+}
+
+/** Points the reading way (left, in RTL); `back` points right. */
+function Arrow({ back = false }: { back?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`${icon} ${back ? 'rotate-180' : ''}`}
+      {...stroke}
+      aria-hidden="true"
+    >
+      <path d="M19 12H5M11 6l-6 6 6 6" />
+    </svg>
   );
 }
