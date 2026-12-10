@@ -10,6 +10,7 @@ import type { Authenticated } from '../modules/auth/auth.service.js';
 import type { Services } from '../services.js';
 import { errorBody, isDomainError, statusFor } from './errors.js';
 import { registerRoutes } from './routes.js';
+import { registerCareersPages } from './careers-pages.js';
 import { registerStorePages } from './store-pages.js';
 
 export const SESSION_COOKIE = 'althobe_session';
@@ -170,13 +171,25 @@ export async function buildServer(options: ServerOptions) {
     });
     await app.register(fastifyStatic, { root: options.staticDir, cacheControl: false });
     const careersDir =
-      options.careersDir && existsSync(options.careersDir) ? options.careersDir : null;
+      options.careersDir && existsSync(join(options.careersDir, 'index.html'))
+        ? options.careersDir
+        : null;
+    const sendCareersPage = careersDir
+      ? registerCareersPages(app, options.services.hiring, {
+          dir: careersDir,
+          hosts: careersHosts,
+          url: options.careersUrl,
+        })
+      : null;
     if (careersDir) {
+      // The shell is never served as a file: its head is written per address (careers-pages.ts).
       await app.register(fastifyStatic, {
         root: careersDir,
         prefix: '/jobs/',
         decorateReply: false,
         cacheControl: false,
+        index: false,
+        allowedPath: (path) => !path.endsWith('index.html'),
       });
     }
     const storeDir =
@@ -203,8 +216,8 @@ export async function buildServer(options: ServerOptions) {
     }
     // Client-side routes: any non-API GET falls back to its SPA's shell.
     app.setNotFoundHandler(async (request, reply) => {
-      if (request.method === 'GET' && careersDir && /^\/jobs(\/|$)/.test(request.url))
-        return reply.sendFile('index.html', careersDir);
+      if (request.method === 'GET' && sendCareersPage && /^\/jobs(\/|$|\?)/.test(request.url))
+        return sendCareersPage(request, reply);
       if (request.method === 'GET' && sendStorePage && /^\/shop(\/|$|\?)/.test(request.url))
         return sendStorePage(request, reply);
       if (request.method === 'GET' && !request.url.startsWith('/api/'))

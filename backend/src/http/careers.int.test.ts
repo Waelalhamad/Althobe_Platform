@@ -20,13 +20,17 @@ beforeAll(async () => {
   mkdirSync(warehouse);
   mkdirSync(careers);
   writeFileSync(join(warehouse, 'index.html'), '<html>warehouse</html>');
-  writeFileSync(join(careers, 'index.html'), '<html>careers</html>');
+  writeFileSync(
+    join(careers, 'index.html'),
+    '<html><head><!--seo--><title>x</title><!--/seo--></head>careers</html>',
+  );
   app = await buildServer({
     services: t.services,
     secureCookies: false,
     staticDir: warehouse,
     careersDir: careers,
     careersHosts: ['jobs.example.com'],
+    careersUrl: 'https://jobs.example.com/',
   });
 });
 beforeEach(async () => {
@@ -102,5 +106,33 @@ describe('careers over HTTP', () => {
       headers: { host: 'jobs.example.com' },
     });
     expect(api.json()).toEqual({ data: [] });
+  });
+
+  it('writes a share preview per address: the home, an open job, and a closed one', async () => {
+    const job = await t.services.hiring.createJob(
+      { title: 'موظف مبيعات', place: 'حلب', workType: 'FULL_TIME', description: 'في الصالة' },
+      w.owner,
+    );
+    const closed = await app.inject({ url: `/jobs/${job.id}` });
+    expect(closed.statusCode).toBe(404);
+    expect(closed.body).toContain('noindex');
+
+    await t.services.hiring.setJobStatus(job.id, { status: 'OPEN' }, w.owner);
+    const page = await app.inject({ url: `/${job.id}`, headers: { host: 'jobs.example.com' } });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('<title>موظف مبيعات | وظائف كشخة</title>');
+    expect(page.body).toContain('content="حلب · دوام كامل.');
+    expect(page.body).toContain(
+      `<meta property="og:url" content="https://jobs.example.com/${job.id}" />`,
+    );
+    expect(page.body).toContain(
+      '<meta property="og:image" content="https://jobs.example.com/og.jpg" />',
+    );
+    expect(page.body).not.toContain('<title>x</title>');
+
+    const home = await app.inject({ url: '/', headers: { host: 'jobs.example.com' } });
+    expect(home.body).toContain('<title>وظائف كشخة — انضمّ إلى فريقنا</title>');
+    // The shell is never handed out raw, with its markers unfilled.
+    expect((await app.inject({ url: '/jobs/index.html' })).body).not.toContain('<title>x</title>');
   });
 });
