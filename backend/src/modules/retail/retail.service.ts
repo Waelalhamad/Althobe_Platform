@@ -28,6 +28,7 @@ import {
   type Rates,
 } from './pos-money.js';
 import {
+  NoOpenShiftError,
   NoRetailPriceError,
   NotAStoreError,
   NotRefundableError,
@@ -614,6 +615,77 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           },
         ),
       );
+    },
+
+    /**
+     * Trusted call for online orders (ADR-024): an order delivered and paid in cash becomes a
+     * receipt of the store's open shift, so its cash is counted with the drawer and posted when
+     * the shift closes. The pieces already left (inventory.sellOrder, same transaction, same
+     * `saleId`); `unitCostBase` is what they left at.
+     */
+    async recordOrderSale(
+      tx: Tx,
+      input: {
+        saleId: string;
+        locationId: string;
+        lines: { variantId: string; quantity: number; unitPrice: bigint; unitCostBase: bigint }[];
+        note: string;
+      },
+      ctx: { userId: string },
+    ): Promise<{ receipt: string }> {
+      const [open] = await tx.posShift.findMany({
+        where: { locationId: input.locationId, status: 'OPEN' },
+        select: { id: true },
+      });
+      if (!open) throw new NoOpenShiftError(input.locationId);
+      const shift = await openShiftOf(tx, open.id);
+
+      const rates = await ownerRates();
+      const sypRate = requireRate(rates, 'SYP');
+      const lineTotals = input.lines.map((l) => l.unitPrice * BigInt(l.quantity));
+      const total = lineTotals.reduce((s, t) => s + t, 0n);
+      const receiptNo = await nextReceipt(tx, 'SALE', year());
+      await tx.posSale.create({
+        data: {
+          id: input.saleId,
+          kind: 'SALE',
+          receiptYear: year(),
+          receiptNo,
+          shiftId: shift.id,
+          locationId: shift.location_id,
+          subtotal: total,
+          discount: 0n,
+          total,
+          totalBase: toBaseAmount(total, 'SYP', sypRate),
+          change: 0n,
+          sypRate,
+          onAccount: 0n,
+          onAccountBase: 0n,
+          note: input.note,
+          createdById: ctx.userId,
+          lines: {
+            create: input.lines.map((l, i) => ({
+              lineNo: i + 1,
+              variantId: l.variantId,
+              quantity: l.quantity,
+              unitPrice: l.unitPrice,
+              netTotal: lineTotals[i]!,
+              unitCostBase: l.unitCostBase,
+            })),
+          },
+          payments: {
+            create: [
+              {
+                currency: 'SYP',
+                amount: total,
+                rate: sypRate,
+                base: toBaseAmount(total, 'SYP', sypRate),
+              },
+            ],
+          },
+        },
+      });
+      return { receipt: `${year()}/${receiptNo}` };
     },
 
     /** مرتجع: pieces of one sale come back at the cost they left with; SYP goes back. */

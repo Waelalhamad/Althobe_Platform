@@ -69,6 +69,10 @@ export const PERMISSIONS = {
   store: {
     publish: 'store.publish',
   },
+  // Its orders: confirm, send, hand over and cancel them; the customer's name, phone and address.
+  orders: {
+    manage: 'orders.manage',
+  },
   admin: {
     users: 'admin.users.write',
     // Renaming warehouses and the store.

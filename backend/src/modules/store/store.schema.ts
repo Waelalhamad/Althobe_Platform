@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { minorAmountSchema } from '../../shared/money.js';
+import { GOVERNORATE_CODES } from './governorates.js';
 
 // كشخة's online store (ADR-024): what staff set on a product for the store.
 
@@ -14,6 +16,55 @@ export const listingInputSchema = z.object({
 export const photoSizeSchema = z.enum(['full', 'thumb']).catch('full');
 
 export type ListingInput = z.input<typeof listingInputSchema>;
+
+/** Optional text: blank becomes null. */
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => v || null);
+
+/** The store's own details and delivery fees, set by the owner (store.publish). */
+export const storeSettingsSchema = z.object({
+  /** International digits, e.g. 963933123456; spaces and + are dropped. */
+  whatsapp: z
+    .string()
+    .transform((v) => v.replace(/\D/g, ''))
+    .pipe(z.string().regex(/^(\d{9,15})?$/, 'Expected an international number'))
+    .nullable()
+    .optional()
+    .transform((v) => v || null),
+  phone: text(30),
+  address: text(300),
+  hours: text(200),
+  instagram: text(300),
+  facebook: text(300),
+  tiktok: text(300),
+  announcement: text(200),
+  pickup: z.boolean(),
+  zones: z
+    .array(
+      z.object({
+        code: z.enum(GOVERNORATE_CODES),
+        /** SYP minor units; null: told when the order is confirmed. */
+        fee: minorAmountSchema.nullable(),
+        days: text(60),
+        isActive: z.boolean(),
+      }),
+    )
+    .max(GOVERNORATE_CODES.length),
+});
+export type StoreSettingsInput = z.input<typeof storeSettingsSchema>;
+
+/** A cart: pieces and how many of each. */
+export const cartSchema = z.object({
+  lines: z
+    .array(z.object({ variantId: z.uuid(), quantity: z.number().int().min(1).max(99) }))
+    .max(30),
+});
 
 /**
  * A product's address in the store, from its title: lowercase Arabic and Latin letters and

@@ -9,7 +9,15 @@ import type { PhotoService } from '../catalogue/photo.service.js';
 import type { RatesService } from '../currency/rates.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LocationsService } from '../locations/locations.service.js';
-import { listingInputSchema, slugify, type ListingInput } from './store.schema.js';
+import { GOVERNORATES, type GovernorateCode } from './governorates.js';
+import {
+  cartSchema,
+  listingInputSchema,
+  slugify,
+  storeSettingsSchema,
+  type ListingInput,
+  type StoreSettingsInput,
+} from './store.schema.js';
 
 // كشخة's online store in Syria (ADR-024). Owns `store_listings`: which products the store shows,
 // under what address and title. Everything else — products, prices, photos, stock — is read
@@ -52,6 +60,8 @@ export interface StoreCard {
   price: StorePrice;
   priceFrom: boolean;
   available: boolean;
+  /** When it was published: the newest first. */
+  publishedAt: Date;
 }
 
 export interface StoreSize {
@@ -64,7 +74,10 @@ export interface StoreSize {
   left: number | null;
 }
 
-export interface StoreProduct extends Omit<StoreCard, 'priceFrom' | 'available' | 'photoId'> {
+export interface StoreProduct extends Omit<
+  StoreCard,
+  'priceFrom' | 'available' | 'photoId' | 'publishedAt'
+> {
   description: string | null;
   /** The design: القماش: جوخ هندي, اللون: أبيض … */
   options: { group: string; value: string }[];
@@ -82,6 +95,60 @@ export interface StoreCatalogue {
   products: StoreCard[];
 }
 
+/** Where the store delivers, with the owner's fee (SYP; null: told on confirmation). */
+export interface DeliveryZoneView {
+  code: GovernorateCode;
+  name: string;
+  fee: StorePrice | null;
+  days: string | null;
+}
+
+/** The store's own details: how customers reach it, and how it delivers. */
+export interface StoreInfo {
+  whatsapp: string | null;
+  phone: string | null;
+  address: string | null;
+  hours: string | null;
+  instagram: string | null;
+  facebook: string | null;
+  tiktok: string | null;
+  announcement: string | null;
+  dollars: boolean;
+  pickup: boolean;
+  zones: DeliveryZoneView[];
+}
+
+/** The settings page: every governorate, offered or not. */
+export interface StoreSettingsView extends Omit<StoreInfo, 'zones' | 'dollars'> {
+  zones: {
+    code: GovernorateCode;
+    name: string;
+    fee: bigint | null;
+    days: string | null;
+    isActive: boolean;
+  }[];
+}
+
+/** A piece the store sells, priced: a cart line, and what an order is made of. */
+export interface PricedPiece {
+  variantId: string;
+  productId: string;
+  slug: string;
+  title: string;
+  size: string | null;
+  photoId: string | null;
+  price: StorePrice;
+}
+
+export interface CartLine extends PricedPiece {
+  quantity: number;
+  /** How many may be ordered now: free stock, at most MAX_PER_LINE. 0: sold out. */
+  maxQuantity: number;
+}
+
+/** No more than this many of one piece per order: the store sells to people, not resellers. */
+export const MAX_PER_LINE = 5;
+
 export interface StoreDeps {
   catalogue: CatalogueService;
   photos: PhotoService;
@@ -97,6 +164,13 @@ export interface StoreOptions {
 /** Fewer than this many free pieces shows «آخر …». */
 const FEW = 3;
 
+/** A pound price and its dollars at `rate`, rounded to the nearest whole dollar. */
+export function storePrice(syp: bigint, rate: string | null): StorePrice {
+  if (!rate) return { syp, usd: null };
+  const cents = toBaseAmount(syp, 'SYP', rate);
+  return { syp, usd: divRoundHalfUp(cents, 100n) * 100n };
+}
+
 export function defaultTitle(product: ProductView): string {
   return `${product.category.nameAr} ${product.options.map((o) => o.value).join(' ')}`.trim();
 }
@@ -109,11 +183,7 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
     return (await deps.rates.listRates()).find((r) => r.currency === 'SYP')?.rate ?? null;
   }
 
-  function priceOf(syp: bigint, rate: string | null): StorePrice {
-    if (!rate) return { syp, usd: null };
-    const cents = toBaseAmount(syp, 'SYP', rate);
-    return { syp, usd: divRoundHalfUp(cents, 100n) * 100n };
-  }
+  const priceOf = storePrice;
 
   /** The Syrian store and warehouses: where online orders are filled from. */
   async function syrianLocationIds(q: Queryable): Promise<string[]> {
@@ -183,6 +253,36 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
         return { product, listing, sizes: offered };
       }),
     };
+  }
+
+  async function settingsRow(q: Queryable) {
+    return q.storeSettings.findUnique({ where: { id: 1 } });
+  }
+
+  /** Every sellable piece among these variants, with its price; others are absent. */
+  async function pricedPieces(variantIds: string[]): Promise<Map<string, PricedPiece>> {
+    const pieces = new Map<string, PricedPiece>();
+    if (variantIds.length === 0) return pieces;
+    const { items } = await shown();
+    const wanted = new Set(variantIds);
+    const products = items.filter((i) => i.sizes.some((sz) => wanted.has(sz.id)));
+    const photos = await deps.photos.photosOfProducts(products.map((i) => i.product.id));
+    for (const { product, listing, sizes } of products) {
+      const photoId = photos.find((p) => p.productId === product.id)?.id ?? null;
+      for (const sz of sizes) {
+        if (!wanted.has(sz.id)) continue;
+        pieces.set(sz.id, {
+          variantId: sz.id,
+          productId: product.id,
+          slug: listing.slug,
+          title: listing.title,
+          size: sz.size,
+          photoId,
+          price: sz.price,
+        });
+      }
+    }
+    return pieces;
   }
 
   return {
@@ -272,9 +372,16 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
           price: lowest.price,
           priceFrom: sizes.some((s) => s.price.syp !== lowest.price.syp),
           available: sizes.some((s) => s.availability !== 'OUT'),
+          publishedAt: listing.publishedAt ?? listing.createdAt,
         };
       });
-      return { whatsapp, dollars: rate !== null, categories: [...categories.values()], products };
+      const settings = await settingsRow(db);
+      return {
+        whatsapp: settings?.whatsapp ?? whatsapp,
+        dollars: rate !== null,
+        categories: [...categories.values()],
+        products,
+      };
     },
 
     async product(slug: string): Promise<StoreProduct> {
@@ -311,8 +418,157 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
       return items.map((i) => ({ slug: i.listing.slug, updatedAt: i.listing.updatedAt }));
     },
 
+    /** The store's details and delivery zones, for its pages and checkout. */
+    async info(): Promise<StoreInfo> {
+      const [row, zones, rate] = await Promise.all([
+        settingsRow(db),
+        db.deliveryZone.findMany(),
+        sypRate(),
+      ]);
+      const zoneOf = new Map(zones.map((z) => [z.code, z]));
+      return {
+        whatsapp: row?.whatsapp ?? whatsapp,
+        phone: row?.phone ?? null,
+        address: row?.address ?? null,
+        hours: row?.hours ?? null,
+        instagram: row?.instagram ?? null,
+        facebook: row?.facebook ?? null,
+        tiktok: row?.tiktok ?? null,
+        announcement: row?.announcement ?? null,
+        dollars: rate !== null,
+        pickup: row?.pickup ?? true,
+        zones: GOVERNORATES.filter((g) => zoneOf.get(g.code)?.isActive ?? true).map((g) => {
+          const z = zoneOf.get(g.code);
+          return {
+            code: g.code,
+            name: g.name,
+            fee: z?.fee === null || z?.fee === undefined ? null : priceOf(z.fee, rate),
+            days: z?.days ?? null,
+          };
+        }),
+      };
+    },
+
+    /** A cart priced now: pieces no longer sold are dropped; each says how many may be had. */
+    async cart(input: unknown): Promise<{ lines: CartLine[]; dollars: boolean }> {
+      const data = parse(cartSchema, input);
+      const ids = [...new Set(data.lines.map((l) => l.variantId))];
+      const [pieces, locationIds, rate] = await Promise.all([
+        pricedPieces(ids),
+        syrianLocationIds(db),
+        sypRate(),
+      ]);
+      const free = await deps.inventory.freeQuantities(db, [...pieces.keys()], locationIds);
+      const lines = ids.flatMap((id) => {
+        const piece = pieces.get(id);
+        if (!piece) return [];
+        const quantity = data.lines
+          .filter((l) => l.variantId === id)
+          .reduce((n, l) => n + l.quantity, 0);
+        return [
+          {
+            ...piece,
+            quantity,
+            maxQuantity: Math.min(free.get(id) ?? 0, MAX_PER_LINE),
+          },
+        ];
+      });
+      return { lines, dollars: rate !== null };
+    },
+
+    /** Trusted call for orders: the pieces as the store sells them now. */
+    pricedPieces,
+
+    /** Trusted call for orders: a governorate the store delivers to, with its fee; else null. */
+    async deliveryZone(q: Queryable, code: string): Promise<DeliveryZoneView | null> {
+      const g = GOVERNORATES.find((x) => x.code === code);
+      if (!g) return null;
+      const z = await q.deliveryZone.findUnique({ where: { code } });
+      if (z && !z.isActive) return null;
+      const rate = await sypRate();
+      return {
+        code: g.code,
+        name: g.name,
+        fee: z?.fee === null || z?.fee === undefined ? null : priceOf(z.fee, rate),
+        days: z?.days ?? null,
+      };
+    },
+
+    /** Trusted call for orders: whether customers may collect at the branch. */
+    async pickupOffered(q: Queryable): Promise<boolean> {
+      return (await settingsRow(q))?.pickup ?? true;
+    },
+
+    /** Trusted call for orders: the SYP rate, for an order's dollar figures. */
+    sypRate,
+
+    // ── Staff: the store's settings ──────────────────────────────────────────────────────────
+
+    async getSettings(ctx: ActorContext): Promise<StoreSettingsView> {
+      assertPermission(ctx, PERMISSIONS.store.publish);
+      return settingsView(db);
+    },
+
+    async setSettings(input: StoreSettingsInput, ctx: ActorContext): Promise<StoreSettingsView> {
+      assertPermission(ctx, PERMISSIONS.store.publish);
+      const data = parse(storeSettingsSchema, input);
+      await inTransaction(db, async (tx) => {
+        const before = await settingsView(tx);
+        const { zones, ...fields } = data;
+        await tx.storeSettings.upsert({
+          where: { id: 1 },
+          create: { id: 1, ...fields, updatedById: ctx.userId },
+          update: { ...fields, updatedById: ctx.userId },
+        });
+        for (const z of zones) {
+          const row = { fee: z.fee, days: z.days, isActive: z.isActive };
+          await tx.deliveryZone.upsert({
+            where: { code: z.code },
+            create: { code: z.code, ...row },
+            update: row,
+          });
+        }
+        await writeAudit(tx, {
+          actorId: ctx.userId,
+          action: 'store.settings.set',
+          entityType: 'store_settings',
+          before,
+          after: data,
+        });
+      });
+      return settingsView(db);
+    },
+
     whatsapp,
   };
+
+  async function settingsView(q: Queryable): Promise<StoreSettingsView> {
+    // One after the other: q may be a transaction, which is one connection.
+    const row = await settingsRow(q);
+    const zones = await q.deliveryZone.findMany();
+    const zoneOf = new Map(zones.map((z) => [z.code, z]));
+    return {
+      whatsapp: row?.whatsapp ?? whatsapp,
+      phone: row?.phone ?? null,
+      address: row?.address ?? null,
+      hours: row?.hours ?? null,
+      instagram: row?.instagram ?? null,
+      facebook: row?.facebook ?? null,
+      tiktok: row?.tiktok ?? null,
+      announcement: row?.announcement ?? null,
+      pickup: row?.pickup ?? true,
+      zones: GOVERNORATES.map((g) => {
+        const z = zoneOf.get(g.code);
+        return {
+          code: g.code,
+          name: g.name,
+          fee: z?.fee ?? null,
+          days: z?.days ?? null,
+          isActive: z?.isActive ?? true,
+        };
+      }),
+    };
+  }
 
   async function viewOf(q: Queryable, productId: string): Promise<ListingView> {
     const [found] = await deps.catalogue.productsWithVariants(q, [productId]);

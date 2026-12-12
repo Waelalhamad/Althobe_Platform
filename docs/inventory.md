@@ -64,7 +64,7 @@ Which movement types each kind accepts. Enforced in `InventoryService`, defined 
 | `DAMAGE` | yes | yes | |
 | `STOCKTAKE` | yes | yes | |
 | `RECEIPT_CORRECTION` | yes | yes | A receipt's cost put right later reaches its pieces wherever they went: in again at the right cost and out at the old one, at each location; pieces already gone take the difference to COGS (5101). Refused while pieces of that variant are on the road (`RECEIPT_COST_ON_THE_ROAD`) |
-| Reservation | yes | **no** | Retail does not reserve; stock leaves at the moment of sale |
+| Reservation | yes | yes | The store holds pieces for online orders (ADR-024); the till sells only what is not held |
 
 The store receives directly from a supplier too (owner, 2026-12-07): some goods go on sale
 before they ever reach a warehouse. It is still stocked mostly by transfer.
@@ -317,7 +317,8 @@ A reservation does not move stock. It marks part of it as spoken for.
 reserve 20 of 100:   quantity 100, reserved 20, available 80
 ```
 
-- Warehouse locations only (see the policy table).
+- Warehouses and the store (see the policy table). The store holds only for online orders
+  (ADR-024); no outflow, the till's sales included, may take a held piece.
 - Wholesale orders reserve at confirmation, and release on delivery or cancellation.
 - Delivery releases the reservation and issues the stock in one transaction.
 - Reservations carry an optional expiry; a scheduled job to release stale ones arrives with the

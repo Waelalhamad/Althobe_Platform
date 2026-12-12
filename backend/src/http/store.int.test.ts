@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createTestContext, type World } from '../../test/helpers.js';
+import { createTestContext, stock, type World } from '../../test/helpers.js';
 import { buildServer } from './server.js';
 
 // كشخة's online store over HTTP (ADR-024): public routes with no session, and the page served
@@ -85,6 +85,76 @@ describe('the store API with no session', () => {
       payload: { published: false },
     });
     expect(put.statusCode).toBe(401);
+  });
+});
+
+describe('ordering over HTTP', () => {
+  it('places an order (201), shows it by its link, finds it by number and phone', async () => {
+    await stock(t.services, w, w.x, w.wh1, 3);
+    const info = await app.inject({ url: '/api/v1/store/info' });
+    expect(dataOf<{ zones: unknown[] }>(info).zones).toHaveLength(14);
+
+    const cart = await app.inject({
+      method: 'POST',
+      url: '/api/v1/store/cart',
+      payload: { lines: [{ variantId: w.x.id, quantity: 1 }] },
+    });
+    expect(dataOf<{ lines: unknown[] }>(cart).lines).toEqual([
+      expect.objectContaining({
+        variantId: w.x.id,
+        maxQuantity: 3,
+        price: { syp: '610000', usd: null },
+      }),
+    ]);
+
+    const placed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/store/orders',
+      payload: {
+        name: 'زبون',
+        phone: '0933123456',
+        fulfilment: 'DELIVERY',
+        zone: 'HOMS',
+        address: 'حمص، الإنشاءات',
+        lines: [{ variantId: w.x.id, quantity: 1 }],
+      },
+    });
+    expect(placed.statusCode).toBe(201);
+    const { number, token } = dataOf<{ number: number; token: string }>(placed);
+
+    const page = await app.inject({ url: `/api/v1/store/orders/${token}` });
+    expect(dataOf<{ status: string; total: { syp: string } }>(page)).toMatchObject({
+      status: 'NEW',
+      total: { syp: '610000' },
+    });
+    const tracked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/store/orders/track',
+      payload: { number, phone: '+963 933 123 456' },
+    });
+    expect(dataOf<{ token: string }>(tracked).token).toBe(token);
+
+    const sold = await app.inject({
+      method: 'POST',
+      url: '/api/v1/store/orders',
+      payload: {
+        name: 'زبون آخر',
+        phone: '0944000000',
+        fulfilment: 'DELIVERY',
+        zone: 'HOMS',
+        address: 'حمص، الإنشاءات',
+        lines: [{ variantId: w.x.id, quantity: 3 }],
+      },
+    });
+    expect(sold.statusCode).toBe(409);
+    expect((sold.json() as { error: { code: string } }).error.code).toBe('OUT_OF_STOCK');
+
+    // Staff routes need a session.
+    expect((await app.inject({ url: '/api/v1/orders' })).statusCode).toBe(401);
+    // The order page itself is the store's, and not for search engines.
+    const shell = await app.inject({ url: `/shop/order/${token}` });
+    expect(shell.statusCode).toBe(200);
+    expect(shell.body).toContain('noindex');
   });
 });
 

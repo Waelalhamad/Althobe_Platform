@@ -52,3 +52,9 @@ export class NotRefundableError extends DomainError {
     super('NOT_REFUNDABLE', 'Only a sale can be refunded', { saleId });
   }
 }
+
+export class NoOpenShiftError extends DomainError {
+  constructor(locationId: string) {
+    super('NO_OPEN_SHIFT', 'The store has no open shift to take the payment', { locationId });
+  }
+}

@@ -1,16 +1,124 @@
 @import 'tailwindcss';
 @import '@althobe/ui/theme.css';
 
-/* Kashkha's own colours (Althobe-Site DESIGN.md): charcoal and bronze. */
+/* Kashkha's own colours (Althobe-Site DESIGN.md): charcoal and bronze on warm sand. */
 @theme {
   --color-charcoal: #3e4145;
   --color-charcoal-dark: #2c2e31;
+  --color-night: #222426;
   --color-bronze: #a77a43;
   --color-bronze-dark: #8c632f;
+  --color-bronze-light: #d9c3a3;
   --color-sand: #f6f1ea;
+  --color-sand-deep: #ede5d9;
+  --color-line: #e3d9cb;
+  --color-whatsapp: #1f9d55;
+  --color-whatsapp-dark: #178a49;
+
+  --shadow-soft: 0 1px 2px rgb(44 46 49 / 0.04), 0 8px 24px -12px rgb(44 46 49 / 0.18);
+  --shadow-lift: 0 2px 4px rgb(44 46 49 / 0.05), 0 18px 40px -18px rgb(44 46 49 / 0.35);
+
+  --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  --animate-rise: rise 0.35s ease-out both;
 }
 
-body {
-  background: var(--color-sand);
-  color: var(--color-ink);
+@keyframes shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@layer base {
+  html {
+    background: var(--color-sand);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--color-sand);
+    color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-bronze);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role='button'] {
+    cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility shell {
+  @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+}
+
+@utility eyebrow {
+  @apply text-sm font-semibold text-bronze;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 font-bold transition duration-200 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+@utility btn-primary {
+  @apply btn bg-charcoal-dark text-white shadow-soft hover:bg-night;
+}
+
+@utility btn-bronze {
+  @apply btn bg-bronze text-white shadow-soft hover:bg-bronze-dark;
+}
+
+@utility btn-outline {
+  @apply btn border border-charcoal/25 bg-white text-charcoal-dark hover:border-charcoal-dark;
+}
+
+@utility btn-whatsapp {
+  @apply btn bg-whatsapp text-white hover:bg-whatsapp-dark;
+}
+
+@utility card {
+  @apply rounded-3xl border border-line bg-white shadow-soft;
+}
+
+@utility field {
+  @apply block w-full rounded-2xl border border-line bg-white px-4 py-3 text-ink transition outline-none focus:border-bronze focus:ring-4 focus:ring-bronze/15;
+}
+
+@utility field-bad {
+  @apply border-bad focus:border-bad focus:ring-bad/15;
+}
+
+@utility label {
+  @apply mb-1.5 block font-semibold text-charcoal-dark;
+}
+
+@utility skeleton {
+  @apply animate-shimmer rounded-xl bg-[linear-gradient(90deg,var(--color-sand-deep)_25%,#f3ede4_50%,var(--color-sand-deep)_75%)] bg-[length:200%_100%];
+}
+
+.prose-store p + p {
+  margin-top: 1rem;
 }

@@ -8,6 +8,7 @@ const PAGE_LIST = [
   { to: '/', name: 'اليوم', text: PAGES.today },
   { to: '/stock', name: 'عمل المخزون', text: PAGES.home },
   { to: '/pos', name: 'نقطة البيع', text: PAGES.posOpen },
+  { to: '/orders', name: 'الطلبات', text: PAGES.orders },
   { to: '/finance', name: 'المالية', text: PAGES.finance },
   { to: '/settings', name: 'الإعدادات', text: PAGES.settings },
   { to: '/options', name: 'الخيارات', text: PAGES.options },

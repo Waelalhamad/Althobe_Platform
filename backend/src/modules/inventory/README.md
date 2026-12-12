@@ -16,6 +16,9 @@ stocktakes. The single source of truth for "how many, where, worth what". Does n
 Purchasing, sales, POS, wholesale, accounting — later. Always through `InventoryService`,
 `ScanSessionService`, or `StocktakeService`. Never through the tables.
 
+- orders (ADR-024): `holdOrder`, `releaseOrder`, `sellOrder`, `orderHolds` (trusted, in the
+  caller's transaction). The store holds pieces for online orders too.
+
 ## Important Rules
 
 - `applyMovements` in `inventory.ledger.ts` is the **only** code that writes

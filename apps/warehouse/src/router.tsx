@@ -45,6 +45,8 @@ import { PrintersPage } from './pages/Printers';
 import { WaybillPage } from './pages/Waybill';
 import { PosShiftPage, PosShiftsPage } from './pages/PosShifts';
 import { ReceiptPage } from './pages/Receipt';
+import { OrderPage, OrdersPage } from './pages/Orders';
+import { StoreSettingsPage } from './pages/StoreSettings';
 import { meQuery } from './queries';
 
 interface RouterContext {
@@ -91,6 +93,11 @@ const routes = [
     getParentRoute: () => appRoute,
     path: '/settings/loyalty',
     component: LoyaltySettingsPage,
+  }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/settings/store',
+    component: StoreSettingsPage,
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/members', component: MembersPage }),
   createRoute({
@@ -244,6 +251,13 @@ const routes = [
     component: ReceiptPage,
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/pos/shifts', component: PosShiftsPage }),
+  // كشخة's online orders (ADR-024)
+  createRoute({ getParentRoute: () => appRoute, path: '/orders', component: OrdersPage }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/orders/$orderId',
+    component: OrderPage,
+  }),
   createRoute({
     getParentRoute: () => appRoute,
     path: '/pos/shifts/$shiftId',

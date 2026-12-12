@@ -236,18 +236,25 @@ describe('reservations', () => {
     });
   });
 
-  it('rejects reserving at the store (retail does not reserve)', async () => {
+  it('holds at the store too (online orders, ADR-024), and nothing sells a held piece', async () => {
     await stock(t.services, w, w.x, w.wh1, 10);
     await inv.transferStock(
       { variantId: w.x.id, fromLocationId: w.wh1.id, toLocationId: w.store.id, quantity: 10 },
       write(w.owner),
     );
+    await inv.reserveStock(
+      { variantId: w.x.id, locationId: w.store.id, quantity: 8, orderId: crypto.randomUUID() },
+      write(w.owner),
+    );
+    expect(await balanceOf(w.x.id, w.store.id)).toMatchObject({
+      quantity: 10,
+      reservedQuantity: 8,
+      availableQuantity: 2,
+    });
     await expect(
-      inv.reserveStock(
-        { variantId: w.x.id, locationId: w.store.id, quantity: 5, orderId: crypto.randomUUID() },
-        write(w.owner),
-      ),
-    ).rejects.toMatchObject({ code: 'MOVEMENT_NOT_ALLOWED_AT_LOCATION' });
+      inv.issueStock({ variantId: w.x.id, locationId: w.store.id, quantity: 3 }, write(w.owner)),
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_AVAILABLE_STOCK' });
+    expect((await balanceOf(w.x.id, w.store.id)).quantity).toBe(10);
   });
 });
 

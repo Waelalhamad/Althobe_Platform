@@ -24,6 +24,7 @@ type To =
   | '/finance/parties'
   | '/hiring'
   | '/pos'
+  | '/orders'
   | '/pos/shifts'
   | '/members';
 
@@ -75,6 +76,7 @@ const NAV: { section: Section; group: string | null; items: NavItem[] }[] = [
     group: null,
     items: [
       { to: '/pos', label: 'نقطة البيع', anyOf: ['retail.sell'] },
+      { to: '/orders', label: 'الطلبات', anyOf: ['orders.manage'] },
       { to: '/pos/shifts', label: 'الورديات والفواتير', anyOf: ['retail.sell'] },
       { to: '/members', label: 'الأعضاء', anyOf: ['members.manage', 'loyalty.settings'] },
     ],
@@ -129,7 +131,7 @@ const SHARED = ['/rates', '/help', '/account', '/users', '/settings', '/options'
 
 function sectionOf(pathname: string, previous: Section): Section {
   if (pathname.startsWith('/finance') || pathname.startsWith('/hiring')) return 'finance';
-  if (pathname.startsWith('/pos') || pathname.startsWith('/members')) return 'store';
+  if (['/pos', '/members', '/orders'].some((p) => pathname.startsWith(p))) return 'store';
   if (pathname === '/' || SHARED.some((p) => pathname.startsWith(p))) return previous;
   return 'stock';
 }
@@ -177,6 +179,7 @@ const SETTINGS_PERMISSIONS = [
   'admin.locations.write',
   'admin.rates.write',
   'accounting.close',
+  'store.publish',
 ];
 
 export function AppLayout() {
@@ -203,12 +206,29 @@ export function AppLayout() {
     enabled: can(user, 'hiring.manage'),
     refetchInterval: 5 * 60_000,
   });
+  // New online orders waiting for a call, shown on «الطلبات» (ADR-024).
+  const { data: newOrders } = useQuery({
+    queryKey: ['orders-new'],
+    queryFn: api.newOrders,
+    enabled: can(user, 'orders.manage'),
+    refetchInterval: 60_000,
+  });
   const label = (item: NavItem) =>
     item.to === '/hiring' && fresh?.count ? (
       <>
         {item.label}{' '}
         <span className="tabular rounded-full bg-white px-2 text-xs font-bold text-brand">
           {fresh.count}
+        </span>
+      </>
+    ) : item.to === '/orders' && newOrders?.count ? (
+      <>
+        {item.label}{' '}
+        <span
+          className="tabular rounded-full bg-bad px-2 text-xs font-bold text-white ring-1 ring-white"
+          aria-label={`${newOrders.count} طلب جديد`}
+        >
+          {newOrders.count}
         </span>
       </>
     ) : (

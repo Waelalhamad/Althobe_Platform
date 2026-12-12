@@ -96,6 +96,33 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     },
   );
 
+  api.get('/store/info', storeLimit, async () => ({ data: await s.store.info() }));
+
+  // The cart, priced now. POST so a long cart never hits a URL length limit.
+  api.post('/store/cart', storeLimit, async (request) => ({
+    data: await s.store.cart(request.body),
+  }));
+
+  // Placing an order: a few per address. The same order sent twice returns the first.
+  api.post(
+    '/store/orders',
+    { config: { rateLimit: { max: 6, timeWindow: '10 minutes' } } },
+    async (request, reply) =>
+      reply.code(201).send({ data: await s.orders.place(request.body as never) }),
+  );
+
+  // The order's page, by its secret link.
+  api.get('/store/orders/:token', storeLimit, async (request: Params<{ token: string }>) => ({
+    data: await s.orders.order(request.params.token),
+  }));
+
+  // «تتبّع طلبك»: number + phone. Slow on purpose: guessing pairs is no use.
+  api.post(
+    '/store/orders/track',
+    { config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } },
+    async (request) => ({ data: await s.orders.track(request.body) }),
+  );
+
   // Everything below requires a session.
   await api.register((priv, _options, done) => {
     priv.addHook('preHandler', authenticate);
@@ -457,6 +484,33 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
         return reply.header('cache-control', 'private, max-age=300').redirect(url, 302);
       },
     );
+
+    // ── The online store's settings and orders (ADR-024) ────────────────────────────────────
+    priv.get('/store/settings', async (request) => ({
+      data: await s.store.getSettings(actorOf(request)),
+    }));
+
+    priv.put('/store/settings', async (request) => ({
+      data: await s.store.setSettings(request.body as never, actorOf(request)),
+    }));
+
+    priv.get('/orders', async (request) => ({
+      data: await s.orders.list(request.query, actorOf(request)),
+    }));
+
+    priv.get('/orders/new-count', async (request) => ({
+      data: await s.orders.newCount(actorOf(request)),
+    }));
+
+    priv.get('/orders/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.orders.get(request.params.id, actorOf(request)),
+    }));
+
+    for (const action of ['confirm', 'dispatch', 'deliver', 'cancel'] as const) {
+      priv.post(`/orders/:id/${action}`, async (request: Params<{ id: string }>) => ({
+        data: await s.orders[action](request.params.id, request.body ?? {}, actorOf(request)),
+      }));
+    }
 
     // ── Hiring (ADR-023): hiring.manage ──────────────────────────────────────────────────────
     priv.get('/hiring/jobs', async (request) => ({

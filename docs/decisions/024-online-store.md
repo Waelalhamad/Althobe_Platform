@@ -1,6 +1,7 @@
 # ADR-024: كشخة's online store in Syria (المتجر الإلكتروني)
 
-- Status: **Accepted** · phase 1 built (catalogue); phases 2–4 planned
+- Status: **Accepted** · phases 1 and 2 built (catalogue; cart and orders, 2026-12-12); later
+  phases planned
 - Date: 2026-12-09
 - Builds on: ADR-012 (prices and rates), ADR-010 (photos), ADR-021 (membership), ADR-023 (a
   public كشخة page served by the API)
@@ -62,7 +63,25 @@ Browse by category, the product page with sizes and stock, the currency switch, 
 واتساب» (a ready message with the product, size, price and link) to `STORE_WHATSAPP`, so the
 store sells from its first day while the order flow is built.
 
-### Phase 2 — cart and order, cash on delivery (planned)
+### Phase 2 — cart and order, cash on delivery (built 2026-12-12)
+
+The owner asked for the whole site at once (2026-12-11), so phase 2 shipped with a full redesign
+of the store. As built, where it differs from the plan below:
+
+- `orders` module: `online_orders`, `online_order_lines`, `online_order_events`. The `store`
+  module owns `store_settings` (contact details, announcement, pickup) and `delivery_zones` (the
+  owner's fee and time per governorate; the 14 governorates are a list in code).
+- Holds use reservations with `order_id` = the order (inventory's trusted `holdOrder`,
+  `releaseOrder`, `sellOrder`). A delivery is held warehouses first; a pickup, the store first.
+- Statuses: NEW → CONFIRMED → SHIPPED (delivery) / READY (pickup) → DELIVERED, or CANCELLED.
+  Confirming may set the delivery fee agreed with the customer.
+- **Delivered = paid:** the held pieces leave as SALE from where they were held, and the goods
+  total becomes a cash receipt of the store's **open shift** (`NO_OPEN_SHIFT` otherwise), so the
+  drawer and the books get it like any till sale. The **courier keeps the delivery fee**; it is
+  not our revenue. Press «تم التسليم» when the cash reaches the store.
+- Not yet: the courier as a party, automatic release of stale orders (staff cancel).
+
+The plan, as written before building:
 
 - An `orders` module owns `online_orders`, `online_order_lines` and `online_order_events`
   (append-only), and `delivery_zones` (the 14 governorates, each with a fee and a time, set in

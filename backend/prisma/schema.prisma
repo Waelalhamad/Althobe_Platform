@@ -187,6 +187,8 @@ model User {
   adjustmentsRequested AdjustmentRequest[]   @relation("AdjustmentRequestedBy")
   adjustmentsDecided   AdjustmentRequest[]   @relation("AdjustmentDecidedBy")
   storeListings        StoreListing[]
+  storeSettings        StoreSettings[]
+  onlineOrderEvents    OnlineOrderEvent[]
 
   @@map("users")
 }
@@ -446,6 +448,7 @@ model ProductVariant {
   stocktakeEvents    StocktakeScanEvent[]
   posSaleLines       PosSaleLine[]
   shipmentLines      ShipmentLine[]
+  onlineOrderLines   OnlineOrderLine[]
 
   @@unique([productId, optionKey], map: "uq_product_variants_option_key")
   @@index([productId], map: "idx_product_variants_product_id")
@@ -1476,4 +1479,111 @@ model StoreListing {
 
   @@index([isPublished], map: "idx_store_listings_is_published")
   @@map("store_listings")
+}
+
+// The store's own details (ADR-024), one row: how customers reach كشخة, and whether pickup at the
+// branch is offered. Kept in the system so the owner changes them without a deploy.
+model StoreSettings {
+  id           Int      @id @default(1) @db.SmallInt
+  whatsapp     String?
+  phone        String?
+  address      String?
+  hours        String?
+  instagram    String?
+  facebook     String?
+  tiktok       String?
+  announcement String?
+  pickup       Boolean  @default(true)
+  updatedById  String?  @map("updated_by") @db.Uuid
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id])
+
+  @@map("store_settings")
+}
+
+// Where the store delivers: the owner's fee and time per governorate (the list of governorates is
+// in code, orders/zones.ts). No row: offered, and the fee is told when the order is confirmed (the
+// shipping company is not chosen yet).
+model DeliveryZone {
+  code     String  @id
+  // SYP minor units.
+  fee      BigInt?
+  days     String?
+  isActive Boolean @default(true) @map("is_active")
+
+  @@map("delivery_zones")
+}
+
+// An order placed on the store (ADR-024), cash on delivery. Its pieces are held (reservations with
+// order_id = this id) from the moment it is placed until it is delivered or cancelled.
+model OnlineOrder {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  number       Int      @unique(map: "uq_online_orders_number") @default(autoincrement())
+  // The customer's secret link to the order's page.
+  token        String   @unique(map: "uq_online_orders_token")
+  // NEW · CONFIRMED · SHIPPED · READY · DELIVERED · CANCELLED
+  status       String   @default("NEW")
+  // DELIVERY · PICKUP
+  fulfilment   String
+  customerName String   @map("customer_name")
+  // Digits only, international: 9639XXXXXXXX.
+  phone        String
+  zoneCode     String?  @map("zone_code")
+  address      String?
+  notes        String?
+  // What the customer looked at: SYP · USD. Money is always kept in SYP.
+  currency     String
+  // The SYP rate when the order was placed, for its dollar figures.
+  sypRate      String?  @map("syp_rate")
+  // SYP minor units.
+  subtotal     BigInt
+  deliveryFee  BigInt?  @map("delivery_fee")
+  total        BigInt
+  // The till receipt that sold it, once delivered and paid.
+  saleId       String?  @map("sale_id") @db.Uuid
+  cancelReason String?  @map("cancel_reason")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  lines  OnlineOrderLine[]
+  events OnlineOrderEvent[]
+
+  @@index([status, createdAt], map: "idx_online_orders_status_created_at")
+  @@index([phone], map: "idx_online_orders_phone")
+  @@map("online_orders")
+}
+
+model OnlineOrderLine {
+  orderId   String  @map("order_id") @db.Uuid
+  lineNo    Int     @map("line_no") @db.SmallInt
+  variantId String  @map("variant_id") @db.Uuid
+  // As the customer saw it.
+  title     String
+  size      String?
+  quantity  Int
+  // SYP minor units.
+  unitPrice BigInt  @map("unit_price")
+
+  order   OnlineOrder    @relation(fields: [orderId], references: [id])
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@id([orderId, lineNo])
+  @@map("online_order_lines")
+}
+
+// What happened to an order, append-only. No actor: the customer placed it.
+model OnlineOrderEvent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  status    String
+  note      String?
+  actorId   String?  @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order OnlineOrder @relation(fields: [orderId], references: [id])
+  actor User?       @relation(fields: [actorId], references: [id])
+
+  @@index([orderId], map: "idx_online_order_events_order_id")
+  @@map("online_order_events")
 }

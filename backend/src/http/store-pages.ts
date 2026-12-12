@@ -14,6 +14,23 @@ const HOME_TITLE = 'كشخة — الثوب العربي الأصيل في سو�
 const HOME_DESCRIPTION =
   'تسوّق ثياب وأطقم كشخة أونلاين: اختر القياس، والتوصيل لكل المحافظات السورية، والدفع عند الاستلام.';
 
+/** The app's other pages: their titles, and which search engines should not list. */
+const PAGES: Record<string, { title: string; description?: string; noindex?: boolean }> = {
+  '/products': {
+    title: 'كل المنتجات',
+    description: 'ثياب كشخة كلها: اختر الصنف والقياس، والتوصيل لكل المحافظات السورية.',
+  },
+  '/about': { title: 'من نحن', description: 'كشخة: الثوب العربي الأصيل، من الثوب العربي.' },
+  '/delivery': {
+    title: 'الشحن والتوصيل',
+    description: 'التوصيل لكل المحافظات السورية، والدفع عند الاستلام، أو الاستلام من الفرع.',
+  },
+  '/contact': { title: 'تواصل معنا', description: 'تواصل مع كشخة عبر واتساب أو الهاتف.' },
+  '/cart': { title: 'السلة', noindex: true },
+  '/checkout': { title: 'إتمام الطلب', noindex: true },
+  '/track': { title: 'تتبّع طلبك', noindex: true },
+};
+
 export interface StorePagesOptions {
   dir: string;
   /** Domains that show the store at their root (kashkha.sy). */
@@ -41,13 +58,19 @@ export function registerStorePages(
   app.get('/shop/robots.txt', async (request, reply) =>
     reply
       .type('text/plain; charset=utf-8')
-      .send(`User-agent: *\nAllow: /\nSitemap: ${homeOf(request)}/sitemap.xml\n`),
+      .send(
+        `User-agent: *\nAllow: /\nDisallow: /cart\nDisallow: /checkout\nDisallow: /order/\n` +
+          `Sitemap: ${homeOf(request)}/sitemap.xml\n`,
+      ),
   );
 
   app.get('/shop/sitemap.xml', async (request, reply) => {
     const home = homeOf(request);
     const urls = [
       `<url><loc>${xml(home)}/</loc></url>`,
+      ...Object.entries(PAGES)
+        .filter(([, p]) => !p.noindex)
+        .map(([path]) => `<url><loc>${xml(home + path)}</loc></url>`),
       ...(await store.addresses()).map(
         (a) =>
           `<url><loc>${xml(`${home}/p/${encodeURIComponent(a.slug)}`)}</loc>` +
@@ -63,10 +86,13 @@ export function registerStorePages(
       );
   });
 
-  // The home and product pages by name: a bare folder is refused by the static files plugin.
-  app.get('/shop', async (request, reply) => sendStorePage(request, reply));
-  app.get('/shop/', async (request, reply) => sendStorePage(request, reply));
-  app.get('/shop/p/:slug', async (request, reply) => sendStorePage(request, reply));
+  // Every page by name: a bare folder is refused by the static files plugin.
+  for (const path of ['/shop', '/shop/', '/shop/p/:slug', '/shop/order/:token']) {
+    app.get(path, async (request, reply) => sendStorePage(request, reply));
+  }
+  for (const path of Object.keys(PAGES)) {
+    app.get(`/shop${path}`, async (request, reply) => sendStorePage(request, reply));
+  }
 
   return sendStorePage;
 
@@ -87,7 +113,19 @@ export function registerStorePages(
         status = 404;
         head = tags({ title: `غير موجود | ${NAME}`, description: HOME_DESCRIPTION, noindex: true });
       }
+    } else if (/^\/order\/[^/]+\/?$/.test(path)) {
+      head = tags({ title: `طلبك | ${NAME}`, description: HOME_DESCRIPTION, noindex: true });
+    } else if (Object.hasOwn(PAGES, path.replace(/\/$/, ''))) {
+      const page = PAGES[path.replace(/\/$/, '')]!;
+      head = tags({
+        title: `${page.title} | ${NAME}`,
+        description: page.description ?? HOME_DESCRIPTION,
+        ...(page.noindex
+          ? { noindex: true }
+          : { canonical: `${home}${path.replace(/\/$/, '')}`, image: `${home}/og.png` }),
+      });
     } else if (path === '/' || path === '') {
+      const info = await store.info();
       head = tags({
         title: HOME_TITLE,
         description: HOME_DESCRIPTION,
@@ -101,7 +139,8 @@ export function registerStorePages(
           logo: `${home}/kashkha-logo.svg`,
           areaServed: 'SY',
           paymentAccepted: 'Cash',
-          ...(store.whatsapp ? { telephone: `+${store.whatsapp}` } : {}),
+          ...(info.whatsapp ? { telephone: `+${info.whatsapp}` } : {}),
+          ...(info.address ? { address: info.address } : {}),
         },
       });
     } else {

@@ -13,6 +13,7 @@ import { parse } from '../../shared/validation.js';
 import { someoneElseHolds } from '../auth/auth.service.js';
 import type { VariantView } from '../catalogue/catalogue.service.js';
 import {
+  InsufficientAvailableStockError,
   AdjustmentRequestStateError,
   SelfApprovalError,
   MovementNotAllowedAtLocationError,
@@ -75,6 +76,13 @@ const ADJUSTMENT_LABEL: Record<AdjustmentReason, string> = {
 };
 
 export type { BalanceView, LedgerResult, MovementView } from './inventory.types.js';
+
+/** Pieces held for an online order at one location. */
+export interface OrderHold {
+  variantId: string;
+  locationId: string;
+  quantity: number;
+}
 
 export interface ReservationView {
   id: string;
@@ -195,6 +203,17 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
       });
       return { id, status, movementId };
     });
+  }
+
+  /** An order's active holds, in the ledger's lock order. */
+  async function activeHolds(q: Queryable, orderIds: string[]) {
+    if (orderIds.length === 0) return [];
+    const rows = await q.reservation.findMany({
+      where: { orderId: { in: orderIds }, status: 'ACTIVE' },
+      select: { orderId: true, variantId: true, locationId: true, quantity: true },
+      orderBy: [{ locationId: 'asc' }, { variantId: 'asc' }],
+    });
+    return rows;
   }
 
   async function readMovements(input: MovementsQuery, ctx: ActorContext): Promise<MovementView[]> {
@@ -686,6 +705,139 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
         free.set(r.variantId, (free.get(r.variantId) ?? 0) + n);
       }
       return free;
+    },
+
+    /**
+     * Trusted call for online orders (ADR-024): holds an order's pieces, each from the first of
+     * `locationIds` that has it free, then the next. Runs in the caller's transaction, all or
+     * nothing: not enough anywhere throws INSUFFICIENT_AVAILABLE_STOCK.
+     */
+    async holdOrder(
+      tx: Tx,
+      input: {
+        orderId: string;
+        lines: { variantId: string; quantity: number }[];
+        locationIds: string[];
+      },
+      actorId: string,
+    ): Promise<OrderHold[]> {
+      const locations = await deps.locations.locationsByIds(tx, input.locationIds);
+      const usable = input.locationIds.filter((id) => {
+        const l = locations.find((x) => x.id === id);
+        return l && l.isActive && areReservationsAllowed(l.kind);
+      });
+      const wanted = new Map<string, number>();
+      for (const l of input.lines) {
+        wanted.set(l.variantId, (wanted.get(l.variantId) ?? 0) + l.quantity);
+      }
+      const rows = await tx.inventoryBalance.findMany({
+        where: { variantId: { in: [...wanted.keys()] }, locationId: { in: usable } },
+        select: { variantId: true, locationId: true, quantity: true, reservedQuantity: true },
+      });
+      const freeAt = (variantId: string, locationId: string) => {
+        const r = rows.find((x) => x.variantId === variantId && x.locationId === locationId);
+        return r ? Math.max(0, r.quantity - r.reservedQuantity) : 0;
+      };
+
+      const plan: OrderHold[] = [];
+      for (const [variantId, quantity] of wanted) {
+        let left = quantity;
+        for (const locationId of usable) {
+          const take = Math.min(left, freeAt(variantId, locationId));
+          if (take > 0) plan.push({ variantId, locationId, quantity: take });
+          left -= take;
+          if (left === 0) break;
+        }
+        if (left > 0) {
+          const free = usable.reduce((n, id) => n + freeAt(variantId, id), 0);
+          throw new InsufficientAvailableStockError({
+            variantId,
+            locationId: usable[0] ?? input.locationIds[0] ?? '',
+            requested: quantity,
+            quantity: free,
+            reserved: 0,
+            available: free,
+          });
+        }
+      }
+
+      // The lock order of the ledger: (location, variant) ascending. changeReserved checks again
+      // under the lock, so a piece sold meanwhile still refuses the order.
+      plan.sort((a, b) =>
+        a.locationId === b.locationId
+          ? a.variantId.localeCompare(b.variantId)
+          : a.locationId.localeCompare(b.locationId),
+      );
+      for (const h of plan) {
+        await changeReserved(tx, h, h.quantity);
+        await tx.reservation.create({
+          data: { ...h, orderId: input.orderId, createdById: actorId },
+        });
+      }
+      await writeAudit(tx, {
+        actorId,
+        action: 'inventory.reserve',
+        entityType: 'online_order',
+        entityId: input.orderId,
+        after: plan,
+      });
+      return plan;
+    },
+
+    /** Trusted call for online orders: lets go of everything an order holds (a cancellation). */
+    async releaseOrder(tx: Tx, orderId: string, actorId: string): Promise<void> {
+      const holds = await activeHolds(tx, [orderId]);
+      for (const h of holds) await changeReserved(tx, h, -h.quantity);
+      if (holds.length === 0) return;
+      await tx.reservation.updateMany({
+        where: { orderId, status: 'ACTIVE' },
+        data: { status: 'RELEASED', releasedAt: new Date() },
+      });
+      await writeAudit(tx, {
+        actorId,
+        action: 'inventory.release',
+        entityType: 'online_order',
+        entityId: orderId,
+        before: holds,
+      });
+    },
+
+    /**
+     * Trusted call for online orders: the held pieces leave as a SALE, each from where it was
+     * held, in the same transaction as the till receipt `saleId`. The holds are consumed.
+     */
+    async sellOrder(
+      tx: Tx,
+      input: { orderId: string; saleId: string; note: string },
+      actorId: string,
+    ): Promise<MovementView[]> {
+      const holds = await activeHolds(tx, [input.orderId]);
+      for (const h of holds) await changeReserved(tx, h, -h.quantity);
+      await tx.reservation.updateMany({
+        where: { orderId: input.orderId, status: 'ACTIVE' },
+        data: { status: 'CONSUMED', releasedAt: new Date() },
+      });
+      const result = await applyMovements(
+        tx,
+        deps,
+        holds.map((h) => ({
+          variantId: h.variantId,
+          locationId: h.locationId,
+          type: 'SALE' as const,
+          quantity: -h.quantity,
+          referenceType: 'SALES_ORDER' as const,
+          referenceId: input.saleId,
+          note: input.note,
+        })),
+        { userId: actorId },
+        { action: 'retail.sale', entityType: 'pos_sale', entityId: input.saleId },
+      );
+      return result.movements;
+    },
+
+    /** Trusted call for online orders: what each order holds now, and where. */
+    async orderHolds(q: Queryable, orderIds: string[]) {
+      return activeHolds(q, orderIds);
     },
 
     /** Trusted call for accounting's books check: total stock value per location, USD cents. */

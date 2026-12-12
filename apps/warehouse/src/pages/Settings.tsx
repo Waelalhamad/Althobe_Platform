@@ -12,6 +12,7 @@ type To =
   | '/finance/accounts'
   | '/settings/loyalty'
   | '/settings/printers'
+  | '/settings/store'
   | '/account'
   | '/help';
 
@@ -45,6 +46,12 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     title: 'العضوية والنقاط',
     hint: 'كم نقطة على كل دولار، وقديش بتسوى النقطة',
     anyOf: ['loyalty.settings'],
+  },
+  {
+    to: '/settings/store',
+    title: 'المتجر الإلكتروني',
+    hint: 'واتساب والعنوان وأجرة التوصيل لكل محافظة',
+    anyOf: ['store.publish'],
   },
   {
     to: '/finance/accounts',

@@ -6,6 +6,7 @@ import { createGiftsService } from './modules/gifts/gifts.service.js';
 import { createLoyaltyService } from './modules/loyalty/loyalty.service.js';
 import { createPartiesService } from './modules/parties/parties.service.js';
 import { createPayrollService } from './modules/payroll/payroll.service.js';
+import { createOrdersService } from './modules/orders/orders.service.js';
 import { createRetailService } from './modules/retail/retail.service.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createCatalogueService } from './modules/catalogue/catalogue.service.js';
@@ -38,6 +39,21 @@ export function createServices(
   const loyalty = createLoyaltyService(db, { accounting, storage: options.storage ?? null });
   const photos = createPhotoService(db, options.storage ?? null);
 
+  const retail = createRetailService(db, {
+    inventory,
+    catalogue,
+    locations,
+    rates,
+    accounting,
+    parties,
+    loyalty,
+  });
+  const store = createStoreService(
+    db,
+    { catalogue, photos, inventory, locations, rates },
+    { whatsapp: options.storeWhatsapp ?? null },
+  );
+
   return {
     auth: createAuthService(db),
     catalogue,
@@ -46,15 +62,7 @@ export function createServices(
     rates,
     inventory,
     accounting,
-    retail: createRetailService(db, {
-      inventory,
-      catalogue,
-      locations,
-      rates,
-      accounting,
-      parties,
-      loyalty,
-    }),
+    retail,
     parties,
     loyalty,
     gifts: createGiftsService(db, {
@@ -65,11 +73,8 @@ export function createServices(
     }),
     payroll: createPayrollService(db, { accounting }),
     hiring: createHiringService(db, { storage: options.storage ?? null }),
-    store: createStoreService(
-      db,
-      { catalogue, photos, inventory, locations, rates },
-      { whatsapp: options.storeWhatsapp ?? null },
-    ),
+    store,
+    orders: createOrdersService(db, { store, inventory, retail, locations, catalogue }),
     scanSessions,
     shipments: createShipmentsService(db, ledgerDeps),
     stocktakes: createStocktakeService(db, ledgerDeps),

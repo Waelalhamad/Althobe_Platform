@@ -27,25 +27,30 @@ page, the scan screen and balances. The suit (الطقم) types موديل ال�
 PC (shrunk in the browser), tagged with the option values they show; every variant, the product list
 and the scan screen show the best-matching photo. **Next for products:** categories.
 
-**كشخة's online store in Syria, phase 1 (2026-12-09, ADR-024):**
+**كشخة's online store in Syria (2026-12-09 → 2026-12-12, ADR-024):** a complete store, not yet
+deployed.
 
-- **What it is:** the catalogue in a public store (`apps/store`, served under `/shop/`).
-  - On **kashkha.sy** once its DNS points here: set `STORE_HOSTS=kashkha.sy` and
-    `STORE_URL=https://kashkha.sy`, and add it as a Railway custom domain.
-- **Staff:** publish a product from its page («المتجر الإلكتروني»), with its title and
-  description (`store.publish`).
-  - It shows only with a Syrian retail price, while the product is active.
-- **The customer sees:**
-  - categories, photos and sizes;
-  - the price in pounds or dollars (the SYP rate);
-  - «متوفر / آخر قطعة / نفد», from the Syrian store and warehouses.
-- **Orders** go by «اطلب عبر واتساب» to `STORE_WHATSAPP`. Unset, the button is hidden.
-- **For search engines and WhatsApp:** each product address gets its own title, image and
-  product data in the HTML, and there is a sitemap.
-- **Tests:** 10 integration tests, 5 HTTP tests and 4 unit tests.
-- **Next (phase 2):**
-  - the cart, and orders paid on delivery, with stock held;
-  - holds at the store need an inventory policy change first (ADR-024).
+- **The site** (`apps/store`, under `/shop/`; on **kashkha.sy** once its DNS points here: set
+  `STORE_HOSTS=kashkha.sy` and `STORE_URL=https://kashkha.sy`, and add it as a Railway custom
+  domain): home, all products (filters, search, sort), product page, cart, checkout, the order's
+  page with its status, order tracking, about, delivery and contact. Pounds or dollars.
+- **Ordering:** cash on delivery, to any of the 14 governorates or collected at the branch. The
+  pieces are **held** the moment the order is placed: a delivery from the warehouses first, a
+  pickup from the shop first. The till sells only what is not held (the inventory policy now
+  allows holds at the store).
+- **Staff:** «المتجر» ← «الطلبات» (`orders.manage`: owner, manager, store staff), with a badge for
+  new orders. جديد → مؤكد (the agreed delivery fee may be set here) → مع الشحن / جاهز للاستلام →
+  تم التسليم: the pieces leave from where they were held and the goods total becomes a receipt of
+  the store's open shift (the courier keeps the delivery fee). Cancelling frees the pieces.
+- **Settings** («الإعدادات» ← «إعدادات المتجر الإلكتروني», `store.publish`): WhatsApp, phone,
+  address, hours, social links, the announcement bar, pickup on/off, and each governorate's fee
+  and time (no fee: told on confirmation).
+- **Publishing:** from a product's page («المتجر الإلكتروني»); shown only with a Syrian retail
+  price. Search engines and WhatsApp get each product's own title, image and data.
+- **Tests:** orders 17, store 10 + 4 unit, HTTP 6.
+- **Not yet:** the courier as a party that owes us the cash it collects; customer accounts and
+  membership points online; returns; electronic payment; releasing unconfirmed orders
+  automatically (staff cancel them).
 
 **Hiring for كشخة (2026-12-09, ADR-023):** «المالية» ← «التوظيف»: write a job, publish it, and
 read the applications from the public careers page (`apps/careers`, under `/jobs/` until its own

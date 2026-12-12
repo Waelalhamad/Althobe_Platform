@@ -775,6 +775,84 @@ export interface StoreListing {
   hasPhoto: boolean;
 }
 
+// ─── كشخة's online orders and store settings (ADR-024). Money: SYP minor units as strings. ───
+
+export type OrderStatus = 'NEW' | 'CONFIRMED' | 'SHIPPED' | 'READY' | 'DELIVERED' | 'CANCELLED';
+export type OrderAction = 'confirm' | 'dispatch' | 'deliver' | 'cancel';
+
+export interface OrderSummary {
+  id: string;
+  number: number;
+  status: OrderStatus;
+  fulfilment: 'DELIVERY' | 'PICKUP';
+  name: string;
+  /** International digits, 9639XXXXXXXX. */
+  phone: string;
+  zone: { code: string; name: string } | null;
+  total: string;
+  pieces: number;
+  createdAt: string;
+}
+
+export interface OrderView extends Omit<OrderSummary, 'pieces'> {
+  /** The customer's own page of the order: <store>/order/<token>. */
+  token: string;
+  address: string | null;
+  notes: string | null;
+  /** The currency the customer chose to see prices in. */
+  currency: 'SYP' | 'USD';
+  sypRate: string | null;
+  subtotal: string;
+  /** Null: told when the order is confirmed (a delivery), or none (a pickup). */
+  deliveryFee: string | null;
+  saleId: string | null;
+  cancelReason: string | null;
+  lines: {
+    lineNo: number;
+    variantId: string;
+    title: string;
+    size: string | null;
+    sku: string | null;
+    barcode: string | null;
+    quantity: number;
+    unitPrice: string;
+    total: string;
+    /** Where its pieces are held now; empty once delivered or cancelled. */
+    holds: { locationId: string; locationName: string; quantity: number }[];
+  }[];
+  events: {
+    status: OrderStatus;
+    note: string | null;
+    by: { id: string; nameAr: string } | null;
+    at: string;
+  }[];
+}
+
+export interface StoreSettings {
+  whatsapp: string | null;
+  phone: string | null;
+  address: string | null;
+  hours: string | null;
+  instagram: string | null;
+  facebook: string | null;
+  tiktok: string | null;
+  announcement: string | null;
+  pickup: boolean;
+  zones: {
+    code: string;
+    name: string;
+    /** SYP minor units; null: told when the order is confirmed. */
+    fee: string | null;
+    days: string | null;
+    isActive: boolean;
+  }[];
+}
+
+/** What is saved: the same, without the governorates' names; blanks become null. */
+export type StoreSettingsInput = Omit<StoreSettings, 'zones'> & {
+  zones: Omit<StoreSettings['zones'][number], 'name'>[];
+};
+
 async function request<T>(
   method: string,
   path: string,
@@ -1160,6 +1238,21 @@ export const api = {
   updateApplication: async (id: string, patch: { status?: ApplicationStatus; notes?: string }) =>
     request<JobApplication>('PATCH', `/hiring/applications/${id}`, patch),
   newApplications: async () => get<{ count: number }>('/hiring/new-count'),
+  // Online orders and the store's settings (ADR-024)
+  orders: async (params: { status?: string; q?: string }) =>
+    get<{ orders: OrderSummary[]; counts: Record<OrderStatus, number> }>(
+      `/orders?${query(params)}`,
+    ),
+  order: async (id: string) => get<OrderView>(`/orders/${id}`),
+  newOrders: async () => get<{ count: number }>('/orders/new-count'),
+  orderAction: async (
+    id: string,
+    action: OrderAction,
+    body: { note?: string; reason?: string; deliveryFee?: string },
+  ) => post<OrderView>(`/orders/${id}/${action}`, body),
+  storeSettings: async () => get<StoreSettings>('/store/settings'),
+  setStoreSettings: async (input: StoreSettingsInput) =>
+    request<StoreSettings>('PUT', '/store/settings', input),
   gifts: async (params: {
     from?: string;
     to?: string;

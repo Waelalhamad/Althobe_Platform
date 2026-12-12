@@ -105,6 +105,9 @@ const ERRORS: Record<string, string> = {
   NOT_ENOUGH_POINTS: 'ما عنده هالقد نقاط',
   POINTS_BELOW_MINIMUM: 'أقل من الحد الأدنى لصرف النقاط',
   POINTS_OVER_TOTAL: 'النقاط بتسوى أكتر من الفاتورة — اصرف أقل',
+  ORDER_STATE_INVALID: 'حالة الطلب تغيّرت ولا تسمح بهذا الإجراء — حدّث الصفحة',
+  NO_OPEN_SHIFT:
+    'لا توجد وردية مفتوحة في المتجر. افتح وردية المتجر من «نقطة البيع» أولاً، ثم سجّل التسليم.',
 };
 
 export function errorText(error: unknown): string {
@@ -118,6 +121,16 @@ export function errorText(error: unknown): string {
   }
   return ERRORS.NETWORK!;
 }
+
+/** An online order's state (ADR-024). */
+export const ORDER_STATUS: Record<string, string> = {
+  NEW: 'جديد',
+  CONFIRMED: 'مؤكد',
+  SHIPPED: 'مع الشحن',
+  READY: 'جاهز للاستلام',
+  DELIVERED: 'تم التسليم',
+  CANCELLED: 'ملغى',
+};
 
 export const JOB_STATUS: Record<string, string> = {
   DRAFT: 'مسودة',

@@ -1,8 +1,9 @@
 import type { LocationKind, MovementType } from '@prisma/client';
 
 // docs/inventory.md → "Movement policy by location kind". The single place this rule lives.
-// Retail does not reserve. The store also receives straight from a supplier (owner, 2026-12-07):
-// some goods go on sale before they ever reach a warehouse.
+// The store also receives straight from a supplier (owner, 2026-12-07): some goods go on sale
+// before they ever reach a warehouse. The store holds pieces for online orders too (ADR-024), and
+// the till sells only what is not held.
 
 const ALL_MOVEMENTS: readonly MovementType[] = [
   'OPENING',
@@ -26,7 +27,7 @@ const ALLOWED_MOVEMENTS: Record<LocationKind, ReadonlySet<MovementType>> = {
   TRANSIT: new Set(['TRANSFER_OUT', 'TRANSFER_IN', 'SHIPPING_LOSS']),
 };
 
-const RESERVATIONS_ALLOWED: ReadonlySet<LocationKind> = new Set(['WAREHOUSE']);
+const RESERVATIONS_ALLOWED: ReadonlySet<LocationKind> = new Set(['WAREHOUSE', 'STORE']);
 
 export function isMovementAllowed(kind: LocationKind, type: MovementType): boolean {
   return ALLOWED_MOVEMENTS[kind].has(type);

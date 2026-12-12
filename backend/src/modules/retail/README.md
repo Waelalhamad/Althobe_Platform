@@ -17,6 +17,8 @@ receipts.
 ## Used By
 
 - the warehouse app, under «المتجر» (`/pos`)
+- orders (ADR-024): `recordOrderSale` — a delivered online order becomes a cash receipt of the
+  store's open shift
 
 ## Important Rules
 

@@ -213,7 +213,7 @@ Errors: `ADJUSTMENT_NOT_PENDING` (409), `RECEIPT_CORRECTION_NOT_POSSIBLE`, `SELF
 Still to come: reservation endpoints (with wholesale), the OpenAPI document, and a generated
 client (the app uses a hand-typed client in `apps/warehouse/src/api.ts`).
 
-## Endpoints — كشخة's online store (ADR-024) — phase 1 implemented
+## Endpoints — كشخة's online store (ADR-024) — implemented
 
 Public routes need no session and are rate-limited per address (120 a minute; photos 600). Money
 is minor units in strings: `price: { syp, usd }`, where `usd` is whole dollars in cents at the
@@ -225,12 +225,22 @@ owner's SYP rate, or null while no rate is set. Stock is never a count: `availab
 | `GET` | `/store/catalogue` → `{ whatsapp, dollars, categories: [{ id, name, count }], products: [{ slug, title, category, photoId, price, priceFrom, available }] }` | public |
 | `GET` | `/store/products/:slug` → `{ slug, title, description, category, options: [{ group, value }], photos: [{ id, width, height }], price, sizes: [{ id, size, price, availability, left }] }`; 404 `PRODUCT_NOT_FOUND` when not shown | public |
 | `GET` | `/store/photos/:id?size=thumb\|full` → 302 to a signed link; 404 `PHOTO_NOT_FOUND` unless the product is shown | public |
+| `GET` | `/store/info` → `{ whatsapp, phone, address, hours, instagram, facebook, tiktok, announcement, dollars, pickup, zones: [{ code, name, fee: price\|null, days }] }` | public |
+| `POST` | `/store/cart` — `{ lines: [{ variantId, quantity }] }` → `{ lines: [{ variantId, productId, slug, title, size, photoId, price, quantity, maxQuantity }], dollars }`; pieces no longer sold are dropped; `maxQuantity` 0–5 | public |
+| `POST` | `/store/orders` — `{ name, phone, fulfilment: DELIVERY\|PICKUP, zone?, address?, notes?, currency, lines: [{ variantId, quantity ≤ 5 }], website (must be empty) }` → 201 `{ number, token }`; holds the pieces. `OUT_OF_STOCK` (409), `PIECE_NOT_SOLD`, `ZONE_NOT_SERVED`, `PICKUP_NOT_OFFERED`; 6 per 10 minutes; the same order again within 15 minutes returns the first | public |
+| `GET` | `/store/orders/:token` → the customer's view of the order: status, events, lines and totals as `price` | public |
+| `POST` | `/store/orders/track` — `{ number, phone }` → `{ token }`; 404 `ORDER_NOT_FOUND`; 10 per 10 minutes | public |
+| `GET` / `PUT` | `/store/settings` — contact details, announcement, `pickup`, and `zones: [{ code, fee (SYP minor)\|null, days, isActive }]` for the 14 governorates | `store.publish` |
+| `GET` | `/orders?status=&q=` → `{ orders, counts }`; `/orders/new-count` → `{ count }`; `/orders/:id` → the order with lines, holds and history | `orders.manage` |
+| `POST` | `/orders/:id/confirm` `{ note?, deliveryFee? }` (from NEW) · `/dispatch` `{ note? }` (CONFIRMED → SHIPPED, or READY for a pickup) · `/deliver` `{ note? }` (sells the held pieces as a receipt of the store's open shift; `NO_OPEN_SHIFT`) · `/cancel` `{ reason }` (frees the pieces); `ORDER_STATE_INVALID` (409) otherwise | `orders.manage` |
 | `GET` | `/products/:id/store` → `{ productId, slug, title, defaultTitle, description, isPublished, publishedAt, problems: (NOT_PUBLISHED\|INACTIVE\|NO_PRICE)[], hasPhoto }` | `products.read` |
 | `PUT` | `/products/:id/store` — `{ published, title?, description? }` (the slug is set on the first save and never changes) | `store.publish` |
 
 The store page itself is served under `/shop/` (and at `/` on `STORE_HOSTS`), with
 `/shop/sitemap.xml` and `/shop/robots.txt`; each product address `/shop/p/<slug>` gets its own
-title, description, image and `Product` data in the HTML.
+title, description, image and `Product` data in the HTML. The app's other addresses (`/products`,
+`/cart`, `/checkout`, `/order/<token>`, `/track`, `/about`, `/delivery`, `/contact`) get their own
+title; the cart, checkout, order and tracking pages are `noindex`.
 
 ## Endpoints — Hiring for كشخة (ADR-023) — implemented
 

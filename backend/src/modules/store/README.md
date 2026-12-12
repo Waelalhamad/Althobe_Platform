@@ -2,8 +2,10 @@
 
 ## Responsibility
 
-كشخة's online store in Syria — ADR-024. Owns `store_listings`: which products the store shows,
-under what address (`slug`, set once) and title. Builds the public catalogue from the other
+كشخة's online store in Syria — ADR-024. Owns `store_listings` (which products the store shows,
+under what address (`slug`, set once) and title), `store_settings` (contact details, the
+announcement, pickup on/off) and `delivery_zones` (the owner's fee and time per governorate; the
+governorates themselves are `governorates.ts`). Builds the public catalogue from the other
 modules' services; has no copy of products, prices, photos or stock.
 
 ## Depends On
@@ -16,7 +18,10 @@ modules' services; has no copy of products, prices, photos or stock.
 
 ## Used By
 
-- `apps/store` (public): `GET /store/catalogue`, `GET /store/products/:slug`, `GET /store/photos/:id`
+- `apps/store` (public): `GET /store/catalogue`, `GET /store/products/:slug`, `GET /store/photos/:id`,
+  `GET /store/info`, `POST /store/cart`
+- orders — `pricedPieces`, `deliveryZone`, `pickupOffered`, `sypRate` (trusted)
+- the warehouse app, «إعدادات المتجر الإلكتروني» (`/store/settings`, `store.publish`)
 - `http/store-pages.ts`: each page's head, `sitemap.xml`
 - the warehouse app, the product page's «المتجر الإلكتروني» box (`/products/:id/store`)
 
