@@ -19,3 +19,21 @@ export class CvTooLargeError extends DomainError {
     super('CV_TOO_LARGE', 'The CV file is too large', { bytes, max });
   }
 }
+
+export class InvalidPhotoError extends DomainError {
+  constructor(questionId: string) {
+    super('INVALID_PHOTO', 'A photo must be a JPEG, WebP or PNG image', { questionId });
+  }
+}
+
+export class PhotoTooLargeError extends DomainError {
+  constructor(bytes: number, max: number) {
+    super('PHOTO_TOO_LARGE', 'A photo is too large', { bytes, max });
+  }
+}
+
+export class JobSlugTakenError extends DomainError {
+  constructor(slug: string) {
+    super('JOB_SLUG_TAKEN', 'Another job already has this address', { slug });
+  }
+}

@@ -8,7 +8,40 @@ export interface Job {
   description: string;
   requirements: string | null;
   publishedAt: string | null;
+  /** Its own address (jobs.kashkha.sy/model); null: its id. */
+  slug: string | null;
+  questions: Question[];
+  fieldModes: Record<ConfigurableField, FieldMode>;
+  /** Said after applying, instead of the usual words. */
+  successMessage: string | null;
 }
+
+/** One of the job's own questions (طولك، مقاسك، صورة للوجه…). */
+export interface Question {
+  id: string;
+  label: string;
+  type: 'TEXT' | 'NUMBER' | 'CHOICE' | 'YES_NO' | 'PHOTOS';
+  required: boolean;
+  hint?: string;
+  /** NUMBER: the answer's bounds; PHOTOS: how many photos. */
+  min?: number;
+  max?: number;
+  options?: string[];
+}
+
+export type FieldMode = 'REQUIRED' | 'OPTIONAL' | 'HIDDEN';
+export type ConfigurableField =
+  | 'education'
+  | 'experienceYears'
+  | 'currentlyWorking'
+  | 'experience'
+  | 'skills'
+  | 'expectedSalary'
+  | 'availableFrom'
+  | 'cv'
+  | 'whatsapp'
+  | 'email'
+  | 'message';
 
 export interface Application {
   fullName: string;
@@ -55,12 +88,23 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   jobs: async () => request<Job[]>('/jobs'),
   job: async (id: string) => request<Job>(`/jobs/${id}`),
-  apply: async (id: string, a: Application, cv: string | null) =>
+  apply: async (
+    id: string,
+    a: Application,
+    extra: {
+      cv: string | null;
+      answers: Record<string, string | number | boolean>;
+      photos: Record<string, string[]>;
+    },
+  ) =>
     request<{ number: number }>(`/jobs/${id}/apply`, {
       ...a,
       age: Number(a.age),
-      experienceYears: Number(a.experienceYears),
-      ...(cv ? { cv } : {}),
+      // A field the job does not ask is sent empty.
+      experienceYears: a.experienceYears === '' ? null : Number(a.experienceYears),
+      ...(extra.cv ? { cv: extra.cv } : {}),
+      answers: extra.answers,
+      photos: extra.photos,
     }),
 };
 
@@ -69,6 +113,8 @@ export const WORK_TYPE = { FULL_TIME: 'دوام كامل', PART_TIME: 'دوام 
 export function errorText(error: unknown): string {
   if (!(error instanceof ApiError))
     return 'تعذّر الاتصال. تأكّد من اتصالك بالإنترنت وحاول مرة أخرى.';
+  // Too big to be taken at all: the photos, together.
+  if (error.status === 413) return 'حجم الصور كبير. احذف بعضها أو اختر صورًا أصغر وحاول مجددًا.';
   switch (error.code) {
     case 'JOB_NOT_OPEN':
     case 'JOB_NOT_FOUND':
@@ -79,6 +125,10 @@ export function errorText(error: unknown): string {
       return 'يجب أن تكون السيرة الذاتية ملف PDF أو صورة.';
     case 'CV_TOO_LARGE':
       return 'حجم ملف السيرة الذاتية كبير، والحد الأقصى 4 ميغابايت.';
+    case 'INVALID_PHOTO':
+      return 'إحدى الصور ليست بصيغة مدعومة. اختر صورة JPG أو PNG.';
+    case 'PHOTO_TOO_LARGE':
+      return 'حجم الصور كبير. احذف بعضها أو اختر صورًا أصغر وحاول مجددًا.';
     case 'VALIDATION_FAILED':
       return 'بعض المعلومات ناقصة أو غير صحيحة. يُرجى مراجعة الحقول والمحاولة مجددًا.';
     default:

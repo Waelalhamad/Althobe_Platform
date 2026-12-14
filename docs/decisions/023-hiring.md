@@ -34,6 +34,32 @@ the first brand, so they go on a page of their own, linked to the system, not on
   application is dropped while they are told yes); the same phone for the same job within a week
   gets its first number back, without a second row.
 
+## Amendment (2026-12-14): each job's own questions and photos
+
+Asked by the owner for the «موديل (عارض أزياء)» job, which needs height, size and photos.
+
+- **Its own questions** (`job_postings.questions`, JSON): each has an id made once and kept through
+  edits, a label, a type, whether it is required, and an optional hint.
+  - Types: short text, number (optional min and max), a choice from a list, yes/no, and photos
+    (how many, at least and at most; ten at most).
+  - Answers are stored by question id (`job_applications.answers`, JSON). The service holds each
+    answer to its question.
+  - A job's applications can be filtered by their answers: a number between two values, or one
+    choice. Only within one job, whose questions give the answers their meaning.
+- **Photos** go to `job_application_photos`, in the same private bucket under `hiring/`.
+  - The browser turns each photo upright and shrinks it to 1600 px JPEG before sending. A photo of
+    up to 10 MB is taken; at most 3 MB is sent, and 20 photos per application.
+  - The page accepts HEIC where the browser can read it; elsewhere it asks for a JPG.
+  - Staff open them only through `/hiring/applications/:id/photos/:photoId`, which needs
+    `hiring.manage` and redirects to a link that lasts 5 minutes.
+- **The standard fields a job asks differently** (`field_modes`): education, years of experience,
+  working now, experience, skills, salary, start date, CV, WhatsApp, e-mail and message can each be
+  required, optional or hidden. Name, gender, age, city and phone are always asked. Education,
+  years of experience and working now became nullable for this.
+- **Its own address** (`slug`, unique): `jobs.kashkha.sy/model`. Without one, the job's id.
+- **Its own message** after applying (`success_message`).
+- Applications are sent as JSON with base64, as before, so the body limit for applying is 30 MB.
+
 ## Not now
 
 - Turning an accepted applicant into an employee (payroll) with one click.

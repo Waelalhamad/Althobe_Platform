@@ -31,6 +31,39 @@ export async function readCv(file: File): Promise<string> {
   }
 }
 
+/** What a phone sends as it is; it is shrunk well under the server's 3 MB before sending. */
+const MAX_PHOTO_INPUT = 10 * 1024 * 1024;
+
+/**
+ * A photo for one of the job's questions: turned upright, shrunk to 1600 px and sent as JPEG
+ * (about 200–500 KB). An iPhone's HEIC is read where the browser can (Safari); elsewhere the
+ * applicant is asked for a JPG.
+ */
+export async function readPhoto(file: File): Promise<{ base64: string; preview: string }> {
+  if (file.size > MAX_PHOTO_INPUT) throw new CvError('حجم الصورة أكبر من 10 ميغابايت.');
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => {
+    throw new CvError(
+      /hei[cf]/i.test(file.type + file.name)
+        ? 'تعذّرت قراءة صورة HEIC على هذا الجهاز. التقط الصورة من الكاميرا مباشرة أو اختر صورة JPG.'
+        : 'تعذّرت قراءة الصورة. جرّب صورة أخرى.',
+    );
+  });
+  try {
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.82),
+    );
+    if (!blob) throw new CvError('تعذّر تجهيز الصورة. جرّب صورة أخرى.');
+    return { base64: await toBase64(blob), preview: URL.createObjectURL(blob) };
+  } finally {
+    bitmap.close();
+  }
+}
+
 const toBase64 = async (blob: Blob) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

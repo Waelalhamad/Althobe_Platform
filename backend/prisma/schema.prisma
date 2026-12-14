@@ -1396,20 +1396,28 @@ model LoyaltySettings {
 // without an account. Applications are personal data: only hiring.manage reads them.
 
 model JobPosting {
-  id           String    @id @default(uuid(7)) @db.Uuid
-  title        String
+  id             String    @id @default(uuid(7)) @db.Uuid
+  title          String
   // Where the work is, as people say it: «دمشق — متجر كشخة».
-  place        String
+  place          String
   // FULL_TIME · PART_TIME
-  workType     String    @default("FULL_TIME") @map("work_type")
-  description  String
-  requirements String?
+  workType       String    @default("FULL_TIME") @map("work_type")
+  description    String
+  requirements   String?
+  // The job's own address on the careers page (jobs.kashkha.sy/model); null: its id only.
+  slug           String?   @unique(map: "uq_job_postings_slug")
+  // This job's own questions (طولك، مقاسك، صورة للوجه…), in order: see hiring.schema.ts.
+  questions      Json      @default("[]")
+  // The standard fields this job asks differently: { education: "HIDDEN", cv: "REQUIRED", … }.
+  fieldModes     Json      @default("{}") @map("field_modes")
+  // Shown after applying, instead of the usual words.
+  successMessage String?   @map("success_message")
   // DRAFT · OPEN · CLOSED. Only OPEN shows on the careers page and takes applications.
-  status       String    @default("DRAFT")
-  publishedAt  DateTime? @map("published_at") @db.Timestamptz(3)
-  createdById  String    @map("created_by") @db.Uuid
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  status         String    @default("DRAFT")
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(3)
+  createdById    String    @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   createdBy    User             @relation(fields: [createdById], references: [id])
   applications JobApplication[]
@@ -1431,12 +1439,12 @@ model JobApplication {
   phone            String
   whatsapp         String?
   email            String?
-  // NONE · BASIC · SECONDARY · INSTITUTE · UNIVERSITY
-  education        String
-  experienceYears  Int      @map("experience_years")
+  // NONE · BASIC · SECONDARY · INSTITUTE · UNIVERSITY; null where the job does not ask it.
+  education        String?
+  experienceYears  Int?     @map("experience_years")
   experience       String?
   skills           String?
-  currentlyWorking Boolean  @default(false) @map("currently_working")
+  currentlyWorking Boolean? @map("currently_working")
   expectedSalary   String?  @map("expected_salary")
   availableFrom    String?  @map("available_from")
   message          String?
@@ -1448,15 +1456,36 @@ model JobApplication {
   // What the owner writes about the applicant; never shown to them.
   notes            String?
   ip               String?
+  // Answers to the job's own questions, by question id (photos are in job_application_photos).
+  answers          Json     @default("{}")
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  job JobPosting @relation(fields: [jobId], references: [id])
+  job    JobPosting            @relation(fields: [jobId], references: [id])
+  photos JobApplicationPhoto[]
 
   @@index([jobId, createdAt(sort: Desc)], map: "idx_job_applications_job")
   @@index([status, createdAt(sort: Desc)], map: "idx_job_applications_status")
   @@index([phone], map: "idx_job_applications_phone")
   @@map("job_applications")
+}
+
+/**
+ * A photo an applicant sent for one of the job's photo questions; private, under hiring/.
+ */
+model JobApplicationPhoto {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  applicationId String   @map("application_id") @db.Uuid
+  questionId    String   @map("question_id")
+  key           String
+  contentType   String   @map("content_type")
+  sortOrder     Int      @map("sort_order")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  application JobApplication @relation(fields: [applicationId], references: [id])
+
+  @@index([applicationId, sortOrder], map: "idx_job_application_photos_application")
+  @@map("job_application_photos")
 }
 
 // ─── كشخة's online store (ADR-024) ────────────────────────────────────────────────────────────

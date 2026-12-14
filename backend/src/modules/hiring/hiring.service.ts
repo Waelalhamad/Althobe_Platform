@@ -2,21 +2,36 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { writeAudit } from '../../shared/audit.js';
 import { inTransaction, type Db } from '../../shared/db.js';
-import { NotFoundError } from '../../shared/errors.js';
+import { NotFoundError, ValidationError } from '../../shared/errors.js';
 import { assertPermission, PERMISSIONS, type ActorContext } from '../../shared/permissions.js';
 import type { PhotoStorage } from '../../shared/storage.js';
 import { parse } from '../../shared/validation.js';
+import { isUniqueViolation } from '../catalogue/options.service.js';
 import { PhotosDisabledError, sniffImage } from '../catalogue/photo.service.js';
-import { CvTooLargeError, InvalidCvError, JobNotOpenError } from './hiring.errors.js';
+import {
+  CvTooLargeError,
+  InvalidCvError,
+  InvalidPhotoError,
+  JobNotOpenError,
+  JobSlugTakenError,
+  PhotoTooLargeError,
+} from './hiring.errors.js';
 import {
   applicationInputSchema,
   applicationsQuerySchema,
   applicationUpdateSchema,
+  CONFIGURABLE_FIELDS,
+  fieldModesOf,
   jobInputSchema,
   jobStatusSchema,
   MAX_CV_BYTES,
+  MAX_PHOTO_BYTES,
+  MAX_PHOTOS,
   type ApplicationStatus,
+  type ConfigurableField,
+  type FieldModes,
   type JobStatus,
+  type Question,
   type WorkType,
 } from './hiring.schema.js';
 
@@ -29,6 +44,11 @@ export interface PublicJobView {
   description: string;
   requirements: string | null;
   publishedAt: Date | null;
+  /** Its own address on the careers page, or null (its id). */
+  slug: string | null;
+  questions: Question[];
+  fieldModes: FieldModes;
+  successMessage: string | null;
 }
 
 export interface JobView extends PublicJobView {
@@ -41,7 +61,8 @@ export interface JobView extends PublicJobView {
 export interface ApplicationView {
   id: string;
   number: number;
-  job: { id: string; title: string };
+  /** The job, with its questions as they are now, to read the answers by. */
+  job: { id: string; title: string; questions: Question[] };
   fullName: string;
   gender: string;
   age: number;
@@ -49,16 +70,20 @@ export interface ApplicationView {
   phone: string;
   whatsapp: string | null;
   email: string | null;
-  education: string;
-  experienceYears: number;
+  education: string | null;
+  experienceYears: number | null;
   experience: string | null;
   skills: string | null;
-  currentlyWorking: boolean;
+  currentlyWorking: boolean | null;
   expectedSalary: string | null;
   availableFrom: string | null;
   message: string | null;
   hasCv: boolean;
   cvType: string | null;
+  /** Answers to the job's own questions, by question id. */
+  answers: Record<string, string | number | boolean>;
+  /** Photos sent for its photo questions, in order; each opens through its own link. */
+  photos: { id: string; questionId: string }[];
   status: ApplicationStatus;
   notes: string | null;
   createdAt: Date;
@@ -82,9 +107,12 @@ function sniffCv(bytes: Buffer): CvType | null {
 
 const jobInclude = { applications: { select: { status: true } } } as const;
 type JobRow = Prisma.JobPostingGetPayload<{ include: typeof jobInclude }>;
-type ApplicationRow = Prisma.JobApplicationGetPayload<{
-  include: { job: { select: { id: true; title: true } } };
-}>;
+const applicationInclude = {
+  job: { select: { id: true, title: true, questions: true } },
+  photos: { select: { id: true, questionId: true }, orderBy: { sortOrder: 'asc' } },
+} as const;
+type ApplicationRow = Prisma.JobApplicationGetPayload<{ include: typeof applicationInclude }>;
+type PhotoType = 'image/jpeg' | 'image/webp' | 'image/png';
 
 function toPublicJob(j: JobRow | Prisma.JobPostingGetPayload<object>): PublicJobView {
   return {
@@ -95,7 +123,66 @@ function toPublicJob(j: JobRow | Prisma.JobPostingGetPayload<object>): PublicJob
     description: j.description,
     requirements: j.requirements,
     publishedAt: j.publishedAt,
+    slug: j.slug,
+    // Written only through jobInputSchema, so already in shape.
+    questions: j.questions as Question[],
+    fieldModes: fieldModesOf(j.fieldModes),
+    successMessage: j.successMessage,
   };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const blank = (v: unknown) => v === undefined || v === null || v === '';
+
+/**
+ * The answers to a job's own questions, held to each question; and which photos go with which.
+ * Problems are collected, so the applicant hears about all of them at once.
+ */
+function checkAnswers(
+  questions: Question[],
+  answers: Record<string, string | number | boolean | null>,
+  photos: Record<string, string[]>,
+  issues: { path: string; message: string }[],
+) {
+  const kept: Record<string, string | number | boolean> = {};
+  const sent: { questionId: string; bytes: Buffer; type: PhotoType }[] = [];
+  for (const q of questions) {
+    const path = `answers.${q.id}`;
+    if (q.type === 'PHOTOS') {
+      const list = photos[q.id] ?? [];
+      if (list.length < (q.min ?? 0) || list.length > (q.max ?? 1)) {
+        issues.push({ path: `photos.${q.id}`, message: `Between ${q.min} and ${q.max} photos` });
+        continue;
+      }
+      for (const data of list) {
+        const bytes = Buffer.from(data, 'base64');
+        const type = sniffImage(bytes);
+        if (!type) throw new InvalidPhotoError(q.id);
+        if (bytes.length > MAX_PHOTO_BYTES)
+          throw new PhotoTooLargeError(bytes.length, MAX_PHOTO_BYTES);
+        sent.push({ questionId: q.id, bytes, type });
+      }
+      continue;
+    }
+    const raw = answers[q.id];
+    const value = typeof raw === 'string' ? raw.trim() : raw;
+    if (blank(value)) {
+      if (q.required) issues.push({ path, message: 'Required' });
+      continue;
+    }
+    if (q.type === 'TEXT' && typeof value === 'string') kept[q.id] = value;
+    else if (q.type === 'NUMBER' && typeof value === 'number' && Number.isFinite(value)) {
+      if ((q.min !== undefined && value < q.min) || (q.max !== undefined && value > q.max)) {
+        issues.push({ path, message: `Between ${q.min ?? '…'} and ${q.max ?? '…'}` });
+      } else kept[q.id] = value;
+    } else if (q.type === 'CHOICE' && typeof value === 'string' && q.options?.includes(value)) {
+      kept[q.id] = value;
+    } else if (q.type === 'YES_NO' && typeof value === 'boolean') kept[q.id] = value;
+    else issues.push({ path, message: `Expected an answer of type ${q.type}` });
+  }
+  if (sent.length > MAX_PHOTOS)
+    issues.push({ path: 'photos', message: `${MAX_PHOTOS} photos at most` });
+  return { answers: kept, photos: sent };
 }
 
 function toJob(j: JobRow): JobView {
@@ -111,7 +198,7 @@ function toApplication(a: ApplicationRow): ApplicationView {
   return {
     id: a.id,
     number: a.number,
-    job: a.job,
+    job: { id: a.job.id, title: a.job.title, questions: a.job.questions as Question[] },
     fullName: a.fullName,
     gender: a.gender,
     age: a.age,
@@ -129,6 +216,8 @@ function toApplication(a: ApplicationRow): ApplicationView {
     message: a.message,
     hasCv: a.cvKey !== null,
     cvType: a.cvType,
+    answers: a.answers as Record<string, string | number | boolean>,
+    photos: a.photos,
     status: a.status as ApplicationStatus,
     notes: a.notes,
     createdAt: a.createdAt,
@@ -142,7 +231,6 @@ function toApplication(a: ApplicationRow): ApplicationView {
  */
 export function createHiringService(db: Db, deps: { storage: PhotoStorage | null }) {
   const manage = (ctx: ActorContext) => assertPermission(ctx, PERMISSIONS.hiring.manage);
-  const withJob = { job: { select: { id: true, title: true } } } as const;
 
   async function oneJob(id: string): Promise<JobView> {
     const row = await db.jobPosting.findUnique({ where: { id }, include: jobInclude });
@@ -151,7 +239,7 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
   }
 
   async function oneApplication(id: string): Promise<ApplicationView> {
-    const row = await db.jobApplication.findUnique({ where: { id }, include: withJob });
+    const row = await db.jobApplication.findUnique({ where: { id }, include: applicationInclude });
     if (!row) throw new NotFoundError('job_application', id);
     return toApplication(row);
   }
@@ -166,9 +254,12 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
       return rows.map(toPublicJob);
     },
 
-    async openJob(id: string): Promise<PublicJobView> {
-      const row = await db.jobPosting.findUnique({ where: { id } });
-      if (row?.status !== 'OPEN') throw new NotFoundError('job', id);
+    /** By its id, or by its own address (jobs.kashkha.sy/model). */
+    async openJob(idOrSlug: string): Promise<PublicJobView> {
+      const row = await db.jobPosting.findUnique({
+        where: UUID.test(idOrSlug) ? { id: idOrSlug } : { slug: idOrSlug.toLowerCase() },
+      });
+      if (row?.status !== 'OPEN') throw new NotFoundError('job', idOrSlug);
       return toPublicJob(row);
     },
 
@@ -194,8 +285,32 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
       });
       if (repeat) return repeat;
 
+      // The standard fields, each as this job asks it; then its own questions.
+      const modes = fieldModesOf(job.fieldModes);
+      const issues: { path: string; message: string }[] = [];
+      const fields = {
+        ...data,
+        cv: undefined,
+        website: undefined,
+        answers: undefined,
+        photos: undefined,
+      };
+      for (const field of Object.keys(CONFIGURABLE_FIELDS) as ConfigurableField[]) {
+        const value = field === 'cv' ? data.cv : fields[field];
+        if (modes[field] === 'HIDDEN') {
+          if (field === 'cv') data.cv = undefined;
+          else fields[field] = null;
+        } else if (modes[field] === 'REQUIRED' && blank(value)) {
+          issues.push({ path: field, message: 'Required' });
+        }
+      }
+      const own = checkAnswers(job.questions as Question[], data.answers, data.photos, issues);
+      if (issues.length) throw new ValidationError(issues);
+
       const id = randomUUID();
       let cv: { key: string; type: CvType } | null = null;
+      const stored: string[] = [];
+      if ((data.cv || own.photos.length) && !deps.storage) throw new PhotosDisabledError();
       if (data.cv) {
         if (!deps.storage) throw new PhotosDisabledError();
         const bytes = Buffer.from(data.cv, 'base64');
@@ -205,24 +320,32 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
         // The key is made here, from ids — never from anything the applicant sent.
         cv = { key: `hiring/${id}/${randomUUID()}.${EXTENSION[type]}`, type };
         await deps.storage.put(cv.key, bytes, type);
+        stored.push(cv.key);
       }
       try {
-        // The CV bytes and the bot trap are not stored.
-        const fields = { ...data, cv: undefined, website: undefined };
-        const row = await db.jobApplication.create({
+        const photos = [];
+        for (const [i, p] of own.photos.entries()) {
+          const key = `hiring/${id}/${randomUUID()}.${EXTENSION[p.type]}`;
+          await deps.storage!.put(key, p.bytes, p.type);
+          stored.push(key);
+          photos.push({ questionId: p.questionId, key, contentType: p.type, sortOrder: i });
+        }
+        // The CV and photo bytes, and the bot trap, are not stored in the row.
+        return await db.jobApplication.create({
           data: {
             ...fields,
             id,
             jobId,
             cvKey: cv?.key ?? null,
             cvType: cv?.type ?? null,
+            answers: own.answers,
             ip: meta.ip ?? null,
+            photos: { create: photos },
           },
           select: { number: true },
         });
-        return row;
       } catch (error) {
-        if (cv) await deps.storage?.delete([cv.key]).catch(() => undefined);
+        if (stored.length) await deps.storage?.delete(stored).catch(() => undefined);
         throw error;
       }
     },
@@ -249,7 +372,9 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
       manage(ctx);
       const data = parse(jobInputSchema, input);
       const id = await inTransaction(db, async (tx) => {
-        const row = await tx.jobPosting.create({ data: { ...data, createdById: ctx.userId } });
+        const row = await tx.jobPosting
+          .create({ data: { ...data, createdById: ctx.userId } })
+          .catch(slugTaken(data.slug));
         await writeAudit(tx, {
           actorId: ctx.userId,
           action: 'hiring.job.create',
@@ -268,14 +393,24 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
       await inTransaction(db, async (tx) => {
         const before = await tx.jobPosting.findUnique({ where: { id } });
         if (!before) throw new NotFoundError('job', id);
-        await tx.jobPosting.update({ where: { id }, data });
+        await tx.jobPosting.update({ where: { id }, data }).catch(slugTaken(data.slug));
         await writeAudit(tx, {
           actorId: ctx.userId,
           action: 'hiring.job.update',
           entityType: 'job_posting',
           entityId: id,
-          before: { title: before.title, place: before.place },
-          after: { title: data.title, place: data.place },
+          before: {
+            title: before.title,
+            place: before.place,
+            slug: before.slug,
+            questions: (before.questions as Question[]).length,
+          },
+          after: {
+            title: data.title,
+            place: data.place,
+            slug: data.slug,
+            questions: data.questions.length,
+          },
         });
       });
       return oneJob(id);
@@ -312,8 +447,18 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
       manage(ctx);
       const q = parse(applicationsQuerySchema, input ?? {});
       const search = q.q?.replace(/^#/, '');
+      // Answers mean something only within one job: its questions.
+      if (q.answers.length && !q.jobId) {
+        throw new ValidationError([{ path: 'answers', message: 'Filter answers within one job' }]);
+      }
+      const byAnswer = q.answers.flatMap((f) => [
+        ...(f.min !== undefined ? [{ answers: { path: [f.question], gte: f.min } }] : []),
+        ...(f.max !== undefined ? [{ answers: { path: [f.question], lte: f.max } }] : []),
+        ...(f.equals !== undefined ? [{ answers: { path: [f.question], equals: f.equals } }] : []),
+      ]);
       const rows = await db.jobApplication.findMany({
         where: {
+          ...(byAnswer.length ? { AND: byAnswer } : {}),
           ...(q.jobId ? { jobId: q.jobId } : {}),
           ...(q.status ? { status: q.status } : {}),
           ...(search
@@ -327,7 +472,7 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
               }
             : {}),
         },
-        include: withJob,
+        include: applicationInclude,
         orderBy: { createdAt: 'desc' },
         take: 500,
       });
@@ -375,11 +520,31 @@ export function createHiringService(db: Db, deps: { storage: PhotoStorage | null
       return deps.storage.signedUrl(row.cvKey, LINK_SECONDS);
     },
 
+    /** A short-lived link to one of an application's photos; the bucket itself is private. */
+    async photoUrl(applicationId: string, photoId: string, ctx: ActorContext): Promise<string> {
+      manage(ctx);
+      const row = await db.jobApplicationPhoto.findFirst({
+        where: { id: photoId, applicationId },
+        select: { key: true },
+      });
+      if (!row) throw new NotFoundError('job_application_photo', photoId);
+      if (!deps.storage) throw new PhotosDisabledError();
+      return deps.storage.signedUrl(row.key, LINK_SECONDS);
+    },
+
     /** For the badge on the home page: applications nobody has looked at yet. */
     async newCount(ctx: ActorContext): Promise<number> {
       manage(ctx);
       return db.jobApplication.count({ where: { status: 'NEW' } });
     },
+  };
+}
+
+/** A taken address is said plainly, not as a database error. */
+function slugTaken(slug: string | null) {
+  return (error: unknown): never => {
+    if (slug && isUniqueViolation(error)) throw new JobSlugTakenError(slug);
+    throw error;
   };
 }
 

@@ -1,19 +1,33 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { api, errorText, WORK_TYPE, type Application, type Job } from './api';
-import { CvError, readCv } from './cv';
+import {
+  api,
+  errorText,
+  WORK_TYPE,
+  type Application,
+  type ConfigurableField,
+  type Job,
+  type Question,
+} from './api';
+import { CvError, readCv, readPhoto } from './cv';
 
-// Two screens, so no router: /jobs/ lists the open jobs, /jobs/<id> is one job and its form.
+// Two screens, so no router: /jobs/ lists the open jobs, /jobs/<id or address> is one job and its
+// form (jobs.kashkha.sy/model).
 const BASE = '/jobs/';
 
 /** Under /jobs on the system's domain; at / on the careers domain (the server maps it). */
 const underBase = () => /^\/jobs(\/|$)/.test(window.location.pathname);
 
 function jobIdFromUrl(): string | null {
-  const rest = window.location.pathname.replace(underBase() ? /^\/jobs\/?/ : /^\/+/, '');
-  return /^[0-9a-f-]{36}$/i.test(rest) ? rest : null;
+  const rest = window.location.pathname
+    .replace(underBase() ? /^\/jobs\/?/ : /^\/+/, '')
+    .replace(/\/$/, '');
+  return /^[0-9a-f-]{36}$/i.test(rest) || /^[a-z0-9]+(-[a-z0-9]+)*$/i.test(rest) ? rest : null;
 }
 
-/** Links keep the address people see: /jobs/<id> here, /<id> on the careers domain. */
+/** A job's key in its address: its own address when it has one, else its id. */
+const keyOf = (job: Job) => job.slug ?? job.id;
+
+/** Links keep the address people see: /jobs/<key> here, /<key> on the careers domain. */
 function hrefFor(id: string | null): string {
   const prefix = underBase() ? BASE : '/';
   return id ? `${prefix}${id}` : prefix;
@@ -140,10 +154,10 @@ function JobList({ onOpen }: { onOpen: (id: string) => void }) {
           {jobs?.map((j) => (
             <a
               key={j.id}
-              href={hrefFor(j.id)}
+              href={hrefFor(keyOf(j))}
               onClick={(e) => {
                 e.preventDefault();
-                onOpen(j.id);
+                onOpen(keyOf(j));
               }}
               className="group relative block overflow-hidden rounded-2xl border border-stone/70 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:border-bronze hover:shadow-lg"
             >
@@ -392,23 +406,50 @@ const latin = (s: string) =>
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 
+type Photo = { key: string; base64: string; preview: string };
+type Answer = string | boolean;
+
 function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
   const [a, setA] = useState<Application>(EMPTY);
   const [cvFile, setCvFile] = useState<File | null>(null);
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [photos, setPhotos] = useState<Record<string, Photo[]>>({});
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const set = (patch: Partial<Application>) => setA((x) => ({ ...x, ...patch }));
 
+  // Each standard field as this job asks it: required, optional, or not at all.
+  const mode = (f: ConfigurableField) => job.fieldModes[f];
+  const shown = (f: ConfigurableField) => mode(f) !== 'HIDDEN';
+  const req = (f: ConfigurableField) => mode(f) === 'REQUIRED';
+  const optionalHint = (f: ConfigurableField) => (req(f) ? undefined : 'اختياري');
+
+  const blank = (v: unknown) => v === undefined || v === null || v === '';
+  const missingQuestion = job.questions.some((q) =>
+    q.type === 'PHOTOS'
+      ? (photos[q.id]?.length ?? 0) < (q.min ?? 0)
+      : q.required &&
+        blank(typeof answers[q.id] === 'string' ? (answers[q.id] as string).trim() : answers[q.id]),
+  );
   const missing =
     !a.fullName.trim() ||
     !a.gender ||
     !a.age ||
     !a.city.trim() ||
     !a.phone.trim() ||
-    !a.education ||
-    a.experienceYears === '' ||
-    a.currentlyWorking === null ||
+    (req('education') && !a.education) ||
+    (req('experienceYears') && a.experienceYears === '') ||
+    (req('currentlyWorking') && a.currentlyWorking === null) ||
+    (req('experience') && !a.experience.trim()) ||
+    (req('skills') && !a.skills.trim()) ||
+    (req('expectedSalary') && !a.expectedSalary.trim()) ||
+    (req('availableFrom') && !a.availableFrom.trim()) ||
+    (req('whatsapp') && !a.whatsapp.trim()) ||
+    (req('email') && !a.email.trim()) ||
+    (req('message') && !a.message.trim()) ||
+    (req('cv') && !cvFile) ||
+    missingQuestion ||
     !agree;
 
   async function submit(e: FormEvent) {
@@ -417,17 +458,29 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
     setBusy(true);
     setProblem(null);
     try {
-      const cv = cvFile ? await readCv(cvFile) : null;
+      const cv = cvFile && shown('cv') ? await readCv(cvFile) : null;
+      const own: Record<string, string | number | boolean> = {};
+      for (const q of job.questions) {
+        const v = answers[q.id];
+        if (q.type === 'PHOTOS' || blank(v)) continue;
+        own[q.id] = q.type === 'NUMBER' ? Number(latin(String(v)).trim()) : v;
+      }
       const { number } = await api.apply(
         job.id,
         {
           ...a,
           age: latin(a.age),
-          experienceYears: latin(a.experienceYears),
+          experienceYears: shown('experienceYears') ? latin(a.experienceYears) : '',
           phone: latin(a.phone),
           whatsapp: latin(a.whatsapp),
         },
-        cv,
+        {
+          cv,
+          answers: own,
+          photos: Object.fromEntries(
+            Object.entries(photos).map(([id, list]) => [id, list.map((p) => p.base64)]),
+          ),
+        },
       );
       onDone(number);
       window.scrollTo({ top: 0 });
@@ -437,6 +490,13 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
       setBusy(false);
     }
   }
+
+  // Sections are numbered as they appear: a job may leave some out.
+  let n = 0;
+  const qualifications = (
+    ['education', 'experienceYears', 'currentlyWorking', 'experience', 'skills'] as const
+  ).some(shown);
+  const more = (['expectedSalary', 'availableFrom', 'cv', 'message'] as const).some(shown);
 
   return (
     <form
@@ -449,7 +509,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
         على وظيفة «{job.title}». الحقول المميّزة بـ <span className="text-bronze">*</span> إلزامية.
       </p>
 
-      <Section n={1} title="المعلومات الشخصية">
+      <Section n={++n} title="المعلومات الشخصية">
         <Label text="الاسم الكامل" required>
           <input
             className={input}
@@ -488,7 +548,7 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
         </Label>
       </Section>
 
-      <Section n={2} title="معلومات التواصل">
+      <Section n={++n} title="معلومات التواصل">
         <Label text="رقم الهاتف المحمول" required>
           <input
             className={input}
@@ -502,130 +562,215 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             required
           />
         </Label>
-        <Label text="رقم واتساب" hint="إن كان مختلفًا عن رقم الهاتف">
-          <input
-            className={input}
-            dir="ltr"
-            type="tel"
-            inputMode="tel"
-            value={a.whatsapp}
-            onChange={(e) => set({ whatsapp: e.target.value })}
-          />
-        </Label>
-        <Label text="البريد الإلكتروني" hint="اختياري">
-          <input
-            className={input}
-            dir="ltr"
-            type="email"
-            value={a.email}
-            onChange={(e) => set({ email: e.target.value })}
-            autoComplete="email"
-          />
-        </Label>
-      </Section>
-
-      <Section n={3} title="المؤهلات والخبرة">
-        <Label text="المؤهل الدراسي" required>
-          <select
-            className={input}
-            value={a.education}
-            onChange={(e) => set({ education: e.target.value })}
-            required
+        {shown('whatsapp') && (
+          <Label
+            text="رقم واتساب"
+            required={req('whatsapp')}
+            hint={req('whatsapp') ? undefined : 'إن كان مختلفًا عن رقم الهاتف'}
           >
-            <option value="">اختر…</option>
-            {EDUCATION.map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </Label>
-        <Label text="سنوات الخبرة" required hint="اكتب 0 إن لم تكن لديك خبرة">
-          <input
-            className={input}
-            inputMode="numeric"
-            value={a.experienceYears}
-            onChange={(e) => set({ experienceYears: e.target.value })}
-            required
-          />
-        </Label>
-        <Label text="هل تعمل حاليًا؟" required>
-          <Choice
-            value={a.currentlyWorking === null ? '' : a.currentlyWorking ? 'yes' : 'no'}
-            options={[
-              ['yes', 'نعم'],
-              ['no', 'لا'],
-            ]}
-            onChange={(v) => set({ currentlyWorking: v === 'yes' })}
-          />
-        </Label>
-        <div className="sm:col-span-2">
-          <Label text="الخبرات السابقة" hint="أين عملت سابقًا، وما طبيعة عملك، ولأي مدة">
-            <textarea
-              className={`${input} py-3`}
-              rows={4}
-              value={a.experience}
-              onChange={(e) => set({ experience: e.target.value })}
-            />
-          </Label>
-        </div>
-        <div className="sm:col-span-2">
-          <Label text="المهارات" hint="مثال: البيع، الخياطة، الحاسوب، اللغات…">
             <input
               className={input}
-              value={a.skills}
-              onChange={(e) => set({ skills: e.target.value })}
+              dir="ltr"
+              type="tel"
+              inputMode="tel"
+              value={a.whatsapp}
+              onChange={(e) => set({ whatsapp: e.target.value })}
             />
           </Label>
-        </div>
+        )}
+        {shown('email') && (
+          <Label text="البريد الإلكتروني" required={req('email')} hint={optionalHint('email')}>
+            <input
+              className={input}
+              dir="ltr"
+              type="email"
+              value={a.email}
+              onChange={(e) => set({ email: e.target.value })}
+              autoComplete="email"
+            />
+          </Label>
+        )}
       </Section>
 
-      <Section n={4} title="معلومات إضافية">
-        <Label text="الراتب المتوقّع" hint="اختياري">
-          <input
-            className={input}
-            value={a.expectedSalary}
-            onChange={(e) => set({ expectedSalary: e.target.value })}
-          />
-        </Label>
-        <Label text="متى يمكنك المباشرة؟" hint="مثال: فورًا، بعد أسبوعين">
-          <input
-            className={input}
-            value={a.availableFrom}
-            onChange={(e) => set({ availableFrom: e.target.value })}
-          />
-        </Label>
-        <div className="sm:col-span-2">
-          <Label text="السيرة الذاتية" hint="اختيارية: ملف PDF أو صورة، بحجم أقصاه 4 ميغابايت">
-            {/* The browser's own file button speaks the device's language; this one is Arabic. */}
-            <span className="flex min-h-16 cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-stone bg-sand p-3 transition hover:border-bronze">
-              <span className="inline-flex items-center gap-2 rounded-lg bg-charcoal px-4 py-2 font-semibold text-white">
-                <UploadIcon />
-                {cvFile ? 'تغيير الملف' : 'اختيار ملف'}
-              </span>
-              <span className="truncate text-ink-muted" dir="auto">
-                {cvFile ? cvFile.name : 'لم يتم اختيار أي ملف'}
-              </span>
+      {qualifications && (
+        <Section n={++n} title="المؤهلات والخبرة">
+          {shown('education') && (
+            <Label
+              text="المؤهل الدراسي"
+              required={req('education')}
+              hint={optionalHint('education')}
+            >
+              <select
+                className={input}
+                value={a.education}
+                onChange={(e) => set({ education: e.target.value })}
+              >
+                <option value="">اختر…</option>
+                {EDUCATION.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </Label>
+          )}
+          {shown('experienceYears') && (
+            <Label
+              text="سنوات الخبرة"
+              required={req('experienceYears')}
+              hint="اكتب 0 إن لم تكن لديك خبرة"
+            >
               <input
-                type="file"
-                accept="application/pdf,image/*"
-                onChange={(e) => setCvFile(e.target.files?.[0] ?? null)}
-                className="sr-only"
+                className={input}
+                inputMode="numeric"
+                value={a.experienceYears}
+                onChange={(e) => set({ experienceYears: e.target.value })}
               />
-            </span>
-          </Label>
-        </div>
-        <div className="sm:col-span-2">
-          <Label text="هل تودّ إضافة شيء؟" hint="اختياري">
-            <textarea
-              className={`${input} py-3`}
-              rows={3}
-              value={a.message}
-              onChange={(e) => set({ message: e.target.value })}
-            />
-          </Label>
-        </div>
-      </Section>
+            </Label>
+          )}
+          {shown('currentlyWorking') && (
+            <Label text="هل تعمل حاليًا؟" required={req('currentlyWorking')}>
+              <Choice
+                value={a.currentlyWorking === null ? '' : a.currentlyWorking ? 'yes' : 'no'}
+                options={[
+                  ['yes', 'نعم'],
+                  ['no', 'لا'],
+                ]}
+                onChange={(v) => set({ currentlyWorking: v === 'yes' })}
+              />
+            </Label>
+          )}
+          {shown('experience') && (
+            <div className="sm:col-span-2">
+              <Label
+                text="الخبرات السابقة"
+                required={req('experience')}
+                hint="أين عملت سابقًا، وما طبيعة عملك، ولأي مدة"
+              >
+                <textarea
+                  className={`${input} py-3`}
+                  rows={4}
+                  value={a.experience}
+                  onChange={(e) => set({ experience: e.target.value })}
+                />
+              </Label>
+            </div>
+          )}
+          {shown('skills') && (
+            <div className="sm:col-span-2">
+              <Label
+                text="المهارات"
+                required={req('skills')}
+                hint="مثال: البيع، الخياطة، الحاسوب، اللغات…"
+              >
+                <input
+                  className={input}
+                  value={a.skills}
+                  onChange={(e) => set({ skills: e.target.value })}
+                />
+              </Label>
+            </div>
+          )}
+        </Section>
+      )}
+
+      {more && (
+        <Section n={++n} title="معلومات إضافية">
+          {shown('expectedSalary') && (
+            <Label
+              text="الراتب المتوقّع"
+              required={req('expectedSalary')}
+              hint={optionalHint('expectedSalary')}
+            >
+              <input
+                className={input}
+                value={a.expectedSalary}
+                onChange={(e) => set({ expectedSalary: e.target.value })}
+              />
+            </Label>
+          )}
+          {shown('availableFrom') && (
+            <Label
+              text="متى يمكنك المباشرة؟"
+              required={req('availableFrom')}
+              hint="مثال: فورًا، بعد أسبوعين"
+            >
+              <input
+                className={input}
+                value={a.availableFrom}
+                onChange={(e) => set({ availableFrom: e.target.value })}
+              />
+            </Label>
+          )}
+          {shown('cv') && (
+            <div className="sm:col-span-2">
+              <Label
+                text="السيرة الذاتية"
+                required={req('cv')}
+                hint={`${req('cv') ? '' : 'اختيارية: '}ملف PDF أو صورة، بحجم أقصاه 4 ميغابايت`}
+              >
+                {/* The browser's own file button speaks the device's language; this one is Arabic. */}
+                <span className="flex min-h-16 cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed border-stone bg-sand p-3 transition hover:border-bronze">
+                  <span className="inline-flex items-center gap-2 rounded-lg bg-charcoal px-4 py-2 font-semibold text-white">
+                    <UploadIcon />
+                    {cvFile ? 'تغيير الملف' : 'اختيار ملف'}
+                  </span>
+                  <span className="truncate text-ink-muted" dir="auto">
+                    {cvFile ? cvFile.name : 'لم يتم اختيار أي ملف'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/*"
+                    onChange={(e) => setCvFile(e.target.files?.[0] ?? null)}
+                    className="sr-only"
+                  />
+                </span>
+              </Label>
+            </div>
+          )}
+          {shown('message') && (
+            <div className="sm:col-span-2">
+              <Label
+                text="هل تودّ إضافة شيء؟"
+                required={req('message')}
+                hint={optionalHint('message')}
+              >
+                <textarea
+                  className={`${input} py-3`}
+                  rows={3}
+                  value={a.message}
+                  onChange={(e) => set({ message: e.target.value })}
+                />
+              </Label>
+            </div>
+          )}
+        </Section>
+      )}
+
+      {job.questions.length > 0 && (
+        <Section n={++n} title="معلومات خاصة بالوظيفة">
+          {job.questions.map((q) => (
+            <div
+              key={q.id}
+              className={q.type === 'PHOTOS' || q.type === 'TEXT' ? 'sm:col-span-2' : undefined}
+            >
+              {q.type === 'PHOTOS' ? (
+                <PhotoField
+                  question={q}
+                  photos={photos[q.id] ?? []}
+                  onChange={(list) => setPhotos((p) => ({ ...p, [q.id]: list }))}
+                />
+              ) : (
+                <QuestionField
+                  question={q}
+                  value={answers[q.id]}
+                  onChange={(v) => setAnswers((x) => ({ ...x, [q.id]: v }))}
+                />
+              )}
+            </div>
+          ))}
+        </Section>
+      )}
 
       {/* Hidden from people; bots fill it, and their application is dropped. */}
       <input
@@ -648,7 +793,9 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
             className="mt-1 size-5 shrink-0 accent-bronze"
           />
           <span className="leading-7">
-            أوافق على احتفاظ كشخة بمعلوماتي لغرض دراسة طلب التوظيف فقط، دون مشاركتها مع أي جهة أخرى.
+            أوافق على احتفاظ كشخة بمعلوماتي
+            {job.questions.some((q) => q.type === 'PHOTOS') ? ' وصوري' : ''} لغرض دراسة طلب التوظيف
+            فقط، دون مشاركتها مع أي جهة أخرى.
           </span>
         </label>
 
@@ -670,6 +817,165 @@ function ApplyForm({ job, onDone }: { job: Job; onDone: (n: number) => void }) {
   );
 }
 
+/** One of the job's own questions, other than photos. */
+function QuestionField({
+  question: q,
+  value,
+  onChange,
+}: {
+  question: Question;
+  value: Answer | undefined;
+  onChange: (v: Answer) => void;
+}) {
+  const range =
+    q.type === 'NUMBER' && (q.min !== undefined || q.max !== undefined)
+      ? `من ${q.min ?? '…'} إلى ${q.max ?? '…'}`
+      : undefined;
+  const hint = [q.hint, range].filter(Boolean).join(' · ') || (q.required ? undefined : 'اختياري');
+  return (
+    <Label text={q.label} required={q.required} hint={hint}>
+      {q.type === 'YES_NO' ? (
+        <Choice
+          value={value === undefined ? '' : value ? 'yes' : 'no'}
+          options={[
+            ['yes', 'نعم'],
+            ['no', 'لا'],
+          ]}
+          onChange={(v) => onChange(v === 'yes')}
+        />
+      ) : q.type === 'CHOICE' && (q.options?.length ?? 0) <= 6 ? (
+        <Choice
+          value={typeof value === 'string' ? value : ''}
+          options={(q.options ?? []).map((o) => [o, o] as const)}
+          onChange={onChange}
+        />
+      ) : q.type === 'CHOICE' ? (
+        <select
+          className={input}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          <option value="">اختر…</option>
+          {q.options?.map((o) => (
+            <option key={o} value={o}>
+              {o}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          className={input}
+          inputMode={q.type === 'NUMBER' ? 'numeric' : undefined}
+          dir={q.type === 'NUMBER' ? 'ltr' : 'auto'}
+          value={typeof value === 'string' ? value : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+    </Label>
+  );
+}
+
+/**
+ * Photos for one question: each is shrunk as soon as it is picked and shown small, to remove or
+ * replace. On a phone the button offers the camera and the gallery both.
+ */
+function PhotoField({
+  question: q,
+  photos,
+  onChange,
+}: {
+  question: Question;
+  photos: Photo[];
+  onChange: (list: Photo[]) => void;
+}) {
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const max = q.max ?? 1;
+  const min = q.min ?? 0;
+  const count = min === max ? `${max} ${max === 1 ? 'صورة' : 'صور'}` : `من ${min} إلى ${max} صور`;
+  const hint = [
+    q.hint,
+    max > 1 || min > 1 ? count : null,
+    'JPG أو PNG أو HEIC، حتى 10 ميغابايت للصورة',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const add = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setError(null);
+    setReading(true);
+    const next = [...photos];
+    try {
+      for (const file of [...files].slice(0, max - photos.length)) {
+        const { base64, preview } = await readPhoto(file);
+        next.push({ key: crypto.randomUUID(), base64, preview });
+      }
+    } catch (e) {
+      setError(e instanceof CvError ? e.message : 'تعذّرت قراءة الصورة. جرّب صورة أخرى.');
+    }
+    onChange(next);
+    setReading(false);
+  };
+  const remove = (key: string) => {
+    const gone = photos.find((p) => p.key === key);
+    if (gone) URL.revokeObjectURL(gone.preview);
+    onChange(photos.filter((p) => p.key !== key));
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="font-semibold text-charcoal">
+        {q.label}
+        {min > 0 && <span className="ms-1 text-bronze">*</span>}
+      </span>
+      <div className="flex flex-wrap gap-3">
+        {photos.map((p) => (
+          <div
+            key={p.key}
+            className="relative size-28 overflow-hidden rounded-xl border border-stone"
+          >
+            <img src={p.preview} alt="" className="size-full object-cover" />
+            <button
+              type="button"
+              onClick={() => remove(p.key)}
+              className="absolute top-1 left-1 flex size-7 items-center justify-center rounded-full bg-charcoal/80 text-white hover:bg-bad"
+              aria-label="حذف الصورة"
+            >
+              ×
+            </button>
+          </div>
+        ))}
+        {photos.length < max && (
+          <label className="flex size-28 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-stone bg-sand text-sm font-semibold text-charcoal transition hover:border-bronze">
+            {reading ? (
+              'جارٍ التجهيز…'
+            ) : (
+              <>
+                <CameraIcon />
+                {photos.length ? 'صورة أخرى' : 'إضافة صورة'}
+              </>
+            )}
+            <input
+              type="file"
+              accept="image/*,.heic,.heif"
+              multiple={max - photos.length > 1}
+              disabled={reading}
+              onChange={(e) => {
+                void add(e.target.files);
+                e.target.value = '';
+              }}
+              className="sr-only"
+            />
+          </label>
+        )}
+      </div>
+      <span className="text-sm text-ink-muted/80">{hint}</span>
+      {error && <span className="text-sm font-medium text-bad">{error}</span>}
+    </div>
+  );
+}
+
 function Done({ number, job, onBack }: { number: number; job: Job; onBack: () => void }) {
   return (
     <div className="mx-auto max-w-2xl px-5 py-14">
@@ -687,9 +993,9 @@ function Done({ number, job, onBack }: { number: number; job: Job; onBack: () =>
             <p className="tabular text-3xl font-bold text-bronze-dark">{number}</p>
           </div>
         )}
-        <p className="mx-auto mt-6 max-w-md leading-7 text-ink-muted">
-          سنراجع طلبك ونتواصل معك عبر الهاتف أو واتساب في حال توافقه مع متطلبات الوظيفة. يُرجى
-          الاحتفاظ برقم الطلب للاستفسار عنه.
+        <p className="mx-auto mt-6 max-w-md leading-7 whitespace-pre-line text-ink-muted">
+          {job.successMessage ??
+            'سنراجع طلبك ونتواصل معك عبر الهاتف أو واتساب في حال توافقه مع متطلبات الوظيفة. يُرجى الاحتفاظ برقم الطلب للاستفسار عنه.'}
         </p>
         <button
           type="button"
@@ -829,6 +1135,15 @@ function CheckIcon() {
         <path d="M5 12.5l4.5 4.5L19 7.5" />
       </svg>
     </span>
+  );
+}
+
+function CameraIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-6" {...stroke} aria-hidden="true">
+      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </svg>
   );
 }
 

@@ -186,3 +186,149 @@ describe('applications', () => {
     });
   });
 });
+
+// ─── A job's own questions and photos (2026-12-14) ───────────────────────────────────────────
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]).toString(
+  'base64',
+);
+
+/** The «موديل» job as the owner asked for it: height, weight, size, photos, Instagram… */
+const model = {
+  ...job,
+  title: 'موديل (عارض أزياء)',
+  slug: 'Model',
+  successMessage: 'وصلنا طلبك 🙏 منتواصل معك على واتساب خلال أسبوع.',
+  fieldModes: { education: 'OPTIONAL', cv: 'OPTIONAL', experienceYears: 'HIDDEN' },
+  questions: [
+    { id: 'height', label: 'طولك (سم)', type: 'NUMBER', required: true, min: 150, max: 210 },
+    { id: 'size', label: 'مقاسك', type: 'CHOICE', required: true, options: ['S', 'M', 'L'] },
+    { id: 'face', label: 'صورة للوجه', type: 'PHOTOS', required: true, max: 1, hint: 'بدون فلتر' },
+    { id: 'body', label: 'صورة كاملة', type: 'PHOTOS', required: true, min: 1, max: 3 },
+    { id: 'insta', label: 'انستغرام', type: 'TEXT', required: false },
+    { id: 'shoot', label: 'تجربة تصوير؟', type: 'YES_NO', required: true },
+  ],
+};
+
+const modelApplicant = {
+  ...applicant,
+  education: '',
+  experienceYears: undefined,
+  answers: { height: 182, size: 'L', shoot: false, insta: ' @kashkha ' },
+  photos: { face: [JPEG], body: [JPEG, JPEG] },
+};
+
+async function openModel() {
+  const draft = await hiring.createJob(model, w.owner);
+  return hiring.setJobStatus(draft.id, { status: 'OPEN' }, w.owner);
+}
+
+describe('a job’s own questions', () => {
+  it('a job keeps its questions, address, field modes and message; the page finds it by its address', async () => {
+    const open = await openModel();
+    expect(open).toMatchObject({
+      slug: 'model',
+      successMessage: model.successMessage,
+      fieldModes: {
+        education: 'OPTIONAL',
+        experienceYears: 'HIDDEN',
+        currentlyWorking: 'REQUIRED',
+      },
+    });
+    // A required photo question asks one at least.
+    expect(open.questions.find((q) => q.id === 'face')).toMatchObject({ min: 1, max: 1 });
+    expect((await hiring.openJob('model')).id).toBe(open.id);
+    expect((await hiring.openJob('MODEL')).id).toBe(open.id);
+
+    await expect(hiring.createJob({ ...model, title: 'ثاني' }, w.owner)).rejects.toMatchObject({
+      code: 'JOB_SLUG_TAKEN',
+    });
+    for (const bad of [
+      { ...model, slug: 'موديل' },
+      { ...model, slug: 'assets' },
+      { ...model, questions: [{ id: 'x1y2', label: 'قائمة', type: 'CHOICE', required: true }] },
+      { ...model, questions: [model.questions[0], model.questions[0]] },
+    ]) {
+      await expect(hiring.createJob(bad, w.owner)).rejects.toMatchObject({
+        code: 'VALIDATION_FAILED',
+      });
+    }
+  });
+
+  it('an application answers the questions and sends its photos; the owner sees them, privately', async () => {
+    const open = await openModel();
+    const { number } = await hiring.apply(open.id, modelApplicant, {});
+    expect(number).toBeGreaterThan(0);
+
+    const [a] = await hiring.listApplications({ jobId: open.id }, w.owner);
+    expect(a).toMatchObject({
+      education: null,
+      experienceYears: null,
+      answers: { height: 182, size: 'L', shoot: false, insta: '@kashkha' },
+    });
+    expect(a!.photos.map((p) => p.questionId)).toEqual(['face', 'body', 'body']);
+    expect(a!.job.questions).toHaveLength(6);
+    const key = await t.db.jobApplicationPhoto.findFirstOrThrow({ select: { key: true } });
+    expect(key.key).toMatch(/^hiring\/.+\.jpg$/);
+    expect(await hiring.photoUrl(a!.id, a!.photos[0]!.id, w.owner)).toBe(`memory://${key.key}`);
+    await expect(
+      hiring.photoUrl(a!.id, a!.photos[0]!.id, withoutPermission(w.owner, 'hiring.manage')),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  });
+
+  it('holds every answer to its question, and the standard fields to the job’s modes', async () => {
+    const open = await openModel();
+    const bad = [
+      { ...modelApplicant, answers: { ...modelApplicant.answers, height: 140 } },
+      { ...modelApplicant, answers: { ...modelApplicant.answers, size: 'XXXL' } },
+      { ...modelApplicant, answers: { ...modelApplicant.answers, shoot: undefined } },
+      { ...modelApplicant, photos: { body: [JPEG] } },
+      { ...modelApplicant, photos: { face: [JPEG], body: [JPEG, JPEG, JPEG, JPEG] } },
+      // Working now stays required for this job.
+      { ...modelApplicant, currentlyWorking: undefined },
+    ];
+    for (const input of bad) {
+      await expect(hiring.apply(open.id, input, {})).rejects.toMatchObject({
+        code: 'VALIDATION_FAILED',
+      });
+    }
+    const text = Buffer.from('not a photo').toString('base64');
+    await expect(
+      hiring.apply(open.id, { ...modelApplicant, photos: { face: [text], body: [JPEG] } }, {}),
+    ).rejects.toMatchObject({ code: 'INVALID_PHOTO' });
+    expect(await t.db.jobApplication.count()).toBe(0);
+    expect(t.storage.objects.size).toBe(0);
+
+    // A hidden field is dropped even when sent.
+    await hiring.apply(open.id, { ...modelApplicant, experienceYears: 7 }, {});
+    expect((await t.db.jobApplication.findFirstOrThrow()).experienceYears).toBeNull();
+  });
+
+  it('filters one job’s applications by their answers', async () => {
+    const open = await openModel();
+    for (const [phone, height, size] of [
+      ['0933000001', 170, 'M'],
+      ['0933000002', 178, 'L'],
+      ['0933000003', 190, 'L'],
+    ] as const) {
+      await hiring.apply(
+        open.id,
+        { ...modelApplicant, phone, answers: { ...modelApplicant.answers, height, size } },
+        {},
+      );
+    }
+    const heights = async (answers: object[]) =>
+      (
+        await hiring.listApplications({ jobId: open.id, answers: JSON.stringify(answers) }, w.owner)
+      ).map((a) => a.answers.height);
+    expect(await heights([{ question: 'height', min: 175 }])).toEqual([190, 178]);
+    expect(await heights([{ question: 'height', min: 175, max: 185 }])).toEqual([178]);
+    expect(await heights([{ question: 'size', equals: 'M' }])).toEqual([170]);
+    await expect(
+      hiring.listApplications(
+        { answers: JSON.stringify([{ question: 'height', min: 1 }]) },
+        w.owner,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+});

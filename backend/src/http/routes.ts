@@ -52,15 +52,17 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
   // ── Careers page for كشخة (ADR-023): public, no account ──────────────────────────────────
   api.get('/careers/jobs', async () => ({ data: await s.hiring.openJobs() }));
 
+  // By id, or by the job's own address (/careers/jobs/model).
   api.get('/careers/jobs/:id', async (request: Params<{ id: string }>) => ({
     data: await s.hiring.openJob(request.params.id),
   }));
 
-  // The CV rides along as base64 in JSON, like product photos. Few per person: nobody applies
-  // ten times in ten minutes.
+  // The CV and the job's photos ride along as base64 in JSON, like product photos: a CV of 4 MB
+  // and up to 20 photos the browser has shrunk. Few per person: nobody applies ten times in ten
+  // minutes.
   api.post(
     '/careers/jobs/:id/apply',
-    { bodyLimit: 6_000_000, config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } },
+    { bodyLimit: 30_000_000, config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } },
     async (request: Params<{ id: string }>) => ({
       data: await s.hiring.apply(request.params.id, request.body, { ip: request.ip }),
     }),
@@ -554,6 +556,18 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       '/hiring/applications/:id/cv',
       async (request: FastifyRequest<{ Params: { id: string } }>, reply) => {
         const url = await s.hiring.cvUrl(request.params.id, actorOf(request));
+        return reply.header('cache-control', 'private, no-store').redirect(url, 302);
+      },
+    );
+
+    priv.get(
+      '/hiring/applications/:id/photos/:photoId',
+      async (request: FastifyRequest<{ Params: { id: string; photoId: string } }>, reply) => {
+        const url = await s.hiring.photoUrl(
+          request.params.id,
+          request.params.photoId,
+          actorOf(request),
+        );
         return reply.header('cache-control', 'private, no-store').redirect(url, 302);
       },
     );

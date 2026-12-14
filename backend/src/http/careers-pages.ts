@@ -13,6 +13,7 @@ const HOME_TITLE = 'وظائف كشخة — انضمّ إلى فريقنا';
 const HOME_DESCRIPTION = 'تصفّح الوظائف المتاحة في كشخة وقدّم طلبك عبر الإنترنت خلال دقائق.';
 const WORK_TYPE = { FULL_TIME: 'دوام كامل', PART_TIME: 'دوام جزئي' } as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/i;
 
 export interface CareersPagesOptions {
   dir: string;
@@ -56,12 +57,14 @@ export function registerCareersPages(
     if (!id) {
       head = tags({ title: HOME_TITLE, description: HOME_DESCRIPTION, url: `${home}/`, image });
     } else {
-      const job = UUID.test(id) ? await hiring.openJob(id).catch(() => null) : null;
+      // By id, or by the job's own address: jobs.kashkha.sy/model.
+      const job =
+        UUID.test(id) || SLUG.test(id) ? await hiring.openJob(id).catch(() => null) : null;
       if (job) {
         head = tags({
           title: `${job.title} | ${SITE}`,
           description: describe(job),
-          url: `${home}/${job.id}`,
+          url: `${home}/${job.slug ?? job.id}`,
           image,
         });
       } else {

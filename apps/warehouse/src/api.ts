@@ -37,17 +37,56 @@ export type JobStatus = 'DRAFT' | 'OPEN' | 'CLOSED';
 export type WorkType = 'FULL_TIME' | 'PART_TIME';
 export type ApplicationStatus = 'NEW' | 'REVIEWING' | 'INTERVIEW' | 'ACCEPTED' | 'REJECTED';
 
+/** One of a job's own questions (طولك، مقاسك، صورة للوجه…); its id is kept through edits. */
+export interface JobQuestion {
+  id: string;
+  label: string;
+  type: 'TEXT' | 'NUMBER' | 'CHOICE' | 'YES_NO' | 'PHOTOS';
+  required: boolean;
+  hint?: string;
+  /** NUMBER: the answer's bounds; PHOTOS: how many photos. */
+  min?: number;
+  max?: number;
+  options?: string[];
+}
+
+export type FieldMode = 'REQUIRED' | 'OPTIONAL' | 'HIDDEN';
+export type ConfigurableField =
+  | 'education'
+  | 'experienceYears'
+  | 'currentlyWorking'
+  | 'experience'
+  | 'skills'
+  | 'expectedSalary'
+  | 'availableFrom'
+  | 'cv'
+  | 'whatsapp'
+  | 'email'
+  | 'message';
+
 export interface JobInput {
   title: string;
   place: string;
   workType: WorkType;
   description: string;
   requirements: string;
+  /** Its own address on the careers page; empty: its id. */
+  slug: string;
+  questions: JobQuestion[];
+  /** Only the fields asked differently from the usual. */
+  fieldModes: Partial<Record<ConfigurableField, FieldMode>>;
+  successMessage: string;
 }
 
-export interface Job extends Omit<JobInput, 'requirements'> {
+export interface Job extends Omit<
+  JobInput,
+  'requirements' | 'slug' | 'fieldModes' | 'successMessage'
+> {
   id: string;
   requirements: string | null;
+  slug: string | null;
+  fieldModes: Record<ConfigurableField, FieldMode>;
+  successMessage: string | null;
   status: JobStatus;
   publishedAt: string | null;
   createdAt: string;
@@ -57,7 +96,7 @@ export interface Job extends Omit<JobInput, 'requirements'> {
 export interface JobApplication {
   id: string;
   number: number;
-  job: { id: string; title: string };
+  job: { id: string; title: string; questions: JobQuestion[] };
   fullName: string;
   gender: 'MALE' | 'FEMALE';
   age: number;
@@ -65,16 +104,20 @@ export interface JobApplication {
   phone: string;
   whatsapp: string | null;
   email: string | null;
-  education: string;
-  experienceYears: number;
+  education: string | null;
+  experienceYears: number | null;
   experience: string | null;
   skills: string | null;
-  currentlyWorking: boolean;
+  currentlyWorking: boolean | null;
   expectedSalary: string | null;
   availableFrom: string | null;
   message: string | null;
   hasCv: boolean;
   cvType: string | null;
+  /** Answers to the job's own questions, by question id. */
+  answers: Record<string, string | number | boolean>;
+  /** Photos for its photo questions, in order. */
+  photos: { id: string; questionId: string }[];
   status: ApplicationStatus;
   notes: string | null;
   createdAt: string;
@@ -1232,9 +1275,13 @@ export const api = {
     request<Job>('PATCH', `/hiring/jobs/${id}`, input),
   setJobStatus: async (id: string, status: JobStatus) =>
     post<Job>(`/hiring/jobs/${id}/status`, { status }),
-  applications: async (params: { jobId?: string; status?: string; q?: string }) =>
+  /** `answers`: JSON of [{ question, min?, max?, equals? }], within one job. */
+  applications: async (params: { jobId?: string; status?: string; q?: string; answers?: string }) =>
     get<JobApplication[]>(`/hiring/applications?${query(params)}`),
   application: async (id: string) => get<JobApplication>(`/hiring/applications/${id}`),
+  /** An image address for an application's photo (a short-lived link behind the session). */
+  applicationPhotoUrl: (id: string, photoId: string) =>
+    `/api/v1/hiring/applications/${id}/photos/${photoId}`,
   updateApplication: async (id: string, patch: { status?: ApplicationStatus; notes?: string }) =>
     request<JobApplication>('PATCH', `/hiring/applications/${id}`, patch),
   newApplications: async () => get<{ count: number }>('/hiring/new-count'),

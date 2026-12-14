@@ -56,6 +56,10 @@ deployed.
 read the applications from the public careers page (`apps/careers`, under `/jobs/` until its own
 domain is set with `CAREERS_HOSTS` / `CAREERS_URL`). The CV is optional. Applications move
 جديد ← مراجعة ← مقابلة ← مقبول / مرفوض, with private notes; only `hiring.manage` reads them.
+Live at jobs.kashkha.sy (2026-12-10). **Each job's own questions (2026-12-14):** text, number,
+choice, yes/no and photos (several, shrunk in the browser, private); the standard fields
+required, optional or hidden per job; its own address (jobs.kashkha.sy/model) and message after
+applying; the applications list shows the first photo and filters by answers (e.g. height ≥ 175).
 
 **The store receives directly (2026-12-07):** «استلام» works at the store too, for goods on sale
 before they reach a warehouse (`docs/inventory.md` policy table).

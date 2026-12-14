@@ -246,14 +246,14 @@ title; the cart, checkout, order and tracking pages are `noindex`.
 
 | Method | Path | Permission |
 | --- | --- | --- |
-| `GET` | `/careers/jobs` · `/careers/jobs/:id` (open jobs only) | public |
-| `POST` | `/careers/jobs/:id/apply` — `{ fullName, gender: MALE\|FEMALE, age, city, phone, whatsapp?, email?, education: NONE\|BASIC\|SECONDARY\|INSTITUTE\|UNIVERSITY, experienceYears, experience?, skills?, currentlyWorking, expectedSalary?, availableFrom?, message?, cv? }` (`cv`: base64 PDF or image ≤ 4 MB) → `{ number }`; 5 per IP per 10 minutes | public |
-| `GET` / `POST` | `/hiring/jobs` / `{ title, place, workType: FULL_TIME\|PART_TIME, description, requirements? }` (new jobs are `DRAFT`) | `hiring.manage` |
+| `GET` | `/careers/jobs` · `/careers/jobs/:idOrSlug` (open jobs only, with `slug`, `questions`, `fieldModes`, `successMessage`) | public |
+| `POST` | `/careers/jobs/:id/apply` — `{ fullName, gender: MALE\|FEMALE, age, city, phone, whatsapp?, email?, education?: NONE\|BASIC\|SECONDARY\|INSTITUTE\|UNIVERSITY, experienceYears?, experience?, skills?, currentlyWorking?, expectedSalary?, availableFrom?, message?, cv?, answers?: { [questionId]: string\|number\|boolean }, photos?: { [questionId]: base64[] } }` (`cv`: base64 PDF or image ≤ 4 MB; each photo JPEG/PNG/WebP ≤ 3 MB, 20 at most; the job's `fieldModes` say which standard fields are required or hidden) → `{ number }`; body ≤ 30 MB; 5 per IP per 10 minutes. Errors: `INVALID_PHOTO`, `PHOTO_TOO_LARGE` (413) | public |
+| `GET` / `POST` | `/hiring/jobs` / `{ title, place, workType: FULL_TIME\|PART_TIME, description, requirements?, slug?, questions?, fieldModes?, successMessage? }` (new jobs are `DRAFT`; a taken `slug` is `JOB_SLUG_TAKEN` 409) | `hiring.manage` |
 | `GET` / `PATCH` | `/hiring/jobs/:id` | `hiring.manage` |
 | `POST` | `/hiring/jobs/:id/status` — `{ status: DRAFT\|OPEN\|CLOSED }` | `hiring.manage` |
-| `GET` | `/hiring/applications?jobId=&status=&q=` · `/hiring/applications/:id` · `/hiring/new-count` | `hiring.manage` |
+| `GET` | `/hiring/applications?jobId=&status=&q=&answers=` · `/hiring/applications/:id` · `/hiring/new-count` (`answers`: JSON `[{ question, min?, max?, equals? }]`, with `jobId`) | `hiring.manage` |
 | `PATCH` | `/hiring/applications/:id` — `{ status?, notes? }` | `hiring.manage` |
-| `GET` | `/hiring/applications/:id/cv` redirects to a short-lived link | `hiring.manage` |
+| `GET` | `/hiring/applications/:id/cv` · `/hiring/applications/:id/photos/:photoId` redirect to a short-lived link | `hiring.manage` |
 
 Errors: `JOB_NOT_OPEN` (409), `CV_TOO_LARGE` (413), `INVALID_CV` (422).
 
