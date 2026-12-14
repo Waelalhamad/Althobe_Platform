@@ -47,6 +47,8 @@ import {
   balancesQuery,
   boxesQuery,
   can,
+  categoriesQuery,
+  optionGroupsQuery,
   locationsQuery,
   meQuery,
   partiesQuery,
@@ -389,6 +391,9 @@ export function ScanSessionPage() {
         />
       )}
 
+      {open && session.kind === 'RECEIVE' && (
+        <NewItem sessionId={sessionId} session={session} onLine={updateLine} />
+      )}
       {open && costed && session.lines.length > 0 && (
         <CostForAll sessionId={sessionId} session={session} onLine={updateLine} />
       )}
@@ -758,6 +763,186 @@ function CostForAll({
         انتبه: لحد ما تصلّحها، قيمة المخزون والربح ودين المورد محسوبين عالرقم المؤقت.
       </p>
       {error && <Alert>{error}</Alert>}
+    </Card>
+  );
+}
+
+/** Its name, the way a typed name is compared: spaces collapsed, Latin letters in any case. */
+const sameName = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * Goods with nothing but a name (watches, perfumes): typed straight from the supplier's invoice
+ * into the receipt. Only for a category with one option type and no sizes, where that type's
+ * value is the item's name. A name already there is reused, so the same watch on the next
+ * invoice is the same product. Each step is an ordinary call (option value, product, price, scan,
+ * line), so the receipt is confirmed with its supplier as any other.
+ */
+function NewItem({
+  sessionId,
+  session,
+  onLine,
+}: {
+  sessionId: string;
+  session: ScanSession;
+  onLine: (line: ScanLine) => void;
+}) {
+  const queryClient = useQueryClient();
+  const { data: me } = useQuery(meQuery);
+  const { data: categories = [] } = useQuery(categoriesQuery);
+  const { data: groups = [] } = useQuery(optionGroupsQuery);
+  const [shown, setShown] = useState(false);
+  const [categoryId, setCategoryId] = useState('');
+  const [name, setName] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [cost, setCost] = useState('');
+  const [price, setPrice] = useState('');
+  const [done, setDone] = useState<string | null>(null);
+
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const simple = categories.filter((c) => {
+    const only = c.groupIds.length === 1 ? groupById.get(c.groupIds[0]!) : undefined;
+    return c.isActive && only && only.key !== 'SIZE';
+  });
+  const category = simple.find((c) => c.id === categoryId) ?? null;
+  const group = category ? groupById.get(category.groupIds[0]!) : undefined;
+  const names = (group?.values ?? []).filter((v) => v.isActive && !v.parentId);
+  const known = names.find((v) => sameName(v.valueAr) === sameName(name));
+
+  const count = Number(normalizeDigits(quantity.trim()));
+  const costMinor = toMinorUnits(cost.trim(), 'USD');
+  const priceMinor = price.trim() ? toMinorUnits(price.trim(), 'SYP') : null;
+  const canPrice = can(me, 'prices.write');
+  const ready =
+    Boolean(category && group && name.trim()) &&
+    Number.isInteger(count) &&
+    count >= 1 &&
+    costMinor !== null &&
+    (!price.trim() || priceMinor !== null);
+
+  const add = useMutation({
+    mutationFn: async () => {
+      if (!category || !group || !costMinor) throw new Error('not ready');
+      const value = known ?? (await api.addOptionValue(group.id, name.trim().replace(/\s+/g, ' ')));
+      const made = await api.generateProducts(category.id, {
+        selections: [{ groupId: group.id, valueIds: [value.id] }],
+      });
+      const variant = made.created[0] ?? made.existing[0];
+      if (!variant) throw new Error('no variant');
+      if (priceMinor && canPrice) {
+        await api.setProductPrices({ productIds: [variant.product.id], retailSyp: priceMinor });
+      }
+      // The scan puts the line on the receipt; then its count and cost, as typed on a line.
+      const before = session.lines.find((l) => l.variant.id === variant.id)?.quantity ?? 0;
+      await api.scan(sessionId, variant.barcode, newScanId());
+      return api.setLine(sessionId, variant.id, {
+        quantity: before + count,
+        unitCost: { amount: costMinor, currency: 'USD', rateToBase: '1' },
+      });
+    },
+    onSuccess: async (line) => {
+      onLine(line);
+      setDone(`أُضيف: ${name.trim()} × ${count}`);
+      setName('');
+      setQuantity('');
+      setCost('');
+      setPrice('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: optionGroupsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: categoriesQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ['products'] }),
+      ]);
+    },
+  });
+
+  if (!can(me, 'products.write') || simple.length === 0) return null;
+  if (!shown) {
+    return (
+      <div className="mb-4">
+        <Button variant="secondary" onClick={() => setShown(true)}>
+          + صنف جديد (ساعات، عطور…)
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <Card className="mb-4 flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-bold">صنف جديد من الفاتورة</h2>
+        <Button variant="ghost" onClick={() => setShown(false)}>
+          إخفاء
+        </Button>
+      </div>
+      <p className="text-sm text-ink-muted">
+        للأصناف التي ليس لها قياس: اكتب الاسم كما في فاتورة المورد، والكمية، وسعر الشراء. يُنشأ
+        المنتج وباركوده ويُضاف إلى هذا الاستلام. الاسم الموجود من قبل يُستعمل نفسه.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Field label="الصنف">
+          <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            <option value="">اختر…</option>
+            {simple.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nameAr}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <div className="lg:col-span-2">
+          <Field label={group ? `الاسم (${group.nameAr})` : 'الاسم'}>
+            <Input
+              list="new-item-names"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={!category}
+              placeholder="مثال: كارتير أوتوماتيك"
+            />
+            <datalist id="new-item-names">
+              {names.map((v) => (
+                <option key={v.id} value={v.valueAr} />
+              ))}
+            </datalist>
+          </Field>
+        </div>
+        <Field label="الكمية">
+          <Input
+            dir="ltr"
+            inputMode="numeric"
+            value={quantity}
+            onChange={(e) => setQuantity(e.target.value)}
+          />
+        </Field>
+        <Field label="سعر الشراء للقطعة ($)">
+          <Input
+            dir="ltr"
+            inputMode="decimal"
+            value={cost}
+            onChange={(e) => setCost(e.target.value)}
+          />
+        </Field>
+        {canPrice && (
+          <Field label="سعر البيع (ل.س) — اختياري">
+            <Input
+              dir="ltr"
+              inputMode="decimal"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+            />
+          </Field>
+        )}
+      </div>
+      {name.trim() && category && (
+        <p className="text-sm text-ink-muted">
+          {known ? '✓ هذا الاسم موجود — سيُضاف إلى المنتج نفسه.' : 'اسم جديد — سيُنشأ منتج جديد.'}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={!ready || add.isPending} onClick={() => add.mutate()}>
+          {add.isPending ? 'جارٍ الإضافة…' : 'إضافة إلى الاستلام'}
+        </Button>
+        {done && !add.isPending && <span className="text-sm text-ok">{done}</span>}
+      </div>
+      {add.isError && <Alert>{errorText(add.error)}</Alert>}
     </Card>
   );
 }

@@ -181,7 +181,8 @@ function Details({ product }: { product: Product }) {
   const message = [
     'مرحباً، أودّ الاستفسار عن هذا المنتج من كشخة:',
     product.title,
-    size ? `القياس: ${sizeName(size)}` : null,
+    // A watch or a perfume has no size: the message names none.
+    size?.size ? `القياس: ${size.size}` : null,
     `السعر: ${formatPrice(size?.price ?? product.price, currency)}`,
     window.location.href,
   ]

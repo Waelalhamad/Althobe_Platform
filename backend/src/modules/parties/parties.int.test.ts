@@ -58,6 +58,61 @@ const payable = async () => (await parties.summary(w.owner)).books.payable;
 const receivable = async () => (await parties.summary(w.owner)).books.receivable;
 
 describe('suppliers (ADR-016)', () => {
+  it('a watch typed from the supplier’s invoice: its name becomes a product with no size, received on credit', async () => {
+    // What «+ صنف جديد» on a receipt does, call by call: the name as the category's only option
+    // value, its product, its price, then the scan, the count and the cost of an ordinary line.
+    const catalogue = t.services.catalogue;
+    const kind = await catalogue.createOptionGroup({ nameAr: 'نوع الساعة' }, w.owner);
+    const watches = await catalogue.createCategory(
+      { code: 'SAA', nameAr: 'ساعة', groupIds: [kind.id] },
+      w.owner,
+    );
+    const name = await catalogue.addOptionValue(
+      { groupId: kind.id, valueAr: 'كارتير أوتوماتيك' },
+      w.owner,
+    );
+    const made = await catalogue.generateProducts(
+      { categoryId: watches.id, selections: [{ groupId: kind.id, valueIds: [name.id] }] },
+      w.owner,
+    );
+    expect(made.created).toHaveLength(1);
+    const watch = made.created[0]!;
+    expect(watch.size).toBeNull();
+    expect(watch.title).toBe('كارتير أوتوماتيك');
+    await catalogue.setProductPrices(
+      { productIds: [watch.product.id], retailSyp: '50000000' },
+      w.owner,
+    );
+
+    const supplier = await party('SUPPLIER', 'USD', 'نيكست');
+    const id = await session('RECEIVE', watch, 10, {
+      amount: 2_200n,
+      currency: 'USD',
+      rateToBase: '1',
+    });
+    await parties.commitReceipt(
+      id,
+      { source: 'SUPPLIER', partyId: supplier.id, invoiceNo: '3185' },
+      w.owner,
+    );
+    const balance = await t.services.inventory.getBalance(
+      { variantId: watch.id, locationId: w.wh1.id },
+      w.owner,
+    );
+    expect(balance.quantity).toBe(10);
+    expect((await parties.getParty(supplier.id, w.owner)).entries).toMatchObject([
+      { kind: 'BILL', amount: 22_000n, note: 'فاتورة 3185' },
+    ]);
+
+    // The same name on the next invoice is the same product: nothing new is made.
+    const again = await catalogue.generateProducts(
+      { categoryId: watches.id, selections: [{ groupId: kind.id, valueIds: [name.id] }] },
+      w.owner,
+    );
+    expect(again.created).toHaveLength(0);
+    expect(again.existing.map((v) => v.id)).toEqual([watch.id]);
+  });
+
   it('a receipt on credit is owed to the supplier in their currency; paying in dollars after the lira moved clears its value', async () => {
     const supplier = await party('SUPPLIER', 'TRY', 'مورد تركي');
     // 5 at 410.00 ₺ (10.00 $ at 41): 2,050.00 ₺, 50.00 $.
