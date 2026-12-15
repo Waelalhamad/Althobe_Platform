@@ -62,6 +62,7 @@ stock endpoints arriving in Phase 3 will require it.
 | `DELETE` | `/option-groups/:id` · `/option-values/:id` — only while unused (`OPTION_IN_USE` names the categories); SIZE is `OPTION_BUILT_IN` | `products.write` |
 | `GET` | `/barcodes/:code` | `inventory.view` |
 | `GET` | `/inventory/balances?locationId=&q=` | `inventory.view` |
+| `GET` / `PUT` | `/inventory/shelves?locationId=` / `{ locationId, productIds, shelf }` (each product's shelf at a location, ADR-025; an empty shelf takes it off) | `inventory.view` / `inventory.receive` or `inventory.transfer` |
 | `GET` | `/inventory/movements?variantId=&locationId=` | `inventory.view` |
 | `GET` | `/scan-sessions` (open sessions, to resume) | `inventory.view` |
 | `POST` | `/scan-sessions` | by kind: `OPENING`/`RECEIVE` → `inventory.receive`, `TRANSFER` → `.transfer`, `DAMAGE` → `.damage`, `SALE` → `.issue`, `RETURN` → `.return` |

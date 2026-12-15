@@ -1224,6 +1224,12 @@ export const api = {
 
   balances: async (locationId: string) =>
     get<{ variant: Variant; balance: Balance }[]>(`/inventory/balances?locationId=${locationId}`),
+  /** Each product's shelf at a location (ADR-025). */
+  shelves: async (locationId: string) =>
+    get<{ productId: string; shelf: string }[]>(`/inventory/shelves?locationId=${locationId}`),
+  /** Puts products on a shelf at a location; an empty shelf takes them off. */
+  setShelf: async (input: { locationId: string; productIds: string[]; shelf: string }) =>
+    request<{ productId: string; shelf: string }[]>('PUT', '/inventory/shelves', input),
 
   openSessions: async () => get<(ScanSessionHeader & { lineCount: number })[]>('/scan-sessions'),
   openSession: async (input: {

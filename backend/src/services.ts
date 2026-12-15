@@ -15,6 +15,7 @@ import { createRatesService } from './modules/currency/rates.service.js';
 import { createLocationsService } from './modules/locations/locations.service.js';
 import { createInventoryService } from './modules/inventory/inventory.service.js';
 import { createScanSessionService } from './modules/inventory/scan-session.service.js';
+import { createShelvesService } from './modules/inventory/shelves.service.js';
 import { createShipmentsService } from './modules/inventory/shipments.service.js';
 import { createStocktakeService } from './modules/inventory/stocktake.service.js';
 import { createStoreService } from './modules/store/store.service.js';
@@ -77,6 +78,7 @@ export function createServices(
     orders: createOrdersService(db, { store, inventory, retail, locations, catalogue }),
     scanSessions,
     shipments: createShipmentsService(db, ledgerDeps),
+    shelves: createShelvesService(db, { locations }),
     stocktakes: createStocktakeService(db, ledgerDeps),
   };
 }

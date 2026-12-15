@@ -177,6 +177,7 @@ model User {
   partyEntries         PartyEntry[]
   receiptTerms         ReceiptTerms[]
   jobPostings          JobPosting[]
+  productShelves       ProductShelf[]
   membersCreated       Member[]
   loyaltyEntries       LoyaltyEntry[]
   loyaltySettings      LoyaltySettings[]
@@ -319,6 +320,7 @@ model Product {
   prices       ProductPrice[]
   photos       ProductPhoto[]
   storeListing StoreListing?
+  shelves      ProductShelf[]
 
   @@unique([categoryId, styleKey], map: "uq_products_category_style")
   @@map("products")
@@ -551,6 +553,7 @@ model Location {
   shipmentsTo        Shipment[]          @relation("ShipmentTo")
   posShifts          PosShift[]
   posSales           PosSale[]
+  productShelves     ProductShelf[]
 
   @@map("locations")
 }
@@ -1615,4 +1618,25 @@ model OnlineOrderEvent {
 
   @@index([orderId], map: "idx_online_order_events_order_id")
   @@map("online_order_events")
+}
+
+/**
+ * Where a product's pieces sit inside a location: «رف 3 - خانة B». Typed by staff, one per
+ * product per location (all its sizes together); not counted — the balance is still per
+ * location (ADR-025).
+ */
+model ProductShelf {
+  productId   String   @map("product_id") @db.Uuid
+  locationId  String   @map("location_id") @db.Uuid
+  shelf       String
+  updatedById String   @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product   Product  @relation(fields: [productId], references: [id])
+  location  Location @relation(fields: [locationId], references: [id])
+  updatedBy User     @relation(fields: [updatedById], references: [id])
+
+  @@id([productId, locationId])
+  @@index([locationId], map: "idx_product_shelves_location")
+  @@map("product_shelves")
 }

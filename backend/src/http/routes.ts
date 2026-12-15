@@ -376,6 +376,15 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     }));
 
     // ── Inventory reads ──────────────────────────────────────────────────────────────────────
+    // Where each product sits inside a location (ADR-025): its shelf, typed by staff.
+    priv.get('/inventory/shelves', async (request) => ({
+      data: await s.shelves.listShelves(request.query, actorOf(request)),
+    }));
+    // { locationId, productIds, shelf } — an empty shelf takes them off.
+    priv.put('/inventory/shelves', async (request) => ({
+      data: await s.shelves.setShelf(request.body, actorOf(request)),
+    }));
+
     priv.get(
       '/inventory/balances',
       async (

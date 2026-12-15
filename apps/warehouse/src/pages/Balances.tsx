@@ -24,7 +24,7 @@ import {
 } from '../format';
 import { PAGES } from '../help';
 import { useVariantFilters } from '../stock-filters';
-import { balancesQuery, can, myLocationsQuery, meQuery } from '../queries';
+import { balancesQuery, can, myLocationsQuery, meQuery, shelvesQuery } from '../queries';
 
 const route = getRouteApi('/app/balances');
 
@@ -38,17 +38,32 @@ export function BalancesPage() {
     ...balancesQuery(locationId ?? ''),
     enabled: Boolean(locationId),
   });
+  const { data: shelves = new Map<string, string>() } = useQuery({
+    ...shelvesQuery(locationId ?? ''),
+    enabled: Boolean(locationId),
+  });
   const [status, setStatus] = useState<StockStatus>('');
+  const [shelf, setShelf] = useState('');
   const showCost = can(user, 'inventory.cost.view');
   const canAdjust = can(user, 'inventory.adjust');
+  // Whoever puts goods away: receiving or moving stock (ADR-025).
+  const canShelve = can(user, 'inventory.receive') || can(user, 'inventory.transfer');
   const filters = useVariantFilters(rows.map((r) => r.variant));
-  const visible = rows.filter(
-    ({ variant: v, balance: b }) => filters.matches(v) && matchesStatus(status, v, b),
+  const shelfOf = (v: Variant) => shelves.get(v.product.id) ?? '';
+  const shelfNames = [...new Set(shelves.values())].sort((a, b) =>
+    a.localeCompare(b, 'ar', { numeric: true }),
   );
-  const filtering = filters.filtering || Boolean(status);
+  const visible = rows.filter(
+    ({ variant: v, balance: b }) =>
+      filters.matches(v) &&
+      matchesStatus(status, v, b) &&
+      (!shelf || (shelf === NO_SHELF ? !shelfOf(v) : shelfOf(v) === shelf)),
+  );
+  const filtering = filters.filtering || Boolean(status) || Boolean(shelf);
   const clear = () => {
     filters.clear();
     setStatus('');
+    setShelf('');
   };
   const total = visible.reduce((sum, r) => sum + r.balance.quantity, 0);
   const totalValue = visible.reduce((sum, r) => sum + Number(r.balance.valueBaseAmount ?? 0), 0);
@@ -83,6 +98,17 @@ export function BalancesPage() {
               ))}
             </Select>
           </Field>
+          <Field label="الرف">
+            <Select value={shelf} onChange={(e) => setShelf(e.target.value)}>
+              <option value="">الكل</option>
+              <option value={NO_SHELF}>بدون رف</option>
+              {shelfNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </Field>
         </div>
         <div className="flex items-center justify-between gap-2 md:col-span-2">
           <p className="text-sm text-ink-muted">
@@ -96,6 +122,12 @@ export function BalancesPage() {
             </Button>
           )}
         </div>
+        {canShelve && filtering && visible.length > 0 && locationId && (
+          <ShelveShown
+            locationId={locationId}
+            productIds={[...new Set(visible.map((r) => r.variant.product.id))]}
+          />
+        )}
       </Card>
 
       <Card className="overflow-x-auto p-0">
@@ -104,6 +136,7 @@ export function BalancesPage() {
             <tr>
               <th className="p-3 text-start">المنتج</th>
               <th className="p-3 text-start">الصنف</th>
+              <th className="p-3 text-start">الرف</th>
               <th className="p-3 text-start">الباركود</th>
               <th className="p-3 text-start">الكمية</th>
               <th className="p-3 text-start">المتاح</th>
@@ -120,20 +153,22 @@ export function BalancesPage() {
                 variant={v}
                 balance={b}
                 locationId={locationId ?? ''}
+                shelf={shelfOf(v)}
+                canShelve={canShelve}
                 showCost={showCost}
                 canAdjust={canAdjust}
               />
             ))}
             {isLoading && (
               <tr>
-                <td colSpan={8} className="p-6 text-center text-ink-muted">
+                <td colSpan={9} className="p-6 text-center text-ink-muted">
                   جارٍ التحميل…
                 </td>
               </tr>
             )}
             {!isLoading && visible.length === 0 && (
               <tr>
-                <td colSpan={8} className="p-3">
+                <td colSpan={9} className="p-3">
                   {filtering ? (
                     <p className="p-3 text-center text-ink-muted">ما في نتائج بهالفلاتر</p>
                   ) : (
@@ -149,7 +184,7 @@ export function BalancesPage() {
           {visible.length > 0 && (
             <tfoot className="border-t-2 border-stone bg-surface">
               <tr>
-                <td colSpan={3} className="p-3 font-bold">
+                <td colSpan={4} className="p-3 font-bold">
                   المجموع
                 </td>
                 <td className="tabular p-3 font-bold">{formatQuantity(total)}</td>
@@ -164,6 +199,107 @@ export function BalancesPage() {
         </table>
       </Card>
     </>
+  );
+}
+
+/** The shelf filter's «بدون رف»: a value no typed shelf can be. */
+const NO_SHELF = '\u0000none';
+
+/**
+ * Everything the filters show goes on one shelf: the quick way to set shelves up — filter a
+ * category or a colour, type «رف 3», apply. Shelves are per product, so all its sizes go.
+ */
+function ShelveShown({ locationId, productIds }: { locationId: string; productIds: string[] }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [name, setName] = useState('');
+  const save = useMutation({
+    mutationFn: async () => api.setShelf({ locationId, productIds, shelf: name }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['shelves', locationId] });
+      toast(
+        name.trim()
+          ? `${productIds.length} منتج صار على «${name.trim()}»`
+          : `انشال الرف عن ${productIds.length} منتج`,
+      );
+      setName('');
+    },
+  });
+  return (
+    <div className="flex flex-wrap items-end gap-2 border-t border-stone/60 pt-3 md:col-span-2">
+      <div className="w-56">
+        <Field label={`حط الظاهرين (${productIds.length} منتج) على رف`}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثل: رف 3" />
+        </Field>
+      </div>
+      <Button variant="secondary" disabled={save.isPending} onClick={() => save.mutate()}>
+        {name.trim() ? 'حطهم' : 'شيل الرف عنهم'}
+      </Button>
+      {save.error && <Alert>{errorText(save.error)}</Alert>}
+    </div>
+  );
+}
+
+/** A product's shelf here, changed in place; it is the same for all its sizes. */
+function ShelfCell({
+  locationId,
+  productId,
+  shelf,
+  editable,
+}: {
+  locationId: string;
+  productId: string;
+  shelf: string;
+  editable: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(shelf);
+  const save = useMutation({
+    mutationFn: async () => api.setShelf({ locationId, productIds: [productId], shelf: name }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['shelves', locationId] });
+      setEditing(false);
+    },
+  });
+  if (!editing) {
+    return editable ? (
+      <button
+        type="button"
+        onClick={() => {
+          setName(shelf);
+          setEditing(true);
+        }}
+        className={`rounded-lg px-2 py-1 text-start hover:bg-blush ${shelf ? 'font-semibold' : 'text-sm text-ink-muted'}`}
+        title="لكل مقاسات هالمنتج بهالموقع"
+      >
+        {shelf || '+ رف'}
+      </button>
+    ) : (
+      <span className="font-semibold">{shelf || '—'}</span>
+    );
+  }
+  return (
+    <form
+      className="flex items-center gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <Input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+        className="w-28"
+        placeholder="رف 3"
+      />
+      <Button type="submit" variant="secondary" disabled={save.isPending}>
+        حفظ
+      </Button>
+      {save.error && <span className="text-sm text-bad">{errorText(save.error)}</span>}
+    </form>
   );
 }
 
@@ -196,22 +332,34 @@ function BalanceRow({
   variant: v,
   balance: b,
   locationId,
+  shelf,
+  canShelve,
   showCost,
   canAdjust,
 }: {
   variant: Variant;
   balance: Balance;
   locationId: string;
+  shelf: string;
+  canShelve: boolean;
   showCost: boolean;
   canAdjust: boolean;
 }) {
   const [adjusting, setAdjusting] = useState(false);
-  const columns = showCost ? 9 : 7;
+  const columns = showCost ? 10 : 8;
   return (
     <>
       <tr className="border-t border-stone">
         <td className="p-3 font-medium">{v.product.nameAr}</td>
         <td className="p-3">{v.title}</td>
+        <td className="p-2">
+          <ShelfCell
+            locationId={locationId}
+            productId={v.product.id}
+            shelf={shelf}
+            editable={canShelve}
+          />
+        </td>
         <td className="p-3">
           <Code>{v.barcode}</Code>
         </td>

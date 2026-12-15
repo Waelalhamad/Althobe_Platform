@@ -52,6 +52,10 @@ deployed.
   membership points online; returns; electronic payment; releasing unconfirmed orders
   automatically (staff cancel them).
 
+**Shelves (2026-12-15, ADR-025):** each product has a typed shelf per location («رف 3 - خانة B»),
+set on «الأرصدة» (in place, or everything filtered at once) and shown there, with a shelf filter,
+and in the cashier's name search. A note to find pieces by; stock is still counted per location.
+
 **Hiring for كشخة (2026-12-09, ADR-023):** «المالية» ← «التوظيف»: write a job, publish it, and
 read the applications from the public careers page (`apps/careers`, under `/jobs/` until its own
 domain is set with `CAREERS_HOSTS` / `CAREERS_URL`). The CV is optional. Applications move

@@ -34,6 +34,7 @@ import {
   membersQuery,
   partiesQuery,
   ratesQuery,
+  shelvesQuery,
 } from '../queries';
 import { NewMemberForm } from './Members';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
@@ -604,6 +605,7 @@ function Register({
 
       {searching && (
         <SearchPanel
+          locationId={store.id}
           onPick={(barcode) => {
             setSearching(false);
             lookup.mutate(barcode);
@@ -1161,12 +1163,16 @@ function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClo
 
 /** بحث بالاسم: when a label is missing or the scanner will not read it. */
 function SearchPanel({
+  locationId,
   onPick,
   onClose,
 }: {
+  locationId: string;
   onPick: (barcode: string) => void;
   onClose: () => void;
 }) {
+  // Where each piece is in this store (ADR-025), so it is found on the shelf, not hunted for.
+  const { data: shelves } = useQuery(shelvesQuery(locationId));
   const [q, setQ] = useState('');
   const term = q.trim();
   const { data: results = [], isFetching } = useQuery({
@@ -1208,6 +1214,11 @@ function SearchPanel({
             <div className="flex-1">
               <div className="text-lg font-bold">{v.product.nameAr}</div>
               <div className="text-ink-muted">{v.title}</div>
+              {shelves?.get(v.product.id) && (
+                <div className="text-sm font-semibold text-brand">
+                  📍 {shelves.get(v.product.id)}
+                </div>
+              )}
               <div className="tabular font-bold">
                 {v.prices.retailSyp ? formatMoney(v.prices.retailSyp.amount, 'SYP') : 'بدون سعر'}
               </div>
