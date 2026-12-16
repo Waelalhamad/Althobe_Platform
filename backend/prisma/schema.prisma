@@ -554,6 +554,7 @@ model Location {
   posShifts          PosShift[]
   posSales           PosSale[]
   productShelves     ProductShelf[]
+  shelves            Shelf[]
 
   @@map("locations")
 }
@@ -1621,22 +1622,44 @@ model OnlineOrderEvent {
 }
 
 /**
- * Where a product's pieces sit inside a location: «رف 3 - خانة B». Typed by staff, one per
- * product per location (all its sizes together); not counted — the balance is still per
- * location (ADR-025).
+ * A shelf in a location, from its fixed list (ADR-025): «A-2-3» is aisle A, cabinet 2, shelf 3
+ * (and «A-2-3-1» a slot on it). Made by the owner, once; staff choose from it.
+ */
+model Shelf {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  locationId String   @map("location_id") @db.Uuid
+  code       String
+  // What is kept there, if said: «عطور».
+  label      String?
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  location Location       @relation(fields: [locationId], references: [id])
+  products ProductShelf[]
+
+  @@unique([locationId, code], map: "uq_shelves_location_code")
+  @@map("shelves")
+}
+
+/**
+ * Which shelf of a location a product's pieces sit on, all its sizes together. A note to find the
+ * pieces by, not a count: the balance is still per location (ADR-025).
  */
 model ProductShelf {
   productId   String   @map("product_id") @db.Uuid
   locationId  String   @map("location_id") @db.Uuid
-  shelf       String
+  shelfId     String   @map("shelf_id") @db.Uuid
   updatedById String   @map("updated_by") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   product   Product  @relation(fields: [productId], references: [id])
   location  Location @relation(fields: [locationId], references: [id])
+  shelf     Shelf    @relation(fields: [shelfId], references: [id])
   updatedBy User     @relation(fields: [updatedById], references: [id])
 
   @@id([productId, locationId])
   @@index([locationId], map: "idx_product_shelves_location")
+  @@index([shelfId], map: "idx_product_shelves_shelf")
   @@map("product_shelves")
 }

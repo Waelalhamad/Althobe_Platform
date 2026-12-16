@@ -14,7 +14,7 @@ conversation. If a word is not here, it does not exist yet — add it here first
 | Fabric | قماش | Material of a variant, e.g. cotton blend, wool blend. A variant attribute. |
 | Size | مقاس | Size label of a variant, e.g. length 58 / chest 44. |
 | Location | موقع | A physical place that holds stock. Has a `kind`: WAREHOUSE (مخزن) or STORE (متجر). Two warehouses and one store today. |
-| Bin | رف | A shelf or slot **inside** a location. Today only a typed shelf per product per location (`product_shelves`, ADR-025), not counted; the word is reserved so it never collides with Location. |
+| Bin | رف | A shelf or slot **inside** a location. Today a fixed, numbered list per location (`shelves`, A-2-3) and the shelf each product is on (`product_shelves`, ADR-025), not counted; the word is reserved so it never collides with Location. |
 | UnitOfMeasure | وحدة القياس | How a product is counted: PIECE today; BOX, METER, KG reserved. No conversions yet. |
 | ScanSession | جلسة مسح | A draft batch built by scanning barcodes: each scan adds to a per-variant line; committing posts the movements. |
 | InventoryBalance | رصيد المخزون | Current quantity of one variant at one location. Derived, fast to read. |

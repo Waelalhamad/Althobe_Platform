@@ -376,13 +376,26 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     }));
 
     // ── Inventory reads ──────────────────────────────────────────────────────────────────────
-    // Where each product sits inside a location (ADR-025): its shelf, typed by staff.
+    // Shelves (ADR-025): each location's fixed list, and which shelf each product is on.
     priv.get('/inventory/shelves', async (request) => ({
       data: await s.shelves.listShelves(request.query, actorOf(request)),
     }));
-    // { locationId, productIds, shelf } — an empty shelf takes them off.
-    priv.put('/inventory/shelves', async (request) => ({
-      data: await s.shelves.setShelf(request.body, actorOf(request)),
+    // { locationId, aisles, cabinets, shelves, slots? }: numbers them A-1-1…
+    priv.post('/inventory/shelves/generate', async (request) => ({
+      data: await s.shelves.generateShelves(request.body, actorOf(request)),
+    }));
+    priv.post('/inventory/shelves', async (request) => ({
+      data: await s.shelves.addShelf(request.body, actorOf(request)),
+    }));
+    priv.patch('/inventory/shelves/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.shelves.updateShelf(request.params.id, request.body, actorOf(request)),
+    }));
+    priv.get('/inventory/placements', async (request) => ({
+      data: await s.shelves.listPlacements(request.query, actorOf(request)),
+    }));
+    // { locationId, productIds, shelfId | null }: null takes them off their shelf.
+    priv.put('/inventory/placements', async (request) => ({
+      data: await s.shelves.place(request.body, actorOf(request)),
     }));
 
     priv.get(

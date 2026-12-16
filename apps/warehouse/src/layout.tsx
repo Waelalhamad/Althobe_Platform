@@ -127,7 +127,16 @@ function visibleNav(user: User | undefined) {
 }
 
 /** Pages every side uses keep the side the person came from. */
-const SHARED = ['/rates', '/help', '/account', '/users', '/settings', '/options', '/locations'];
+const SHARED = [
+  '/rates',
+  '/help',
+  '/account',
+  '/users',
+  '/settings',
+  '/options',
+  '/locations',
+  '/shelves',
+];
 
 function sectionOf(pathname: string, previous: Section): Section {
   if (pathname.startsWith('/finance') || pathname.startsWith('/hiring')) return 'finance';

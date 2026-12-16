@@ -18,22 +18,34 @@ The owner chose the first, for the warehouses and the store both.
 
 ## Decision
 
-- **`product_shelves`** (inventory module): one shelf per product per location, up to 40
-  characters, for all its sizes; who set it and when. Setting it again moves it; an empty shelf
-  takes it off. Each change is audited (`inventory.shelf.set`).
+- **A fixed list of shelves per location** (`shelves`), asked for on 2026-12-16 so a shelf is
+  never written two ways. One way of numbering: **aisle-cabinet-shelf(-slot)**, `A-2-3` (aisle A,
+  cabinet 2, shelf 3), `A-2-3-1` with slots.
+  - «الرفوف» (owner, `admin.locations.write`) numbers a location in one go: how many aisles
+    (A…Z), cabinets per aisle, shelves per cabinet and slots per shelf. Running it again with more
+    adds only what is missing. At most 2000 at once.
+  - A shelf can be added by hand (Latin capitals and digits, `W-1`), given a word for what it
+    holds («عطور»), or hidden — only once nothing is on it (`SHELF_NOT_EMPTY`).
+  - Codes sort as numbers: `A-1-10` after `A-1-9`.
+- **`product_shelves`**: which shelf of the list a product is on at a location, all its sizes
+  together. Choosing again moves it; none takes it off. Each change is audited
+  (`inventory.shelf.place`).
 - It is a **note to find the pieces by, not a count**: stock is still counted per location by the
   ledger. Moving goods to another shelf in the same location changes nothing in the stock.
-- **Who:** reading needs `inventory.view`; writing needs `inventory.receive` or
+- **Who:** reading needs `inventory.view`; placing needs `inventory.receive` or
   `inventory.transfer` (whoever puts goods away). A user kept to one branch works only on its
   locations (F-04).
 - **Where it shows:**
-  - «الأرصدة»: a «الرف» column, changed in place; a shelf filter, with «بدون رف»; and «حط الظاهرين
-    على رف» to put everything the filters show on one shelf at once.
+  - «الأرصدة»: a «الرف» column, chosen from the list in place; a shelf filter by shelf, cabinet
+    (`A-2`) or aisle (`A`), and «بدون رف»; and «حط الظاهرين على رف» for everything the filters
+    show.
   - The cashier's name search shows the store's shelf next to each piece.
-- `GET /inventory/shelves?locationId=` · `PUT /inventory/shelves { locationId, productIds, shelf }`.
+- API: `GET /inventory/shelves?locationId=` · `POST /inventory/shelves/generate` ·
+  `POST /inventory/shelves` · `PATCH /inventory/shelves/:id` · `GET /inventory/placements?locationId=`
+  · `PUT /inventory/placements { locationId, productIds, shelfId | null }`.
 
 ## Consequences
 
 - When goods move shelves, someone must change the shelf by hand; the system cannot know.
-- Counted bins stay possible later: the word «Bin» stays reserved (docs/domain.md), and shelves
-  typed now can become their names.
+- Counted bins stay possible later: the shelf list is already their list; each would get a
+  barcode and a count.

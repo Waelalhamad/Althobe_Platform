@@ -62,7 +62,10 @@ stock endpoints arriving in Phase 3 will require it.
 | `DELETE` | `/option-groups/:id` · `/option-values/:id` — only while unused (`OPTION_IN_USE` names the categories); SIZE is `OPTION_BUILT_IN` | `products.write` |
 | `GET` | `/barcodes/:code` | `inventory.view` |
 | `GET` | `/inventory/balances?locationId=&q=` | `inventory.view` |
-| `GET` / `PUT` | `/inventory/shelves?locationId=` / `{ locationId, productIds, shelf }` (each product's shelf at a location, ADR-025; an empty shelf takes it off) | `inventory.view` / `inventory.receive` or `inventory.transfer` |
+| `GET` | `/inventory/shelves?locationId=` (a location's shelf list, ADR-025) | `inventory.view` |
+| `POST` | `/inventory/shelves/generate` — `{ locationId, aisles, cabinets, shelves, slots? }` (numbers A-1-1…; existing codes kept) · `/inventory/shelves` — `{ locationId, code, label? }` (`SHELF_TAKEN` 409) | `admin.locations.write` |
+| `PATCH` | `/inventory/shelves/:id` — `{ label?, isActive? }` (hiding a shelf with products: `SHELF_NOT_EMPTY` 409) | `admin.locations.write` |
+| `GET` / `PUT` | `/inventory/placements?locationId=` / `{ locationId, productIds, shelfId \| null }` (which shelf each product is on) | `inventory.view` / `inventory.receive` or `inventory.transfer` |
 | `GET` | `/inventory/movements?variantId=&locationId=` | `inventory.view` |
 | `GET` | `/scan-sessions` (open sessions, to resume) | `inventory.view` |
 | `POST` | `/scan-sessions` | by kind: `OPENING`/`RECEIVE` → `inventory.receive`, `TRANSFER` → `.transfer`, `DAMAGE` → `.damage`, `SALE` → `.issue`, `RETURN` → `.return` |

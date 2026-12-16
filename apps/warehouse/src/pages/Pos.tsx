@@ -34,7 +34,7 @@ import {
   membersQuery,
   partiesQuery,
   ratesQuery,
-  shelvesQuery,
+  placementsQuery,
 } from '../queries';
 import { NewMemberForm } from './Members';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
@@ -1172,7 +1172,7 @@ function SearchPanel({
   onClose: () => void;
 }) {
   // Where each piece is in this store (ADR-025), so it is found on the shelf, not hunted for.
-  const { data: shelves } = useQuery(shelvesQuery(locationId));
+  const { data: shelves } = useQuery(placementsQuery(locationId));
   const [q, setQ] = useState('');
   const term = q.trim();
   const { data: results = [], isFetching } = useQuery({
@@ -1216,7 +1216,7 @@ function SearchPanel({
               <div className="text-ink-muted">{v.title}</div>
               {shelves?.get(v.product.id) && (
                 <div className="text-sm font-semibold text-brand">
-                  📍 {shelves.get(v.product.id)}
+                  📍 {shelves.get(v.product.id)?.code}
                 </div>
               )}
               <div className="tabular font-bold">

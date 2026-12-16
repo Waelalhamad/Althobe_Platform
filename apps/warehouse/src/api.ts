@@ -123,6 +123,21 @@ export interface JobApplication {
   createdAt: string;
 }
 
+/** A shelf of a location's fixed list (ADR-025): «A-2-3» = aisle A, cabinet 2, shelf 3. */
+export interface Shelf {
+  id: string;
+  code: string;
+  label: string | null;
+  isActive: boolean;
+  productCount: number;
+}
+
+export interface Placement {
+  productId: string;
+  shelfId: string;
+  code: string;
+}
+
 export type Currency = 'SYP' | 'USD' | 'LYD' | 'TRY';
 
 /** ADR-012: retail in SYP (Syria) and LYD (Libya), wholesale in USD. One currency per list. */
@@ -1224,12 +1239,27 @@ export const api = {
 
   balances: async (locationId: string) =>
     get<{ variant: Variant; balance: Balance }[]>(`/inventory/balances?locationId=${locationId}`),
-  /** Each product's shelf at a location (ADR-025). */
+  /** A location's shelf list (ADR-025), in code order. */
   shelves: async (locationId: string) =>
-    get<{ productId: string; shelf: string }[]>(`/inventory/shelves?locationId=${locationId}`),
-  /** Puts products on a shelf at a location; an empty shelf takes them off. */
-  setShelf: async (input: { locationId: string; productIds: string[]; shelf: string }) =>
-    request<{ productId: string; shelf: string }[]>('PUT', '/inventory/shelves', input),
+    get<Shelf[]>(`/inventory/shelves?locationId=${locationId}`),
+  /** Numbers shelves aisle-cabinet-shelf(-slot): A-1-1…; codes already there are kept. */
+  generateShelves: async (input: {
+    locationId: string;
+    aisles: number;
+    cabinets: number;
+    shelves: number;
+    slots: number;
+  }) => post<Shelf[]>('/inventory/shelves/generate', input),
+  addShelf: async (input: { locationId: string; code: string; label?: string }) =>
+    post<Shelf[]>('/inventory/shelves', input),
+  updateShelf: async (id: string, patch: { label?: string | null; isActive?: boolean }) =>
+    request<Shelf[]>('PATCH', `/inventory/shelves/${id}`, patch),
+  /** Which shelf each product is on at a location. */
+  placements: async (locationId: string) =>
+    get<Placement[]>(`/inventory/placements?locationId=${locationId}`),
+  /** Puts products on a shelf of the location; null takes them off. */
+  place: async (input: { locationId: string; productIds: string[]; shelfId: string | null }) =>
+    request<Placement[]>('PUT', '/inventory/placements', input),
 
   openSessions: async () => get<(ScanSessionHeader & { lineCount: number })[]>('/scan-sessions'),
   openSession: async (input: {

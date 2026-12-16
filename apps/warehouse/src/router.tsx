@@ -25,6 +25,7 @@ import { ScanSessionPage } from './pages/ScanSession';
 import { StocktakePage } from './pages/Stocktake';
 import { StocktakesPage } from './pages/Stocktakes';
 import { LocationsPage } from './pages/Locations';
+import { ShelvesPage } from './pages/Shelves';
 import { RatesPage } from './pages/Rates';
 import { UsersPage } from './pages/Users';
 import { AccountsPage, StatementPage } from './pages/Accounts';
@@ -171,6 +172,7 @@ const routes = [
   createRoute({ getParentRoute: () => appRoute, path: '/reports', component: ReportsPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/users', component: UsersPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/locations', component: LocationsPage }),
+  createRoute({ getParentRoute: () => appRoute, path: '/shelves', component: ShelvesPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/rates', component: RatesPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/account', component: AccountPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/help', component: HelpPage }),

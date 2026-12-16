@@ -52,9 +52,10 @@ deployed.
   membership points online; returns; electronic payment; releasing unconfirmed orders
   automatically (staff cancel them).
 
-**Shelves (2026-12-15, ADR-025):** each product has a typed shelf per location («رف 3 - خانة B»),
-set on «الأرصدة» (in place, or everything filtered at once) and shown there, with a shelf filter,
-and in the cashier's name search. A note to find pieces by; stock is still counted per location.
+**Shelves (2026-12-16, ADR-025):** each location has a fixed list of shelves, numbered on «الرفوف»
+(aisle-cabinet-shelf, A-2-3). On «الأرصدة» each product is put on one of them (in place, or
+everything filtered at once), with a filter by shelf, cabinet or aisle; the cashier's name search
+shows the shelf. A note to find pieces by; stock is still counted per location.
 
 **Hiring for كشخة (2026-12-09, ADR-023):** «المالية» ← «التوظيف»: write a job, publish it, and
 read the applications from the public careers page (`apps/careers`, under `/jobs/` until its own

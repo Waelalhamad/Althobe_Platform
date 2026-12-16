@@ -7,6 +7,7 @@ import { can, meQuery } from '../queries';
 type To =
   | '/options'
   | '/locations'
+  | '/shelves'
   | '/rates'
   | '/users'
   | '/finance/accounts'
@@ -33,6 +34,12 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     to: '/locations',
     title: 'المواقع',
     hint: 'أسماء المخازن والمتجر',
+    anyOf: ['admin.locations.write'],
+  },
+  {
+    to: '/shelves',
+    title: 'الرفوف',
+    hint: 'ترقيم رفوف كل مستودع والمحل: A-2-3',
     anyOf: ['admin.locations.write'],
   },
   {

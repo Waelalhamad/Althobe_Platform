@@ -63,12 +63,18 @@ export const balancesQuery = (locationId: string) =>
     queryFn: async () => api.balances(locationId),
   });
 
-/** Each product's shelf at a location, by product id (ADR-025). */
+/** A location's shelf list (ADR-025). */
 export const shelvesQuery = (locationId: string) =>
   queryOptions({
     queryKey: ['shelves', locationId],
-    queryFn: async () =>
-      new Map((await api.shelves(locationId)).map((s) => [s.productId, s.shelf])),
+    queryFn: async () => api.shelves(locationId),
+  });
+
+/** Which shelf each product is on at a location: product id → shelf. */
+export const placementsQuery = (locationId: string) =>
+  queryOptions({
+    queryKey: ['placements', locationId],
+    queryFn: async () => new Map((await api.placements(locationId)).map((p) => [p.productId, p])),
   });
 
 export const sessionQuery = (id: string) =>

@@ -44,6 +44,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   CV_TOO_LARGE: 413,
   PHOTO_TOO_LARGE: 413,
   JOB_SLUG_TAKEN: 409,
+  SHELF_TAKEN: 409,
+  SHELF_NOT_EMPTY: 409,
   JOB_NOT_OPEN: 409,
 };
 
