@@ -8,10 +8,13 @@ import {
   type User,
   type VoucherType,
 } from './api';
+import { withLocalCopy } from './offline';
 
+// ADR-026: who is logged in, the stores and the rates are kept in this browser, so the till still
+// opens when the internet is down.
 export const meQuery = queryOptions({
   queryKey: ['me'],
-  queryFn: api.me,
+  queryFn: async () => withLocalCopy('me', api.me),
   retry: false,
   staleTime: Infinity,
 });
@@ -22,7 +25,7 @@ export const modeQuery = queryOptions({
 });
 export const locationsQuery = queryOptions({
   queryKey: ['locations'],
-  queryFn: api.locations,
+  queryFn: async () => withLocalCopy('locations', api.locations),
   staleTime: 60_000,
 });
 
@@ -125,7 +128,10 @@ export const posTodayQuery = queryOptions({
 });
 
 /** Exchange rates (ADR-012): read by whoever enters a cost; changed only by the owner. */
-export const ratesQuery = queryOptions({ queryKey: ['rates'], queryFn: api.rates });
+export const ratesQuery = queryOptions({
+  queryKey: ['rates'],
+  queryFn: async () => withLocalCopy('rates', api.rates),
+});
 
 // ─── Accounting (ADR-013). Every key starts with 'books', so one invalidation refreshes all. ──
 export const glAccountsQuery = queryOptions({

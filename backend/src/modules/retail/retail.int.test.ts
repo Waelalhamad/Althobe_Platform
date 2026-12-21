@@ -222,3 +222,90 @@ describe('shifts', () => {
     });
   });
 });
+
+describe('selling without internet (ADR-026)', () => {
+  it('a sale sent twice with its clientRef is one receipt and one stock change', async () => {
+    const shift = await openShift();
+    const clientRef = crypto.randomUUID();
+    const first = await pos.sell(sale(shift.id, { clientRef }), write(cashier(), clientRef));
+    // Sent again — even under another key, as after an outage — it is the same receipt.
+    const again = await pos.sell(sale(shift.id, { clientRef }), write(cashier()));
+    expect(again.id).toBe(first.id);
+    expect(again.receiptNo).toBe(first.receiptNo);
+    expect(await storeQuantity(w.x.id)).toBe(1);
+  });
+
+  it('keeps the till’s price, rate and moment, and marks the sale offline', async () => {
+    const shift = await openShift();
+    const soldAt = new Date();
+    // The price went up and the rate moved while the till was offline.
+    await t.services.catalogue.setPrices({ variantIds: [w.x.id], retailSyp: '150000' }, w.owner);
+    await t.services.rates.setRate({ currency: 'SYP', rate: '130' }, w.owner);
+    const receipt = await pos.sell(
+      sale(shift.id, {
+        clientRef: crypto.randomUUID(),
+        offline: {
+          soldAt,
+          prices: [{ variantId: w.x.id, unitPrice: PRICE }],
+          rates: { SYP: '122', TRY: '41' },
+        },
+        payments: [{ currency: 'USD', amount: 2_000n }],
+      }),
+      write(cashier()),
+    );
+    expect(receipt).toMatchObject({ total: 244_000n, totalBase: 2_000n, change: 0n });
+    expect(receipt.lines).toMatchObject([{ unitPrice: 122_000n }]);
+    const row = await t.db.posSale.findUniqueOrThrow({ where: { id: receipt.id } });
+    expect(row.offline).toBe(true);
+    expect(row.createdAt.getTime()).toBe(soldAt.getTime());
+    expect(await storeQuantity(w.x.id)).toBe(1);
+  });
+
+  it('refuses a rate far from today’s, a sale on account or with a member, and more than the store holds', async () => {
+    const shift = await openShift();
+    const offline = (rate = '122') => ({
+      soldAt: new Date(),
+      prices: [{ variantId: w.x.id, unitPrice: PRICE }],
+      rates: { SYP: rate },
+    });
+    await expect(
+      pos.sell(
+        sale(shift.id, { clientRef: crypto.randomUUID(), offline: offline('50') }),
+        write(cashier()),
+      ),
+    ).rejects.toMatchObject({ code: 'OFFLINE_RATE_OFF' });
+    await expect(
+      pos.sell(
+        sale(shift.id, {
+          clientRef: crypto.randomUUID(),
+          offline: offline(),
+          member: { memberId: crypto.randomUUID(), spend: 0 },
+        }),
+        write(cashier()),
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(
+      pos.sell(
+        sale(shift.id, {
+          clientRef: crypto.randomUUID(),
+          offline: offline(),
+          lines: [{ variantId: w.x.id, quantity: 4 }],
+          payments: [{ currency: 'SYP', amount: 999_999n }],
+        }),
+        write(cashier()),
+      ),
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_STOCK' });
+    expect(await storeQuantity(w.x.id)).toBe(3);
+  });
+
+  it('gives the till what the store holds, with prices and rates; a non-cashier gets nothing', async () => {
+    const pack = await pos.offlinePack(w.store.id, cashier());
+    expect(pack.rates).toMatchObject({ SYP: '122', TRY: '41' });
+    expect(pack.variants).toMatchObject([
+      { id: w.x.id, barcode: w.x.barcode, price: 122_000n, available: 3 },
+    ]);
+    await expect(pos.offlinePack(w.store.id, actorWith(w.owner, []))).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+  });
+});

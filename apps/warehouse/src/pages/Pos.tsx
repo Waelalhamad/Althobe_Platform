@@ -5,6 +5,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   api,
+  ApiError,
   type CashCount,
   type DrawerCurrency,
   type Location,
@@ -25,6 +26,20 @@ import {
   toSypMinor,
 } from '../format';
 import { PAGES } from '../help';
+import {
+  dropKept,
+  isNetworkError,
+  keepSale,
+  nextOfflineNo,
+  offlineLookup,
+  offlineSearch,
+  onSynced,
+  retryKept,
+  startTill,
+  syncOutbox,
+  useTill,
+  withLocalCopy,
+} from '../offline';
 import { PhotoThumb } from '../photo';
 import {
   can,
@@ -49,7 +64,8 @@ export function useStore(): Location | undefined {
 
 export const currentShiftQuery = (locationId: string) => ({
   queryKey: ['pos', 'current', locationId],
-  queryFn: async () => api.currentShift(locationId),
+  queryFn: async () =>
+    withLocalCopy(`shift:${locationId}`, async () => api.currentShift(locationId)),
 });
 
 /** نقطة البيع: open the shift if none is open, then scan → pay → done, and again. */
@@ -59,6 +75,18 @@ export function PosPage() {
     ...currentShiftQuery(store?.id ?? ''),
     enabled: Boolean(store),
   });
+  const queryClient = useQueryClient();
+  const storeId = store?.id;
+  // ADR-026: keep the store's pieces on this computer, and send sales kept while offline.
+  useEffect(() => {
+    if (!storeId) return;
+    const stop = startTill(storeId);
+    const unsubscribe = onSynced(() => void queryClient.invalidateQueries({ queryKey: ['pos'] }));
+    return () => {
+      stop();
+      unsubscribe();
+    };
+  }, [storeId, queryClient]);
 
   if (!store) return <p className="text-ink-muted">جارٍ التحميل…</p>;
   if (isLoading) return <p className="text-ink-muted">جارٍ التحميل…</p>;
@@ -246,7 +274,12 @@ function Register({
   const focusScan = () => setTimeout(() => scanRef.current?.focus(), 0);
 
   const lookup = useMutation({
-    mutationFn: async (barcode: string) => api.posLookup(barcode, store.id),
+    // ADR-026: with no internet, the piece is found in the copy kept on this computer.
+    mutationFn: async (barcode: string) =>
+      api.posLookup(barcode, store.id).catch(async (error: unknown) => {
+        if (!isNetworkError(error)) throw error;
+        return offlineLookup(store.id, barcode);
+      }),
     onSuccess: (found) => {
       if (found.price === null) {
         sound.bad();
@@ -332,28 +365,105 @@ function Register({
     focusScan();
   };
 
-  const sell = useMutation({
-    mutationFn: async (money: Record<DrawerCurrency, bigint>) =>
-      api.sell(
-        {
-          shiftId,
-          lines: cart.map((l) => ({ variantId: l.lookup.variant.id, quantity: l.quantity })),
-          ...(discount && discount !== '0' ? { discount } : {}),
-          payments: DRAWER.filter((c) => money[c] > 0n).map((c) => ({
-            currency: c,
-            amount: money[c].toString(),
-          })),
-          ...(account && account.amount > 0n
-            ? { account: { partyId: account.party.id, amount: account.amount.toString() } }
-            : {}),
-          ...(member ? { member: { memberId: member.id, spend } } : {}),
+  /** ADR-026: keeps a sale made without internet, and gives the receipt to print now. */
+  const keepOffline = async (
+    input: Parameters<typeof api.sell>[0],
+    money: Record<DrawerCurrency, bigint>,
+  ): Promise<PosSale> => {
+    if (!rates.SYP || total === null || paidSyp === null) {
+      throw new ApiError(0, 'RATE_NOT_SET', 'No SYP rate kept');
+    }
+    const soldAt = new Date().toISOString();
+    const offline = {
+      soldAt,
+      prices: cart.map((l) => ({ variantId: l.lookup.variant.id, unitPrice: l.lookup.price! })),
+      rates: { SYP: rates.SYP, ...(rates.TRY ? { TRY: rates.TRY } : {}) },
+    };
+    const paidNow = DRAWER.reduce((s, c) => s + (toSypMinor(money[c], c, rates) ?? 0n), 0n);
+    const receipt: PosSale = {
+      id: key,
+      kind: 'SALE',
+      receiptYear: new Date().getFullYear(),
+      receiptNo: 0,
+      offlineNo: nextOfflineNo(),
+      shiftId,
+      locationId: store.id,
+      refundOfId: null,
+      subtotal: subtotal.toString(),
+      discount: (subtotal - total).toString(),
+      total: total.toString(),
+      totalBase: '0',
+      change: (paidNow - total).toString(),
+      sypRate: rates.SYP,
+      onAccount: '0',
+      party: null,
+      member: null,
+      pointsSpent: 0,
+      pointsSyp: '0',
+      pointsEarned: 0,
+      note: null,
+      createdBy: { id: user?.id ?? '', nameAr: user?.nameAr ?? '' },
+      createdAt: soldAt,
+      lines: cart.map((l, i) => ({
+        lineNo: i + 1,
+        variant: {
+          id: l.lookup.variant.id,
+          sku: l.lookup.variant.sku,
+          barcode: l.lookup.variant.barcode,
+          title: l.lookup.variant.title,
+          size: l.lookup.variant.size,
+          productName: l.lookup.variant.product.nameAr,
         },
-        key,
-      ),
+        quantity: l.quantity,
+        unitPrice: l.lookup.price!,
+        netTotal: (BigInt(l.lookup.price!) * BigInt(l.quantity)).toString(),
+        refundOfLine: null,
+        refunded: 0,
+      })),
+      payments: DRAWER.filter((c) => money[c] > 0n).map((c) => ({
+        currency: c,
+        amount: money[c].toString(),
+        rate: rates[c] ?? '1',
+        base: '0',
+      })),
+    };
+    await keepSale({ ref: key, shiftId, input: { ...input, offline }, receipt });
+    return receipt;
+  };
+
+  const sell = useMutation({
+    mutationFn: async (money: Record<DrawerCurrency, bigint>) => {
+      const input = {
+        shiftId,
+        lines: cart.map((l) => ({ variantId: l.lookup.variant.id, quantity: l.quantity })),
+        ...(discount && discount !== '0' ? { discount } : {}),
+        payments: DRAWER.filter((c) => money[c] > 0n).map((c) => ({
+          currency: c,
+          amount: money[c].toString(),
+        })),
+        ...(account && account.amount > 0n
+          ? { account: { partyId: account.party.id, amount: account.amount.toString() } }
+          : {}),
+        ...(member ? { member: { memberId: member.id, spend } } : {}),
+        // ADR-026: the sale's own id; sent again after an outage, it stays one receipt.
+        clientRef: key,
+      };
+      try {
+        return await api.sell(input, key);
+      } catch (error) {
+        if (!isNetworkError(error)) throw error;
+        // No internet: the customer is paying now. The sale is kept here and sent when the
+        // server answers; members and sales on account need the server, so cash only.
+        if (input.account || input.member) {
+          throw new ApiError(0, 'OFFLINE_CASH_ONLY', 'Cash only without internet');
+        }
+        return keepOffline(input, money);
+      }
+    },
     onSuccess: (sale) => {
       sound.ok();
       setDone(sale);
-      setLastSaleId(sale.id);
+      if (!sale.offlineNo) setLastSaleId(sale.id);
       reset();
       void queryClient.invalidateQueries({ queryKey: ['pos'] });
     },
@@ -464,6 +574,8 @@ function Register({
             </Link>
           </div>
         </div>
+
+        <TillBanner manager={manager} />
 
         {stage === 'cart' ? (
           <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
@@ -631,7 +743,10 @@ function Register({
             ✓
           </div>
           <div className="text-3xl font-bold">
-            تم البيع — فاتورة {done.receiptYear}/{done.receiptNo}
+            تم البيع — فاتورة{' '}
+            {done.offlineNo
+              ? `${done.offlineNo} (بلا نت، بتنبعت لحالها)`
+              : `${done.receiptYear}/${done.receiptNo}`}
           </div>
           <div className="tabular text-5xl font-bold">
             {done.change !== '0'
@@ -655,6 +770,76 @@ function Register({
         </button>
       )}
     </>
+  );
+}
+
+/**
+ * ADR-026: what the till is doing about the internet: offline and selling from its copy; sales
+ * waiting to be sent; and any the server refused, for a manager to look at.
+ */
+function TillBanner({ manager }: { manager: boolean }) {
+  const till = useTill();
+  const waiting = till.outbox.filter((s) => !s.error);
+  const stuck = till.outbox.filter((s) => s.error);
+  if (till.reachable && waiting.length === 0 && stuck.length === 0) return null;
+  return (
+    <div className="mb-3 flex flex-col gap-2">
+      {!till.reachable && (
+        <div className="rounded-xl bg-warn-soft px-4 py-3 text-lg font-bold text-ink">
+          ما في نت — كمّل بيع عادي (كاش بس). البيعات بتنحفظ عالجهاز وبتنبعت لحالها لما يرجع النت.
+          {till.packAt && (
+            <span className="block text-sm font-normal text-ink-muted">
+              الأسعار والكميات من نسخة{' '}
+              {new Date(till.packAt).toLocaleTimeString('ar-SY-u-nu-latn', {
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+        </div>
+      )}
+      {waiting.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-4 py-2">
+          <span className="font-bold">
+            {waiting.length} بيعة ناطرة تنبعت{till.syncing ? ' — عم تنبعت هلق…' : ''}
+          </span>
+          {till.reachable && !till.syncing && (
+            <Button variant="ghost" onClick={() => void syncOutbox()}>
+              ابعتهن هلق
+            </Button>
+          )}
+        </div>
+      )}
+      {stuck.map((s) => (
+        <div
+          key={s.ref}
+          className="flex flex-wrap items-center gap-2 rounded-xl bg-bad-soft px-4 py-2"
+        >
+          <span className="font-bold text-bad">
+            بيعة {s.receipt.offlineNo} ({formatMoney(s.receipt.total, 'SYP')}) ما انقبلت:{' '}
+            {errorText(new ApiError(422, s.error!.code, s.error!.message))}
+          </span>
+          {manager ? (
+            <span className="ms-auto flex gap-2">
+              <Button variant="secondary" onClick={() => void retryKept(s.ref)}>
+                جرّب مرة تانية
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  if (window.confirm(`أكيد بدك تشيل البيعة ${s.receipt.offlineNo}؟ ما رح تنسجّل.`))
+                    void dropKept(s.ref);
+                }}
+              >
+                شيلها
+              </Button>
+            </span>
+          ) : (
+            <span className="ms-auto text-sm">نادِ المدير</span>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -1177,7 +1362,11 @@ function SearchPanel({
   const term = q.trim();
   const { data: results = [], isFetching } = useQuery({
     queryKey: ['pos', 'search', term],
-    queryFn: async () => api.variants({ q: term }),
+    queryFn: async () =>
+      api.variants({ q: term }).catch(async (error: unknown) => {
+        if (!isNetworkError(error)) throw error;
+        return offlineSearch(locationId, term);
+      }),
     enabled: term.length >= 2,
   });
   const shown = results.filter((v) => v.isActive).slice(0, 24);

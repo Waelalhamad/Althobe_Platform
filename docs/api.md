@@ -142,10 +142,16 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 | `GET` | `/retail/lookup?barcode=&locationId=` (the piece, its SYP price or null, available) | `retail.sell` |
 | `POST` | `/retail/sales` — `{ shiftId, lines: [{ variantId, quantity }], discount?, payments: [{ currency, amount }] }` | `retail.sell` (discount: `retail.manage`) |
 | `GET` | `/retail/sales?shiftId=` or `?receipt=2026/15` · `/retail/sales/:id` | `retail.sell` |
+| `GET` | `/retail/offline-pack?locationId=` — what the till keeps to sell without internet (ADR-026) | `retail.sell` |
 | `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity }], reason }` | `retail.manage` |
 
 Errors: `SHIFT_ALREADY_OPEN`, `SHIFT_NOT_OPEN` (409), `LOCATION_NOT_A_STORE`, `NO_RETAIL_PRICE`,
 `PAYMENT_TOO_LOW`, `REFUND_EXCEEDS_SALE`, `NOT_REFUNDABLE`, `RATE_NOT_SET` (422).
+
+ADR-026: `POST /retail/sales` also takes `clientRef` (the till's id for the sale: sent again, the
+same receipt) and `offline: { soldAt, prices: [{ variantId, unitPrice }], rates: { SYP, TRY? } }` for a
+sale made without internet (cash only, with `clientRef`). `OFFLINE_RATE_OFF` (422): a rate more than a
+quarter off today's.
 
 ## Endpoints — Payroll (ADR-015) — implemented
 

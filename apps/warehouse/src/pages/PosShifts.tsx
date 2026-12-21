@@ -14,6 +14,7 @@ import { useState, type FormEvent } from 'react';
 import { api, type Shift } from '../api';
 import { CURRENCY_NAME, errorText, formatMoney } from '../format';
 import { PAGES } from '../help';
+import { useTill } from '../offline';
 import { CashInputs, EMPTY_COUNTS, parseCounts, useStore } from './Pos';
 
 /** الورديات: every shift of the store, newest first, and a receipt by its number. */
@@ -252,6 +253,9 @@ function CloseShift({ shift }: { shift: Shift }) {
   const toast = useToast();
   const [texts, setTexts] = useState(EMPTY_COUNTS);
   const counts = parseCounts(texts);
+  // ADR-026: sales kept on this till while offline belong to this drawer: they reach the server
+  // first, or the drawer would be counted without them.
+  const kept = useTill().outbox.filter((s) => s.shiftId === shift.id).length;
   const close = useMutation({
     mutationFn: async () => api.closeShift(shift.id, counts!),
     onSuccess: async () => {
@@ -272,8 +276,19 @@ function CloseShift({ shift }: { shift: Shift }) {
           <Alert>{errorText(close.error)}</Alert>
         </div>
       )}
+      {kept > 0 && (
+        <div className="mt-2">
+          <Alert>
+            في {kept} بيعة من هالوردية محفوظة عالجهاز وما انبعتت لسا. استنى يرجع النت وتنبعت (أو
+            خلّي المدير يشوف يلي ما انقبلت بصفحة البيع) وبعدين سكّر الوردية.
+          </Alert>
+        </div>
+      )}
       <div className="mt-3">
-        <ConfirmButton onConfirm={() => close.mutate()} disabled={!counts || close.isPending}>
+        <ConfirmButton
+          onConfirm={() => close.mutate()}
+          disabled={!counts || close.isPending || kept > 0}
+        >
           إغلاق الوردية
         </ConfirmButton>
       </div>

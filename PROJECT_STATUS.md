@@ -52,6 +52,13 @@ deployed.
   membership points online; returns; electronic payment; releasing unconfirmed orders
   automatically (staff cancel them).
 
+**The till without internet (2026-12-21, ADR-026):** the store's till opens and sells through an
+outage. It keeps the store's pieces, prices and rates on the computer; a sale with no internet is
+kept there, printed with a temporary number «م-1», and sent by itself when the internet is back
+(one receipt however often it is sent; the till's price, rate and time). Cash only offline; the
+shift cannot close while a sale is still kept; a sale the server refuses (stock held meanwhile) is
+shown to a manager to send again or drop. Tests: 4 integration, 1 browser (offline → sell → back).
+
 **Shelves (2026-12-16, ADR-025):** each location has a fixed list of shelves, numbered on «الرفوف»
 (aisle-cabinet-shelf, A-2-3). On «الأرصدة» each product is put on one of them (in place, or
 everything filtered at once), with a filter by shelf, cabinet or aisle; the cashier's name search

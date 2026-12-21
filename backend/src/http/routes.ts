@@ -868,6 +868,10 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       ),
     }));
 
+    priv.get('/retail/offline-pack', async (request: Query) => ({
+      data: await pos.offlinePack(request.query.locationId ?? '', actorOf(request)),
+    }));
+
     priv.get('/retail/sales', async (request: Query) => ({
       data: await pos.listSales(request.query, actorOf(request)),
     }));

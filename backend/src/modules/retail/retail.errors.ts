@@ -58,3 +58,14 @@ export class NoOpenShiftError extends DomainError {
     super('NO_OPEN_SHIFT', 'The store has no open shift to take the payment', { locationId });
   }
 }
+
+/** ADR-026: an offline sale paid at a rate far from today's (more than a quarter off). */
+export class OfflineRateError extends DomainError {
+  constructor(currency: string, rate: string, today: string) {
+    super('OFFLINE_RATE_OFF', `The till's ${currency} rate ${rate} is far from today's ${today}`, {
+      currency,
+      rate,
+      today,
+    });
+  }
+}

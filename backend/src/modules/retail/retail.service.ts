@@ -4,7 +4,7 @@ import { inTransaction, type Db, type Queryable, type Tx } from '../../shared/db
 import { NotFoundError, ValidationError } from '../../shared/errors.js';
 import { uuidv7 } from '../../shared/ids.js';
 import { withIdempotency } from '../../shared/idempotency.js';
-import { toBaseAmount } from '../../shared/money.js';
+import { rateToMicros, toBaseAmount } from '../../shared/money.js';
 import {
   assertPermission,
   PERMISSIONS,
@@ -29,6 +29,7 @@ import {
 } from './pos-money.js';
 import {
   NoOpenShiftError,
+  OfflineRateError,
   NoRetailPriceError,
   NotAStoreError,
   NotRefundableError,
@@ -166,12 +167,31 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     return rate;
   }
 
+  /**
+   * ADR-026: the rates an offline sale was paid at, as the till held them. A rate may have moved
+   * during the outage, but not far: one more than a quarter off today's is a mistake, not a change.
+   */
+  function tillRates(today: Rates, till: { SYP: string; TRY?: string | undefined }): Rates {
+    const out: Rates = { USD: '1' };
+    for (const currency of ['SYP', 'TRY'] as const) {
+      const rate = till[currency];
+      if (!rate) continue;
+      const now = today[currency];
+      if (now) {
+        const [a, b] = [rateToMicros(rate), rateToMicros(now)];
+        if (a * 4n < b * 3n || a * 4n > b * 5n) throw new OfflineRateError(currency, rate, now);
+      }
+      out[currency] = rate;
+    }
+    return out;
+  }
+
   /** The shift row, locked: sales and the close of one drawer happen one at a time. */
   async function lockShift(tx: Tx, id: string) {
     const [row] = await tx.$queryRaw<
-      { id: string; status: string; location_id: string; opened_by: string }[]
+      { id: string; status: string; location_id: string; opened_by: string; opened_at: Date }[]
     >(Prisma.sql`
-      SELECT "id", "status", "location_id", "opened_by" FROM "pos_shifts"
+      SELECT "id", "status", "location_id", "opened_by", "opened_at" FROM "pos_shifts"
       WHERE "id" = ${id}::uuid FOR UPDATE`);
     if (!row) throw new NotFoundError('shift', id);
     return row;
@@ -420,6 +440,44 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     },
 
     /**
+     * ADR-026: what the till keeps on itself to sell without internet: every piece free at the
+     * store with a retail price (its barcodes, name, price, how many), and today's rates.
+     */
+    async offlinePack(locationId: string, ctx: ActorContext) {
+      assertPermission(ctx, PERMISSIONS.retail.sell);
+      const { locationId: store } = parse(shiftsQuerySchema, { locationId });
+      const free = await deps.inventory.freeAt(db, store);
+      const ids = [...free.keys()];
+      const variants = (await deps.catalogue.variantsByIds(db, ids)).filter(
+        (v) => v.isActive && v.product.isActive && v.prices.retailSyp,
+      );
+      const codes = new Map<string, string[]>();
+      for (const b of await deps.catalogue.externalBarcodes(
+        db,
+        variants.map((v) => v.id),
+      )) {
+        codes.set(b.variantId, [...(codes.get(b.variantId) ?? []), b.barcode]);
+      }
+      return {
+        at: new Date().toISOString(),
+        rates: await ownerRates(),
+        variants: variants.map((v) => ({
+          id: v.id,
+          sku: v.sku,
+          barcode: v.barcode,
+          codes: codes.get(v.id) ?? [],
+          title: v.title,
+          size: v.size,
+          productId: v.product.id,
+          productName: v.product.nameAr,
+          photoId: v.photoId,
+          price: v.prices.retailSyp!.amount,
+          available: free.get(v.id)!,
+        })),
+      };
+    },
+
+    /**
      * «اليوم» for the owner: what the store sold since midnight in Damascus (UTC+3), and what it
      * earned over what the pieces cost. Refunds count against both.
      */
@@ -469,8 +527,18 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       // ADR-014: the cashier gives no discount; a manager does.
       if (discount > 0n) assertPermission(ctx, PERMISSIONS.retail.manage);
 
-      return inTransaction(db, async (tx) =>
-        withIdempotency(
+      const offline = data.offline;
+      return inTransaction(db, async (tx) => {
+        // ADR-026: this sale already went through (its answer was lost, or the till sent it again
+        // after an outage): the same receipt, not a second sale.
+        if (data.clientRef) {
+          const sent = await tx.posSale.findUnique({
+            where: { clientRef: data.clientRef },
+            select: { id: true },
+          });
+          if (sent) return saleView(tx, sent.id);
+        }
+        return withIdempotency(
           tx,
           { key: ctx.idempotencyKey, operation: 'retail.sale', request: data },
           async () => {
@@ -484,10 +552,14 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             const variants = await deps.catalogue.variantsByIds(tx, ids);
             const byId = new Map(variants.map((v) => [v.id, v]));
             for (const vid of ids) if (!byId.has(vid)) throw new NotFoundError('variant', vid);
-            const unpriced = ids.filter((vid) => !byId.get(vid)!.prices.retailSyp);
+            // Offline, the customer paid the price the till showed; online, today's price.
+            const offlinePrice = new Map(offline?.prices.map((p) => [p.variantId, p.unitPrice]));
+            const priceOf = (vid: string) =>
+              offline ? offlinePrice.get(vid) : byId.get(vid)!.prices.retailSyp?.amount;
+            const unpriced = ids.filter((vid) => !priceOf(vid));
             if (unpriced.length) throw new NoRetailPriceError(unpriced);
 
-            const prices = ids.map((vid) => byId.get(vid)!.prices.retailSyp!.amount);
+            const prices = ids.map((vid) => priceOf(vid)!);
             const lineTotals = ids.map((vid, i) => prices[i]! * BigInt(quantities.get(vid)!));
             const subtotal = lineTotals.reduce((s, t) => s + t, 0n);
             if (discount >= subtotal) {
@@ -497,7 +569,9 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             }
             const total = subtotal - discount;
 
-            const rates = await ownerRates();
+            const rates = offline
+              ? tillRates(await ownerRates(), offline.rates)
+              : await ownerRates();
             const sypRate = requireRate(rates, 'SYP');
             const onAccount = data.account?.amount ?? 0n;
             if (onAccount > total) {
@@ -576,6 +650,19 @@ export function createRetailService(db: Db, deps: RetailDeps) {
                 pointsBase: points?.spentBase ?? 0n,
                 pointsEarned: points?.earned ?? 0,
                 note: data.note ?? null,
+                clientRef: data.clientRef ?? null,
+                offline: Boolean(offline),
+                // When it was sold, not when the till got through: within its shift, never ahead.
+                ...(offline
+                  ? {
+                      createdAt: new Date(
+                        Math.min(
+                          Date.now(),
+                          Math.max(shift.opened_at.getTime(), offline.soldAt.getTime()),
+                        ),
+                      ),
+                    }
+                  : {}),
                 createdById: ctx.userId,
                 lines: {
                   create: ids.map((vid, i) => ({
@@ -613,8 +700,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             if (points) await deps.loyalty.recordSale(tx, saleId, points, ctx.userId);
             return saleView(tx, saleId);
           },
-        ),
-      );
+        );
+      });
     },
 
     /**

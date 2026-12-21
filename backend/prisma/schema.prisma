@@ -966,6 +966,10 @@ model PosSale {
   onAccount     BigInt   @default(0) @map("on_account")
   onAccountBase BigInt   @default(0) @map("on_account_base")
   note          String?
+  // ADR-026: the id the till gave the sale before sending it (one receipt however often it is
+  // sent), and whether it was sold without internet, at the till's own price and rates.
+  clientRef     String?  @unique(map: "uq_pos_sales_client_ref") @map("client_ref") @db.Uuid
+  offline       Boolean  @default(false)
   createdById   String   @map("created_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 

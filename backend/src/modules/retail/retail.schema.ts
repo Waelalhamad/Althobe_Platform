@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { minorAmountSchema } from '../../shared/money.js';
+import { minorAmountSchema, rateSchema } from '../../shared/money.js';
 import { DRAWER_CURRENCIES } from './pos-money.js';
 
 const id = z.uuid();
@@ -46,10 +46,33 @@ export const saleSchema = z
       .object({ memberId: id, spend: z.number().int().min(0).max(100_000_000).default(0) })
       .optional(),
     note: z.string().trim().max(300).optional(),
+    /**
+     * ADR-026: the id the till gave this sale. Sent again (a lost answer, or a sale kept while the
+     * internet was down), it returns the same receipt instead of selling twice.
+     */
+    clientRef: id.optional(),
+    /**
+     * ADR-026: sold while the till had no internet. The customer paid what the till showed, so
+     * the sale keeps the till's prices and rates and the moment it happened; cash only.
+     */
+    offline: z
+      .object({
+        soldAt: z.coerce.date(),
+        prices: z
+          .array(z.object({ variantId: id, unitPrice: minorAmountSchema }))
+          .min(1)
+          .max(200),
+        rates: z.object({ SYP: rateSchema, TRY: rateSchema.optional() }),
+      })
+      .optional(),
   })
   .refine((s) => s.payments.length > 0 || s.account, {
     message: 'Pay in cash, on account, or both',
     path: ['payments'],
+  })
+  .refine((s) => !s.offline || (s.clientRef && !s.account && !s.member), {
+    message: 'A sale made offline has its clientRef, and is paid in cash with no member',
+    path: ['offline'],
   });
 export type SaleInput = z.input<typeof saleSchema>;
 

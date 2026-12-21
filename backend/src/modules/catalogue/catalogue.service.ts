@@ -857,6 +857,21 @@ export function createCatalogueService(db: Db) {
     },
 
     /**
+     * Trusted call for the till (ADR-026): the external barcodes (a supplier's, a maker's) of these
+     * variants, so a piece scanned without internet is still found.
+     */
+    async externalBarcodes(
+      q: Queryable,
+      variantIds: string[],
+    ): Promise<{ variantId: string; barcode: string }[]> {
+      if (variantIds.length === 0) return [];
+      return q.variantBarcode.findMany({
+        where: { variantId: { in: variantIds } },
+        select: { variantId: true, barcode: true },
+      });
+    },
+
+    /**
      * Trusted call for the online store (ADR-024): these products (not deleted) and their sizes
      * (not deleted). The store decides what of it may be shown.
      */

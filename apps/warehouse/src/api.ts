@@ -439,6 +439,8 @@ export interface PosSale {
   note: string | null;
   createdBy: { id: string; nameAr: string };
   createdAt: string;
+  /** ADR-026, on the till only: a sale kept while offline has this number until it is sent. */
+  offlineNo?: string;
   lines: PosSaleLine[];
   payments: { currency: DrawerCurrency; amount: string; rate: string; base: string }[];
 }
@@ -501,6 +503,27 @@ export interface PosLookup {
 }
 
 export type CashCount = Partial<Record<DrawerCurrency, string>>;
+
+/** ADR-026: every piece free at the store with a retail price, and the rates, as of `at`. */
+export interface OfflinePack {
+  at: string;
+  rates: Partial<Record<Currency, string>>;
+  variants: {
+    id: string;
+    sku: string;
+    barcode: string;
+    /** External barcodes (a supplier's, a maker's). */
+    codes: string[];
+    title: string;
+    size: string | null;
+    productId: string;
+    productName: string;
+    photoId: string | null;
+    /** SYP minor units. */
+    price: string;
+    available: number;
+  }[];
+}
 
 /** One account of the chart (دليل الحسابات). */
 export interface GlAccount {
@@ -1539,9 +1562,20 @@ export const api = {
       payments: { currency: DrawerCurrency; amount: string }[];
       account?: { partyId: string; amount: string };
       member?: { memberId: string; spend: number };
+      /** ADR-026: the till's own id for the sale; sent again, it is the same receipt. */
+      clientRef?: string;
+      /** ADR-026: sold without internet, at these prices and rates, at this moment. */
+      offline?: {
+        soldAt: string;
+        prices: { variantId: string; unitPrice: string }[];
+        rates: { SYP: string; TRY?: string };
+      };
     },
     idempotencyKey: string,
   ) => request<PosSale>('POST', '/retail/sales', input, { 'idempotency-key': idempotencyKey }),
+  /** ADR-026: what the till keeps on itself to sell without internet. */
+  offlinePack: async (locationId: string) =>
+    get<OfflinePack>(`/retail/offline-pack?${query({ locationId })}`),
 
   // Membership and points (ADR-021).
   loyaltySettings: async () => get<LoyaltySettings>('/loyalty/settings'),

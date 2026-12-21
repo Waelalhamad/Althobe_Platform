@@ -3,6 +3,7 @@ import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-route
 import { useEffect, useState } from 'react';
 import { api, type User } from './api';
 import { can, doesStockWork, meQuery, modeQuery } from './queries';
+import { forgetLocalCopies } from './offline';
 
 type To =
   | '/stock'
@@ -246,6 +247,7 @@ export function AppLayout() {
 
   const logout = async () => {
     await api.logout().catch(() => undefined);
+    forgetLocalCopies();
     queryClient.clear();
     await navigate({ to: '/login' });
   };

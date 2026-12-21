@@ -15,10 +15,19 @@ const queryClient = new QueryClient({
       // shows what it has without asking. Every save refreshes what it changed regardless.
       staleTime: 30_000,
       retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+      // ADR-026: with no internet, still ask: the till answers from what it kept. React Query's
+      // default would pause every request instead and leave the till on «جارٍ التحميل».
+      networkMode: 'always',
     },
+    mutations: { networkMode: 'always' },
   },
 });
 const router = createAppRouter(queryClient);
+
+// ADR-026: keeps the app's page and files on this computer, so the till opens without internet.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

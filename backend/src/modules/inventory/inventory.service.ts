@@ -708,6 +708,22 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
     },
 
     /**
+     * Trusted call for the till (ADR-026): every variant with pieces free at one location, and
+     * how many — what the till may sell while it has no internet.
+     */
+    async freeAt(q: Queryable, locationId: string): Promise<Map<string, number>> {
+      const rows = await q.inventoryBalance.findMany({
+        where: { locationId, quantity: { gt: 0 } },
+        select: { variantId: true, quantity: true, reservedQuantity: true },
+      });
+      return new Map(
+        rows
+          .filter((r) => r.quantity > r.reservedQuantity)
+          .map((r) => [r.variantId, r.quantity - r.reservedQuantity]),
+      );
+    },
+
+    /**
      * Trusted call for online orders (ADR-024): holds an order's pieces, each from the first of
      * `locationIds` that has it free, then the next. Runs in the caller's transaction, all or
      * nothing: not enough anywhere throws INSUFFICIENT_AVAILABLE_STOCK.

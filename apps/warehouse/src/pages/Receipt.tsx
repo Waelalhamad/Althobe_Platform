@@ -95,7 +95,10 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
         <div>{storeName}</div>
         <div className="mt-1 font-bold">{refund ? 'إيصال مرتجع' : 'فاتورة بيع'}</div>
         <div className="tabular">
-          رقم {sale.receiptYear}/{sale.receiptNo}
+          {/* ADR-026: made without internet; its number comes when the server has it. */}
+          {sale.offlineNo
+            ? `رقم مؤقت ${sale.offlineNo}`
+            : `رقم ${sale.receiptYear}/${sale.receiptNo}`}
         </div>
         <div className="tabular text-xs">
           {new Date(sale.createdAt).toLocaleString('ar-SY-u-nu-latn')} · {sale.createdBy.nameAr}
