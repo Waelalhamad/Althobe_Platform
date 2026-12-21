@@ -383,7 +383,9 @@ function matchesStatus(status: StockStatus, v: Variant, b: Balance): boolean {
     case 'EMPTY':
       return b.quantity <= 0;
     case 'NO_PRICE':
-      return v.prices.retailSyp === null && v.prices.retailLyd === null;
+      return (
+        v.prices.retailUsd === null && v.prices.retailSyp === null && v.prices.retailLyd === null
+      );
     default:
       return true;
   }

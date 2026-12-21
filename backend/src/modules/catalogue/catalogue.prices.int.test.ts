@@ -23,10 +23,21 @@ describe('prices', () => {
   it('a product’s price is every size’s price; a size may have its own, and go back', async () => {
     const productId = w.x.product.id;
     const [product] = await catalogue.setProductPrices(
-      { productIds: [productId], retailSyp: '35000000', retailLyd: '125500', wholesale: '1800' },
+      {
+        productIds: [productId],
+        retailUsd: '3500',
+        retailSyp: '35000000',
+        retailLyd: '125500',
+        wholesale: '1800',
+      },
       w.owner,
     );
-    const all = { retailSyp: syp(35_000_000n), retailLyd: lyd(125_500n), wholesale: usd(1800n) };
+    const all = {
+      retailUsd: usd(3500n),
+      retailSyp: syp(35_000_000n),
+      retailLyd: lyd(125_500n),
+      wholesale: usd(1800n),
+    };
     expect(product!.prices).toEqual(all);
     for (const id of [w.x.id, w.y.id, w.z.id]) {
       expect((await catalogue.getVariant(id, w.owner)).prices).toEqual(all);
@@ -35,7 +46,12 @@ describe('prices', () => {
     // Size 58 costs more in Syria; its Libyan and wholesale prices stay the product's.
     const [z] = await catalogue.setPrices({ variantIds: [w.z.id], retailSyp: '40000000' }, w.owner);
     expect(z!.prices).toEqual({ ...all, retailSyp: syp(40_000_000n) });
-    expect(z!.ownPrices).toEqual({ retailSyp: true, retailLyd: false, wholesale: false });
+    expect(z!.ownPrices).toEqual({
+      retailUsd: false,
+      retailSyp: true,
+      retailLyd: false,
+      wholesale: false,
+    });
     // The scan screen gets the size's price.
     expect(
       (await t.services.inventory.resolveBarcode(w.z.barcode, w.owner)).prices.retailSyp,
@@ -76,8 +92,8 @@ describe('prices', () => {
       w.owner,
     );
     expect(products.map((p) => p.prices)).toEqual([
-      { retailSyp: syp(1000n), retailLyd: null, wholesale: null },
-      { retailSyp: syp(3000n), retailLyd: lyd(45_000n), wholesale: usd(2200n) },
+      { retailUsd: null, retailSyp: syp(1000n), retailLyd: null, wholesale: null },
+      { retailUsd: null, retailSyp: syp(3000n), retailLyd: lyd(45_000n), wholesale: usd(2200n) },
     ]);
   });
 

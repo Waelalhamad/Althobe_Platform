@@ -141,7 +141,8 @@ export interface Placement {
 export type Currency = 'SYP' | 'USD' | 'LYD' | 'TRY';
 
 /** ADR-012: retail in SYP (Syria) and LYD (Libya), wholesale in USD. One currency per list. */
-export const PRICE_KEYS = ['retailSyp', 'retailLyd', 'wholesale'] as const;
+// ADR-027: retail in Syria is set in dollars (retailUsd); a pound price typed by hand wins.
+export const PRICE_KEYS = ['retailUsd', 'retailSyp', 'retailLyd', 'wholesale'] as const;
 export type PriceKey = (typeof PRICE_KEYS)[number];
 /** Prices to set: undefined leaves one alone, null removes it. Minor units of its currency. */
 export type PriceChanges = Partial<Record<PriceKey, string | null>>;

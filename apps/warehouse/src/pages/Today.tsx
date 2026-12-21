@@ -187,7 +187,9 @@ function Attention() {
   });
 
   const items: ReactNode[] = [];
-  const unpriced = storeStock.filter((r) => r.balance.quantity > 0 && !r.variant.prices.retailSyp);
+  const unpriced = storeStock.filter(
+    (r) => r.balance.quantity > 0 && !r.variant.prices.retailUsd && !r.variant.prices.retailSyp,
+  );
   if (unpriced.length) {
     items.push(
       <Link key="price" to="/products" className="text-brand">

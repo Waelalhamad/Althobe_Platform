@@ -13,7 +13,11 @@ import {
 } from '../../shared/permissions.js';
 import { parse } from '../../shared/validation.js';
 import type { AccountingService } from '../accounting/accounting.service.js';
-import type { CatalogueService, VariantView } from '../catalogue/catalogue.service.js';
+import {
+  shopSypPrice,
+  type CatalogueService,
+  type VariantView,
+} from '../catalogue/catalogue.service.js';
 import type { RatesService } from '../currency/rates.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
 import type { LocationsService } from '../locations/locations.service.js';
@@ -436,7 +440,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         .getBalance({ variantId: variant.id, locationId }, ctx)
         .then((b) => b.availableQuantity)
         .catch(() => null);
-      return { variant, price: variant.prices.retailSyp?.amount ?? null, available };
+      const rates = await ownerRates();
+      return { variant, price: shopSypPrice(variant.prices, rates.SYP), available };
     },
 
     /**
@@ -452,6 +457,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       const variants = (await deps.catalogue.variantsByIds(db, ids)).filter(
         (v) => v.isActive && v.product.isActive,
       );
+      const rates = await ownerRates();
       const codes = new Map<string, string[]>();
       for (const b of await deps.catalogue.externalBarcodes(
         db,
@@ -461,7 +467,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       }
       return {
         at: new Date().toISOString(),
-        rates: await ownerRates(),
+        rates,
         variants: variants.map((v) => ({
           id: v.id,
           sku: v.sku,
@@ -472,7 +478,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           productId: v.product.id,
           productName: v.product.nameAr,
           photoId: v.photoId,
-          price: v.prices.retailSyp?.amount ?? null,
+          price: shopSypPrice(v.prices, rates.SYP),
           available: free.get(v.id)!,
         })),
       };
@@ -553,10 +559,14 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             const variants = await deps.catalogue.variantsByIds(tx, ids);
             const byId = new Map(variants.map((v) => [v.id, v]));
             for (const vid of ids) if (!byId.has(vid)) throw new NotFoundError('variant', vid);
-            // Offline, the customer paid the price the till showed; online, today's price.
+            // Offline, the customer paid the price the till showed; online, today's price
+            // (ADR-027: the dollar price in pounds, unless a pound price was typed).
             const offlinePrice = new Map(offline?.prices.map((p) => [p.variantId, p.unitPrice]));
+            const todayRates = await ownerRates();
             const priceOf = (vid: string) =>
-              offline ? offlinePrice.get(vid) : byId.get(vid)!.prices.retailSyp?.amount;
+              offline
+                ? offlinePrice.get(vid)
+                : (shopSypPrice(byId.get(vid)!.prices, todayRates.SYP) ?? undefined);
             const unpriced = ids.filter((vid) => !priceOf(vid));
             if (unpriced.length) throw new NoRetailPriceError(unpriced);
 
@@ -570,9 +580,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             }
             const total = subtotal - discount;
 
-            const rates = offline
-              ? tillRates(await ownerRates(), offline.rates)
-              : await ownerRates();
+            const rates = offline ? tillRates(todayRates, offline.rates) : todayRates;
             const sypRate = requireRate(rates, 'SYP');
             const onAccount = data.account?.amount ?? 0n;
             if (onAccount > total) {

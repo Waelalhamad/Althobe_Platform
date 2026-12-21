@@ -383,7 +383,10 @@ export function ProductsTable({
         ([groupId, value]) => !value || valueOf(p, groupId) === value,
       ) &&
       (price === '' ||
-        (price === 'complete' ? PRICE_KEYS.every((k) => p.prices[k]) : !p.prices[price])) &&
+        // The hand-typed pound price is an exception (ADR-027): complete does not need it.
+        (price === 'complete'
+          ? PRICE_KEYS.every((k) => k === 'retailSyp' || p.prices[k])
+          : !p.prices[price])) &&
       words.every((w) => `${p.title} ${p.code} ${p.category.nameAr}`.toLowerCase().includes(w)),
   );
   const filtered = Boolean(

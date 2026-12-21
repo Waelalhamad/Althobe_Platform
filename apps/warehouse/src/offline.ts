@@ -166,6 +166,15 @@ export async function refreshPack(locationId: string): Promise<void> {
   }
 }
 
+/**
+ * The price the till charges for a piece at the store (SYP minor units; ADR-027: worked out on
+ * the server), null when it has none, undefined when the piece is not at the store.
+ */
+export function keptPrice(variantId: string): string | null | undefined {
+  const v = pack?.variants.find((x) => x.id === variantId);
+  return v ? v.price : undefined;
+}
+
 /** Rates as the till last knew them (USD per unit, as the server gives them). */
 export async function keptRates(locationId: string) {
   return (await currentPack(locationId))?.rates ?? null;

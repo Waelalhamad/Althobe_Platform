@@ -282,7 +282,18 @@ export const PRICE_META: Record<
   PriceKey,
   { currency: Currency; label: string; short: string; term: 'retail' | 'wholesale' }
 > = {
-  retailSyp: { currency: 'SYP', label: 'المفرق — سوريا (ل.س)', short: 'مفرق ل.س', term: 'retail' },
+  retailUsd: {
+    currency: 'USD',
+    label: 'المفرق — سوريا ($، بيتحوّل لليرة بالمحل)',
+    short: 'مفرق $',
+    term: 'retail',
+  },
+  retailSyp: {
+    currency: 'SYP',
+    label: 'المفرق بالليرة يدوي (بدل الدولار، اختياري)',
+    short: 'ليرة يدوي',
+    term: 'retail',
+  },
   retailLyd: { currency: 'LYD', label: 'المفرق — ليبيا (د.ل)', short: 'مفرق د.ل', term: 'retail' },
   wholesale: { currency: 'USD', label: 'الجملة ($)', short: 'جملة $', term: 'wholesale' },
 };
@@ -362,7 +373,7 @@ export function formatPrice(price: Money | null): string {
 
 /** Both retail prices on one line: "350,000 ل.س · 125.5 د.ل". */
 export function formatRetail(prices: Prices): string {
-  const both = [prices.retailSyp, prices.retailLyd].filter((p) => p !== null);
+  const both = [prices.retailUsd, prices.retailSyp, prices.retailLyd].filter((p) => p !== null);
   return both.length ? both.map(formatPrice).join(' · ') : 'بدون سعر';
 }
 

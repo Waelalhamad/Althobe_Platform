@@ -47,7 +47,7 @@ stock endpoints arriving in Phase 3 will require it.
 | `POST` | `/categories/:id/products/generate` — `{ selections: [{ groupId, valueIds }], prices? }` (a type left out = «بدون»; sizes required) | `products.write` (+ `prices.write` with prices) |
 | `GET` | `/products?categoryId=` · `/products/:id` (with its sizes) | `products.read` |
 | `PATCH` / `DELETE` | `/products/:id` — `{ isActive }`; delete only without stock | `products.write` |
-| `POST` | `/products/prices` — `{ productIds, retailSyp?, retailLyd?, wholesale? }` (minor units of SYP, LYD (3 decimals), USD as strings; `null` clears — ADR-012) | `prices.write` |
+| `POST` | `/products/prices` — `{ productIds, retailUsd?, retailSyp?, retailLyd?, wholesale? }` (minor units of USD, SYP, LYD (3 decimals), USD as strings; `null` clears — ADR-012, ADR-027: the store charges `retailUsd` in pounds, rounded up to 100 ل.س, unless `retailSyp` is set) | `prices.write` |
 | `GET` | `/variants?q=&productId=&categoryId=` | `products.read` |
 | `PATCH` / `DELETE` | `/variants/:id` — `{ isActive }`; delete only without stock | `products.write` |
 | `POST` | `/variants/prices` — a size's own price, overriding the product's; `null` goes back | `prices.write` |

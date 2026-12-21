@@ -810,7 +810,7 @@ function NewItem({
 
   const count = Number(normalizeDigits(quantity.trim()));
   const costMinor = toMinorUnits(cost.trim(), 'USD');
-  const priceMinor = price.trim() ? toMinorUnits(price.trim(), 'SYP') : null;
+  const priceMinor = price.trim() ? toMinorUnits(price.trim(), 'USD') : null;
   const canPrice = can(me, 'prices.write');
   const ready =
     Boolean(category && group && name.trim()) &&
@@ -829,7 +829,7 @@ function NewItem({
       const variant = made.created[0] ?? made.existing[0];
       if (!variant) throw new Error('no variant');
       if (priceMinor && canPrice) {
-        await api.setProductPrices({ productIds: [variant.product.id], retailSyp: priceMinor });
+        await api.setProductPrices({ productIds: [variant.product.id], retailUsd: priceMinor });
       }
       // The scan puts the line on the receipt; then its count and cost, as typed on a line.
       const before = session.lines.find((l) => l.variant.id === variant.id)?.quantity ?? 0;
@@ -921,7 +921,7 @@ function NewItem({
           />
         </Field>
         {canPrice && (
-          <Field label="سعر البيع (ل.س) — اختياري">
+          <Field label="سعر البيع ($) — اختياري">
             <Input
               dir="ltr"
               inputMode="decimal"

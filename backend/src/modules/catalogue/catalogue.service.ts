@@ -63,6 +63,7 @@ export type {
   VariantOption,
   VariantView,
 } from './catalogue.types.js';
+export { shopSypPrice } from './catalogue.types.js';
 
 // ADR-011: category (ثوب) → product (one design: a value of each type but the size) → variant
 // (one size: barcode, SKU, stock). Everything is editable; nothing with stock is ever deleted.

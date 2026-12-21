@@ -159,7 +159,12 @@ export function useChosen() {
 
 /** The three price fields as typed (ADR-012). */
 export type PriceTexts = Record<PriceKey, string>;
-export const EMPTY_PRICES: PriceTexts = { retailSyp: '', retailLyd: '', wholesale: '' };
+export const EMPTY_PRICES: PriceTexts = {
+  retailUsd: '',
+  retailSyp: '',
+  retailLyd: '',
+  wholesale: '',
+};
 
 /**
  * Only the prices that were typed, as minor units of each list's currency, ready to send;

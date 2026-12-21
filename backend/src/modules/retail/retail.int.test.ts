@@ -324,3 +324,29 @@ describe('selling without internet (ADR-026)', () => {
     });
   });
 });
+
+describe('dollar prices at the till (ADR-027)', () => {
+  it('charges the dollar price in pounds, rounded up to 100; a typed pound price wins', async () => {
+    // 10 $ × 122 = 1,220 ل.س → 1,300 ل.س
+    await t.services.catalogue.setPrices(
+      { variantIds: [w.x.id], retailSyp: null, retailUsd: '1000' },
+      w.owner,
+    );
+    const found = await pos.lookup(w.x.barcode, w.store.id, cashier());
+    expect(found.price).toBe(130_000n);
+    const shift = await openShift();
+    const receipt = await pos.sell(
+      sale(shift.id, {
+        lines: [{ variantId: w.x.id, quantity: 1 }],
+        payments: [{ currency: 'SYP', amount: 130_000n }],
+      }),
+      write(cashier()),
+    );
+    expect(receipt).toMatchObject({ total: 130_000n, change: 0n });
+    const pack = await pos.offlinePack(w.store.id, cashier());
+    expect(pack.variants[0]).toMatchObject({ price: 130_000n });
+
+    await t.services.catalogue.setPrices({ variantIds: [w.x.id], retailSyp: '125000' }, w.owner);
+    expect((await pos.lookup(w.x.barcode, w.store.id, cashier())).price).toBe(125_000n);
+  });
+});

@@ -119,6 +119,7 @@ enum StocktakeStatus {
 // Which price of a product or size (ADR-012), each list in one currency: retail in SYP (Syria)
 // and LYD (Libya), wholesale in USD. Customer price tiers become more lists.
 enum PriceList {
+  RETAIL_USD
   RETAIL_SYP
   RETAIL_LYD
   WHOLESALE

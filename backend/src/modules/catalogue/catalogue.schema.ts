@@ -72,6 +72,7 @@ export const generateProductsSchema = z.object({
   /** Prices for the products this call creates (needs prices.write). */
   prices: z
     .object({
+      retailUsd: minorAmountSchema.optional(),
       retailSyp: minorAmountSchema.optional(),
       retailLyd: minorAmountSchema.optional(),
       wholesale: minorAmountSchema.optional(),
@@ -93,12 +94,16 @@ export const setActiveSchema = z.object({ isActive: z.boolean() });
  */
 const priceSchema = minorAmountSchema.nullable();
 const priceFields = {
+  retailUsd: priceSchema.optional(),
   retailSyp: priceSchema.optional(),
   retailLyd: priceSchema.optional(),
   wholesale: priceSchema.optional(),
 };
 const changesAPrice = (v: Partial<Record<keyof typeof priceFields, unknown>>) =>
-  v.retailSyp !== undefined || v.retailLyd !== undefined || v.wholesale !== undefined;
+  v.retailUsd !== undefined ||
+  v.retailSyp !== undefined ||
+  v.retailLyd !== undefined ||
+  v.wholesale !== undefined;
 
 /** The same prices for one product or many (all their sizes). */
 export const setProductPricesSchema = z

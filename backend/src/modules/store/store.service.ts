@@ -4,7 +4,12 @@ import { NotFoundError } from '../../shared/errors.js';
 import { divRoundHalfUp, toBaseAmount } from '../../shared/money.js';
 import { assertPermission, PERMISSIONS, type ActorContext } from '../../shared/permissions.js';
 import { parse } from '../../shared/validation.js';
-import type { CatalogueService, ProductView, VariantView } from '../catalogue/catalogue.service.js';
+import {
+  shopSypPrice,
+  type CatalogueService,
+  type ProductView,
+  type VariantView,
+} from '../catalogue/catalogue.service.js';
 import type { PhotoService } from '../catalogue/photo.service.js';
 import type { RatesService } from '../currency/rates.service.js';
 import type { InventoryService } from '../inventory/inventory.service.js';
@@ -192,18 +197,20 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
       .map((l) => l.id);
   }
 
-  const sellableSizes = (variants: VariantView[]) =>
-    variants.filter((v) => v.isActive && v.prices.retailSyp !== null);
+  /** ADR-027: sizes with a pound price, typed or converted from the dollar price. */
+  const sellableSizes = (variants: VariantView[], rate: string | null) =>
+    variants.filter((v) => v.isActive && shopSypPrice(v.prices, rate) !== null);
 
   function problemsOf(
     product: ProductView,
     variants: VariantView[],
     isPublished: boolean,
+    rate: string | null,
   ): ListingProblem[] {
     const problems: ListingProblem[] = [];
     if (!isPublished) problems.push('NOT_PUBLISHED');
     if (!product.isActive || !product.category.isActive) problems.push('INACTIVE');
-    if (sellableSizes(variants).length === 0) problems.push('NO_PRICE');
+    if (sellableSizes(variants, rate).length === 0) problems.push('NO_PRICE');
     return problems;
   }
 
@@ -224,12 +231,12 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
       listings.map((l) => l.productId),
     );
     const listingOf = new Map(listings.map((l) => [l.productId, l]));
+    const [rate, locationIds] = await Promise.all([sypRate(), syrianLocationIds(db)]);
     const visible = products.filter(
-      ({ product, variants }) => problemsOf(product, variants, true).length === 0,
+      ({ product, variants }) => problemsOf(product, variants, true, rate).length === 0,
     );
 
-    const sizes = visible.flatMap(({ variants }) => sellableSizes(variants));
-    const [rate, locationIds] = await Promise.all([sypRate(), syrianLocationIds(db)]);
+    const sizes = visible.flatMap(({ variants }) => sellableSizes(variants, rate));
     const free = await deps.inventory.freeQuantities(
       db,
       sizes.map((v) => v.id),
@@ -240,12 +247,12 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
       rate,
       items: visible.map(({ product, variants }) => {
         const listing = listingOf.get(product.id)!;
-        const offered: StoreSize[] = sellableSizes(variants).map((v) => {
+        const offered: StoreSize[] = sellableSizes(variants, rate).map((v) => {
           const n = free.get(v.id) ?? 0;
           return {
             id: v.id,
             size: v.size,
-            price: priceOf(v.prices.retailSyp!.amount, rate),
+            price: priceOf(shopSypPrice(v.prices, rate)!, rate),
             availability: n === 0 ? 'OUT' : n < FEW ? 'FEW' : 'IN',
             left: n > 0 && n < FEW ? n : null,
           };
@@ -583,7 +590,12 @@ export function createStoreService(db: Db, deps: StoreDeps, options: StoreOption
       description: listing?.description ?? null,
       isPublished: listing?.isPublished ?? false,
       publishedAt: listing?.publishedAt ?? null,
-      problems: problemsOf(found.product, found.variants, listing?.isPublished ?? false),
+      problems: problemsOf(
+        found.product,
+        found.variants,
+        listing?.isPublished ?? false,
+        await sypRate(),
+      ),
       hasPhoto: found.product.mainPhotoId !== null,
     };
   }

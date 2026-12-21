@@ -69,11 +69,20 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
   }
   await expect(page.getByText('2,440 ل.س').first()).toBeVisible({ timeout: 60_000 });
 
-  // ── Enter on the empty scanner box goes to the payment; 20 $ covers it with change ──────────
+  // ── The calculator (ADR-027): 10 $ at 122 is 1,220 ل.س ──────────────────────────────────────
+  await page.getByRole('button', { name: /حاسبة/ }).click();
+  await page.getByLabel('دولار ($)').fill('10');
+  await expect(page.getByLabel('ليرة سورية (ل.س)')).toHaveValue(/^1,?220$/);
+  await page.keyboard.press('Escape');
+
+  // ── Enter on the empty scanner box goes to the payment, in pounds only (ADR-027) ────────────
+  await page.getByLabel('الباركود').focus();
   await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: /^20 \$$/ }).click();
-  // 20 $ = 2,440.00 ل.س: exactly the total.
+  await expect(page.getByRole('button', { name: /^20 \$$/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /^2,500 ل\.س$/ }).click();
+  // 2,500 ل.س for 2,440: 60 back.
   await expect(page.getByText('الباقي للزبون')).toBeVisible();
+  await expect(page.getByText('60 ل.س').first()).toBeVisible();
   await page.keyboard.press('Enter');
 
   // ── Done: the message, one print, and the till empty again ──────────────────────────────────

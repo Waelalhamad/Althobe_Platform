@@ -1,5 +1,5 @@
 import type { PriceList, UnitOfMeasure } from '@prisma/client';
-import type { Currency } from '../../shared/money.js';
+import { rateToMicros, type Currency } from '../../shared/money.js';
 
 // ADR-011: category (ثوب) → product (one design) → variant (one size of it).
 
@@ -25,6 +25,8 @@ export interface PriceView {
  * key is one price list in one currency; the database checks the pairing too.
  */
 export const PRICE_LISTS = {
+  // ADR-027: retail in Syria is set in dollars; the store charges it in pounds (shopSypPrice).
+  retailUsd: { list: 'RETAIL_USD', currency: 'USD' },
   retailSyp: { list: 'RETAIL_SYP', currency: 'SYP' },
   retailLyd: { list: 'RETAIL_LYD', currency: 'LYD' },
   wholesale: { list: 'WHOLESALE', currency: 'USD' },
@@ -34,6 +36,23 @@ export type PriceKey = keyof typeof PRICE_LISTS;
 export const PRICE_KEYS = Object.keys(PRICE_LISTS) as PriceKey[];
 
 export type Prices = Record<PriceKey, PriceView | null>;
+
+/** ADR-027: a converted pound price is rounded up to this: 100 ل.س, in minor units. */
+export const SYP_ROUNDING = 100_00n;
+
+/**
+ * ADR-027: what the store charges in Syrian pounds (minor units). A pound price typed by hand
+ * wins; otherwise the dollar retail price at the owner's rate, rounded up to 100 ل.س so the store
+ * never sells under the dollar price. Null: neither price, or no rate to convert with.
+ */
+export function shopSypPrice(prices: Prices, sypRate: string | null | undefined): bigint | null {
+  if (prices.retailSyp) return prices.retailSyp.amount;
+  if (!prices.retailUsd || !sypRate) return null;
+  // cents × (pounds per dollar) = pound minor units (both currencies have 2 decimals).
+  const minor = prices.retailUsd.amount * rateToMicros(sypRate);
+  const step = SYP_ROUNDING * 1_000_000n;
+  return ((minor + step - 1n) / step) * SYP_ROUNDING;
+}
 
 /** One sub-category a split fills: one value of the option type it turns into categories. */
 export interface SplitPart {

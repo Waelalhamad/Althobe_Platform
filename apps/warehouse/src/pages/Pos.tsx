@@ -24,12 +24,15 @@ import {
   isMemberCode,
   toMinorUnits,
   toSypMinor,
+  toUsdCents,
+  fromUsdCents,
 } from '../format';
 import { PAGES } from '../help';
 import {
   dropKept,
   isNetworkError,
   keepSale,
+  keptPrice,
   markOffline,
   nextOfflineNo,
   offlineLookup,
@@ -200,12 +203,6 @@ interface CartLine {
   quantity: number;
 }
 
-/** Banknotes a customer hands over, one tap each (whole units). */
-const NOTES: Record<Exclude<DrawerCurrency, 'SYP'>, number[]> = {
-  USD: [1, 5, 10, 20, 50, 100],
-  TRY: [5, 10, 20, 50, 100, 200],
-};
-
 /** Round amounts just above `total` (SYP minor units): what a customer usually hands over. */
 function roundUps(total: bigint): bigint[] {
   const out = new Set<bigint>();
@@ -266,6 +263,7 @@ function Register({
   const [member, setMember] = useState<Member | null>(null);
   const [spendOn, setSpendOn] = useState(false);
   const [choosingMember, setChoosingMember] = useState(false);
+  const [calculating, setCalculating] = useState(false);
   const { data: loyalty } = useQuery(loyaltySettingsQuery);
   const manager = can(user, 'retail.manage');
 
@@ -518,7 +516,8 @@ function Register({
         e.preventDefault();
         payExactSyp();
       } else if (e.key === 'Escape') {
-        if (choosingMember) setChoosingMember(false);
+        if (calculating) setCalculating(false);
+        else if (choosingMember) setChoosingMember(false);
         else if (searching) setSearching(false);
         else if (stage === 'pay') setStage('cart');
         focusScan();
@@ -563,6 +562,9 @@ function Register({
             {store.nameAr} · وردية {openedBy}
           </span>
           <div className="ms-auto flex flex-wrap gap-2">
+            <Button variant="ghost" onClick={() => setCalculating(true)}>
+              🧮 حاسبة $ ↔ ل.س
+            </Button>
             {lastSaleId && (
               <Link
                 to="/pos/receipts/$saleId"
@@ -703,6 +705,16 @@ function Register({
         )}
       </div>
 
+      {calculating && (
+        <Calculator
+          rate={rates.SYP ?? null}
+          onClose={() => {
+            setCalculating(false);
+            focusScan();
+          }}
+        />
+      )}
+
       {choosingMember && (
         <MemberPanel
           onPick={(m) => {
@@ -773,6 +785,68 @@ function Register({
         </button>
       )}
     </>
+  );
+}
+
+/**
+ * ADR-027: حاسبة — dollars to pounds and back at the owner's rate, for a customer who asks. Type in
+ * either box; the other follows. The till charges in pounds only.
+ */
+function Calculator({ rate, onClose }: { rate: string | null; onClose: () => void }) {
+  const [usd, setUsd] = useState('');
+  const [syp, setSyp] = useState('');
+  const fromUsd = (text: string) => {
+    setUsd(text);
+    const cents = toMinorUnits(text, 'USD');
+    setSyp(cents && rate ? fromMinorUnits(fromUsdCents(cents, 'SYP', rate), 'SYP') : '');
+  };
+  const fromSyp = (text: string) => {
+    setSyp(text);
+    const minor = toMinorUnits(text, 'SYP');
+    setUsd(minor && rate ? fromMinorUnits(toUsdCents(minor, 'SYP', rate), 'USD') : '');
+  };
+  return (
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-ink/40 p-4 print:hidden">
+      <Card className="mt-16 flex w-full max-w-lg flex-col gap-4">
+        <div className="flex items-center gap-2">
+          <h2 className="text-xl font-bold">🧮 حاسبة الدولار والليرة</h2>
+          <Button variant="ghost" className="ms-auto" onClick={onClose}>
+            إغلاق <Kbd>Esc</Kbd>
+          </Button>
+        </div>
+        {rate ? (
+          <p className="text-ink-muted">
+            سعر الصرف: 1 $ = {formatMoney(fromUsdCents('100', 'SYP', rate), 'SYP')}
+          </p>
+        ) : (
+          <Alert>ما في سعر صرف لليرة — المالك بيحطه من الإعدادات</Alert>
+        )}
+        <Field label="دولار ($)">
+          <Input
+            autoFocus
+            dir="ltr"
+            inputMode="decimal"
+            value={usd}
+            placeholder="0"
+            onChange={(e) => fromUsd(e.target.value)}
+            className="min-h-14 text-2xl"
+          />
+        </Field>
+        <Field label="ليرة سورية (ل.س)">
+          <Input
+            dir="ltr"
+            inputMode="decimal"
+            value={syp}
+            placeholder="0"
+            onChange={(e) => fromSyp(e.target.value)}
+            className="min-h-14 text-2xl"
+          />
+        </Field>
+        <p className="text-sm text-ink-muted">
+          هاد التحويل الدقيق. سعر القطعة بالمحل بيتدوّر لفوق لأقرب 100 ل.س.
+        </p>
+      </Card>
+    </div>
   );
 }
 
@@ -962,7 +1036,7 @@ function PayStage({
   onExact: () => void;
   onDone: () => void;
 }) {
-  const [currency, setCurrency] = useState<DrawerCurrency>('SYP');
+  const currency: DrawerCurrency = 'SYP';
   const [typed, setTyped] = useState('');
   const [choosing, setChoosing] = useState(false);
   const owed = remaining ?? 0n;
@@ -980,6 +1054,11 @@ function PayStage({
           <div className="text-xl">
             المطلوب{' '}
             <span className="tabular font-bold">{formatMoney(total.toString(), 'SYP')}</span>
+            {rates.SYP && (
+              <span className="ms-2 text-base text-ink-muted">
+                (≈ {formatMoney(toUsdCents(total.toString(), 'SYP', rates.SYP), 'USD')})
+              </span>
+            )}
           </div>
         </div>
 
@@ -1003,44 +1082,9 @@ function PayStage({
           </div>
         </Card>
 
-        {(['USD', 'TRY'] as const).map((c) =>
-          rates[c] ? (
-            <Card key={c}>
-              <div className="mb-2 font-bold">
-                {CURRENCY_NAME[c]} — كل كبسة ورقة{' '}
-                <span className="text-sm font-normal text-ink-muted">
-                  (1 {CURRENCY_SYMBOL[c]} ={' '}
-                  {formatMoney((toSypMinor(100n, c, rates) ?? 0n).toString(), 'SYP')})
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-                {NOTES[c].map((n) => (
-                  <QuickButton key={n} onClick={() => add(c, BigInt(n) * 100n)}>
-                    {n} {CURRENCY_SYMBOL[c]}
-                  </QuickButton>
-                ))}
-              </div>
-            </Card>
-          ) : null,
-        )}
-
+        {/* ADR-027: the store is paid in Syrian pounds only; the dollar is for reference. */}
         <Card>
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <span className="font-bold">مبلغ تاني:</span>
-            {DRAWER.filter((c) => c === 'SYP' || rates[c]).map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => {
-                  setCurrency(c);
-                  setTyped('');
-                }}
-                className={`min-h-12 rounded-full border px-4 font-bold ${currency === c ? 'border-brand bg-brand text-white' : 'border-stone bg-white'}`}
-              >
-                {CURRENCY_NAME[c]}
-              </button>
-            ))}
-          </div>
+          <div className="mb-2 font-bold">مبلغ تاني بالليرة:</div>
           <div
             className="tabular mb-2 min-h-14 rounded-lg border-2 border-stone bg-white px-4 py-2 text-end text-3xl font-bold"
             dir="ltr"
@@ -1374,6 +1418,9 @@ function SearchPanel({
     enabled: term.length >= 2,
   });
   const shown = results.filter((v) => v.isActive).slice(0, 24);
+  // ADR-027: the price the till charges (the dollar price in pounds) comes from the server, kept
+  // with the store's pieces; a piece not in the store is left to the scan to price.
+  const priceOf = (v: (typeof results)[number]) => keptPrice(v.id);
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-surface p-4 print:hidden">
       <div className="mb-3 flex gap-2">
@@ -1400,7 +1447,7 @@ function SearchPanel({
             type="button"
             onClick={() => onPick(v.barcode)}
             // Without a price it cannot be sold: shown, so the cashier knows why, but not picked.
-            disabled={!v.prices.retailSyp}
+            disabled={priceOf(v) === null}
             className="flex items-center gap-3 rounded-xl border-2 border-stone bg-white p-3 text-start hover:border-brand disabled:opacity-50"
           >
             <PhotoThumb id={v.photoId} size={64} />
@@ -1413,7 +1460,11 @@ function SearchPanel({
                 </div>
               )}
               <div className="tabular font-bold">
-                {v.prices.retailSyp ? formatMoney(v.prices.retailSyp.amount, 'SYP') : 'بدون سعر'}
+                {priceOf(v)
+                  ? formatMoney(priceOf(v)!, 'SYP')
+                  : priceOf(v) === null
+                    ? 'بدون سعر'
+                    : 'مو بالمحل'}
               </div>
             </div>
           </button>

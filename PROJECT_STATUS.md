@@ -52,6 +52,11 @@ deployed.
   membership points online; returns; electronic payment; releasing unconfirmed orders
   automatically (staff cancel them).
 
+**Retail price in dollars (2026-12-21, ADR-027):** each product's retail price in Syria is set in
+dollars («المفرق — سوريا ($)»); the till and the online store charge it in pounds at the owner's
+rate, rounded up to 100 ل.س (a pound price typed by hand still wins). The till takes Syrian pounds
+only, shows the total's dollars, and has «🧮 حاسبة» ($ ↔ ل.س).
+
 **The till without internet (2026-12-21, ADR-026):** the store's till opens and sells through an
 outage. It keeps the store's pieces, prices and rates on the computer; a sale with no internet is
 kept there, printed with a temporary number «م-1», and sent by itself when the internet is back
