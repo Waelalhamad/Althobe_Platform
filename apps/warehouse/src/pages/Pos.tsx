@@ -30,6 +30,7 @@ import {
   dropKept,
   isNetworkError,
   keepSale,
+  markOffline,
   nextOfflineNo,
   offlineLookup,
   offlineSearch,
@@ -278,6 +279,7 @@ function Register({
     mutationFn: async (barcode: string) =>
       api.posLookup(barcode, store.id).catch(async (error: unknown) => {
         if (!isNetworkError(error)) throw error;
+        markOffline();
         return offlineLookup(store.id, barcode);
       }),
     onSuccess: (found) => {
@@ -452,6 +454,7 @@ function Register({
         return await api.sell(input, key);
       } catch (error) {
         if (!isNetworkError(error)) throw error;
+        markOffline();
         // No internet: the customer is paying now. The sale is kept here and sent when the
         // server answers; members and sales on account need the server, so cash only.
         if (input.account || input.member) {
@@ -1365,6 +1368,7 @@ function SearchPanel({
     queryFn: async () =>
       api.variants({ q: term }).catch(async (error: unknown) => {
         if (!isNetworkError(error)) throw error;
+        markOffline();
         return offlineSearch(locationId, term);
       }),
     enabled: term.length >= 2,

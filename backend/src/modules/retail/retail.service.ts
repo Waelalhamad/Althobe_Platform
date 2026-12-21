@@ -441,7 +441,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
 
     /**
      * ADR-026: what the till keeps on itself to sell without internet: every piece free at the
-     * store with a retail price (its barcodes, name, price, how many), and today's rates.
+     * store (its barcodes, name, price, how many), and today's rates. One without a price is kept
+     * too, so offline the till says what it says online: «ما إلها سعر».
      */
     async offlinePack(locationId: string, ctx: ActorContext) {
       assertPermission(ctx, PERMISSIONS.retail.sell);
@@ -449,7 +450,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       const free = await deps.inventory.freeAt(db, store);
       const ids = [...free.keys()];
       const variants = (await deps.catalogue.variantsByIds(db, ids)).filter(
-        (v) => v.isActive && v.product.isActive && v.prices.retailSyp,
+        (v) => v.isActive && v.product.isActive,
       );
       const codes = new Map<string, string[]>();
       for (const b of await deps.catalogue.externalBarcodes(
@@ -471,7 +472,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           productId: v.product.id,
           productName: v.product.nameAr,
           photoId: v.photoId,
-          price: v.prices.retailSyp!.amount,
+          price: v.prices.retailSyp?.amount ?? null,
           available: free.get(v.id)!,
         })),
       };

@@ -519,8 +519,8 @@ export interface OfflinePack {
     productId: string;
     productName: string;
     photoId: string | null;
-    /** SYP minor units. */
-    price: string;
+    /** SYP minor units; null: no retail price yet (offline the till says so, as online). */
+    price: string | null;
     available: number;
   }[];
 }

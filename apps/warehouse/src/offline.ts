@@ -112,6 +112,11 @@ function setReachable(reachable: boolean) {
   if (state.reachable !== reachable) update({ reachable });
 }
 
+/** A request just got no answer: the till shows it is offline straight away. */
+export function markOffline() {
+  setReachable(false);
+}
+
 export function useTill(): TillState {
   return useSyncExternalStore(
     (l) => {
@@ -184,7 +189,9 @@ function asVariant(v: PackVariant): Variant {
     options: [],
     title: v.title,
     size: v.size,
-    prices: { retailSyp: { amount: v.price, currency: 'SYP' } } as Variant['prices'],
+    prices: {
+      retailSyp: v.price === null ? null : { amount: v.price, currency: 'SYP' },
+    } as Variant['prices'],
     ownPrices: {} as Variant['ownPrices'],
     photoId: v.photoId,
     product: {
@@ -311,6 +318,8 @@ export function startTill(locationId: string): () => void {
   // `online` is not always fired (the Wi-Fi is up but the line is not): try every 20 s anyway.
   const send = setInterval(() => {
     if (state.outbox.some((s) => !s.error)) void syncOutbox();
+    // Offline: ask again, so «ما في نت» goes as soon as the line is back.
+    else if (!state.reachable) void refreshPack(locationId);
   }, 20_000);
   const fresh = setInterval(() => void refreshPack(locationId), 5 * 60_000);
   return () => {

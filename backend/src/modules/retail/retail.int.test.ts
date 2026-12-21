@@ -299,11 +299,26 @@ describe('selling without internet (ADR-026)', () => {
   });
 
   it('gives the till what the store holds, with prices and rates; a non-cashier gets nothing', async () => {
+    // Y reaches the store without a price: kept too, so offline the till says it has none.
+    await stock(t.services, w, w.y, w.wh1, 1, USD(10));
+    await t.services.inventory.transferStock(
+      { variantId: w.y.id, fromLocationId: w.wh1.id, toLocationId: w.store.id, quantity: 1 },
+      write(w.owner),
+    );
     const pack = await pos.offlinePack(w.store.id, cashier());
     expect(pack.rates).toMatchObject({ SYP: '122', TRY: '41' });
-    expect(pack.variants).toMatchObject([
-      { id: w.x.id, barcode: w.x.barcode, price: 122_000n, available: 3 },
-    ]);
+    expect(pack.variants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: w.x.id,
+          barcode: w.x.barcode,
+          price: 122_000n,
+          available: 3,
+        }),
+        expect.objectContaining({ id: w.y.id, price: null, available: 1 }),
+      ]),
+    );
+    expect(pack.variants).toHaveLength(2);
     await expect(pos.offlinePack(w.store.id, actorWith(w.owner, []))).rejects.toMatchObject({
       code: 'PERMISSION_DENIED',
     });
