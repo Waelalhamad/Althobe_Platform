@@ -32,6 +32,7 @@ import {
 } from '../label-sheets';
 import { agentErrorText } from '../print-agent';
 import { markLabelsPrinted } from '../setup';
+import { bySize } from '../stock-filters';
 import { categoryPath, categoryTree } from './Categories';
 
 const route = getRouteApi('/app/labels');
@@ -57,10 +58,15 @@ export function LabelsPage() {
     ),
   });
   const order = new Map(chosen.map((p, i) => [p.id, i]));
-  const variants = variantQueries
+  const allSizes = variantQueries
     .flatMap((q) => q.data ?? [])
     .filter((v) => selected.has(v.product.id))
     .sort((a, b) => (order.get(a.product.id) ?? 0) - (order.get(b.product.id) ?? 0));
+  // Only the labels of one size, when chosen.
+  const [sizeFilter, setSizeFilter] = useState('');
+  const sizes = [...new Set(allSizes.flatMap((v) => v.size ?? []))].sort(bySize);
+  const size = sizes.includes(sizeFilter) ? sizeFilter : '';
+  const variants = size ? allSizes.filter((v) => v.size === size) : allSizes;
   const loadingVariants = variantQueries.some((q) => q.isLoading);
   const select = (ids: string[]) =>
     void navigate({
@@ -314,6 +320,20 @@ export function LabelsPage() {
         {variants.length > 0 && (
           <Card className="mt-4 overflow-x-auto p-0">
             <div className="flex flex-wrap items-end gap-2 p-3">
+              {sizes.length > 1 && (
+                <div className="w-36">
+                  <Field label="القياس">
+                    <Select value={size} onChange={(e) => setSizeFilter(e.target.value)}>
+                      <option value="">الكل</option>
+                      {sizes.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+              )}
               <div className="w-28">
                 <Field label="نسخ لكل مقاس">
                   <Input
@@ -330,7 +350,10 @@ export function LabelsPage() {
                 variant="secondary"
                 onClick={() => {
                   const n = Math.max(0, Math.min(500, Number(allCopies) || 0));
-                  setCopies(Object.fromEntries(variants.map((v) => [v.id, n])));
+                  setCopies((c) => ({
+                    ...c,
+                    ...Object.fromEntries(variants.map((v) => [v.id, n])),
+                  }));
                 }}
               >
                 تطبيق على الكل

@@ -263,7 +263,7 @@ export function PricingPage() {
             </Button>
           </div>
           {canPrice && target.length > 0 && (
-            <BulkPrice groups={target} showCost={showCost} onDone={refresh} />
+            <BulkPrice groups={target} size={filters.size} showCost={showCost} onDone={refresh} />
           )}
         </Card>
 
@@ -286,6 +286,7 @@ export function PricingPage() {
                 <Fragment key={g.id}>
                   <ProductRow
                     group={g}
+                    size={filters.size}
                     rate={shop?.rate ?? null}
                     showCost={showCost}
                     canPrice={canPrice}
@@ -439,6 +440,19 @@ function ShopRateCard({ locationId, canSet }: { locationId: string; canSet: bool
 /** A dollar price replaces any pound price typed by hand, which would otherwise win (ADR-027). */
 const inDollars = (cents: string | null): PriceChanges => ({ retailUsd: cents, retailSyp: null });
 
+/**
+ * The products' dollar price; or, with one size filtered to, that size's own, leaving the others:
+ * what is on the screen is what is priced.
+ */
+async function setDollars(groups: Group[], size: string, cents: string | null) {
+  if (size) {
+    const variantIds = groups.flatMap((g) => g.rows).map((r) => r.variant.id);
+    await api.setPrices({ variantIds, ...inDollars(cents) });
+  } else {
+    await api.setProductPrices({ productIds: groups.map((g) => g.id), ...inDollars(cents) });
+  }
+}
+
 /** Average cost of a product's pieces at the store, USD cents. */
 function costOf(rows: PricingRow[]): bigint | null {
   let value = 0n;
@@ -454,10 +468,12 @@ function costOf(rows: PricingRow[]): bigint | null {
 /** One dollar price for many products, or each its cost and a percentage. */
 function BulkPrice({
   groups,
+  size,
   showCost,
   onDone,
 }: {
   groups: Group[];
+  size: string;
   showCost: boolean;
   onDone: () => Promise<void>;
 }) {
@@ -474,10 +490,10 @@ function BulkPrice({
   const save = useMutation({
     mutationFn: async () => {
       if (mode === 'fixed') {
-        await api.setProductPrices({ productIds: groups.map((g) => g.id), ...inDollars(cents) });
+        await setDollars(groups, size, cents);
         return { done: groups.length, skipped: 0 };
       }
-      const byPrice = new Map<string, string[]>();
+      const byPrice = new Map<string, Group[]>();
       let skipped = 0;
       for (const g of groups) {
         const cost = costOf(g.rows);
@@ -486,11 +502,9 @@ function BulkPrice({
           continue;
         }
         const price = ((cost * BigInt(100 + percent) + 99n) / 100n).toString();
-        byPrice.set(price, [...(byPrice.get(price) ?? []), g.id]);
+        byPrice.set(price, [...(byPrice.get(price) ?? []), g]);
       }
-      for (const [price, productIds] of byPrice) {
-        await api.setProductPrices({ productIds, ...inDollars(price) });
-      }
+      for (const [price, some] of byPrice) await setDollars(some, size, price);
       return { done: groups.length - skipped, skipped };
     },
     onSuccess: ({ done, skipped }) => {
@@ -536,7 +550,11 @@ function BulkPrice({
         disabled={!valid || save.isPending}
         onConfirm={() => save.mutate()}
       >
-        {save.isPending ? 'عم يحفظ…' : `سعّر ${groups.length} منتج`}
+        {save.isPending
+          ? 'عم يحفظ…'
+          : size
+            ? `سعّر مقاس ${size} بس (${groups.length} منتج)`
+            : `سعّر ${groups.length} منتج`}
       </ConfirmButton>
       {save.error && <Alert>{errorText(save.error)}</Alert>}
     </div>
@@ -558,6 +576,7 @@ function range(amounts: (string | null)[]): string {
 
 function ProductRow({
   group,
+  size,
   rate,
   showCost,
   canPrice,
@@ -568,6 +587,8 @@ function ProductRow({
   onSaved,
 }: {
   group: Group;
+  /** The size filtered to: the price typed here is then that size's alone. */
+  size: string;
   rate: string | null;
   showCost: boolean;
   canPrice: boolean;
@@ -580,7 +601,9 @@ function ProductRow({
   const { rows } = group;
   const v = rows[0]!.variant;
   // The product's own price shows on a size that has none of its own.
-  const shared = rows.find((r) => !r.variant.ownPrices.retailUsd)?.variant.prices.retailUsd;
+  const shared = size
+    ? v.prices.retailUsd
+    : rows.find((r) => !r.variant.ownPrices.retailUsd)?.variant.prices.retailUsd;
   const own = rows.filter(
     (r) => r.variant.ownPrices.retailUsd || r.variant.ownPrices.retailSyp,
   ).length;
@@ -626,11 +649,12 @@ function ProductRow({
           editable={canPrice}
           muted={!shared}
           onSave={async (amount) => {
-            await api.setProductPrices({ productIds: [group.id], ...inDollars(amount) });
+            await setDollars([group], size, amount);
             await onSaved();
           }}
         />
-        {own > 0 && <div className="text-xs text-ink-muted">{own} مقاس سعره لحاله</div>}
+        {size && <div className="text-xs text-ink-muted">لمقاس {size} بس</div>}
+        {!size && own > 0 && <div className="text-xs text-ink-muted">{own} مقاس سعره لحاله</div>}
       </td>
       <td className="tabular p-3 font-bold">
         {range(rows.map((r) => r.price))}

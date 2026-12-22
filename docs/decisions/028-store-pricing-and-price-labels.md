@@ -21,6 +21,8 @@ label with the dimensions of the barcode label**, in Syrian pounds. Prices are s
   percentage). Products costing exactly 1 $ are skipped by the percentage: receipts use that while
   the cost is unknown. A dollar price set here clears a pound price typed by hand. A price under
   cost is flagged.
+- **Filtered to one size, prices are that size's alone** (its own price; the product's other sizes
+  keep theirs): what is on the screen is what is priced.
 - **The price label** has the name, design, size and the price, large; no barcode. It uses the roll
   and size chosen on «الملصقات» and the same printer (`label-sheets.tsx`). The barcode label is
   unchanged and still carries no price.
