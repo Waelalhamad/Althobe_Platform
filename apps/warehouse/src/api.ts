@@ -1318,6 +1318,17 @@ export const api = {
   place: async (input: { locationId: string; productIds: string[]; shelfId: string | null }) =>
     request<Placement[]>('PUT', '/inventory/placements', input),
 
+  /** The last confirmed receipts, newest first: which one to print labels for. */
+  recentReceipts: async () =>
+    get<
+      {
+        id: string;
+        locationId: string;
+        committedAt: string;
+        pieces: number;
+        products: string[];
+      }[]
+    >('/scan-sessions/receipts'),
   openSessions: async () => get<(ScanSessionHeader & { lineCount: number })[]>('/scan-sessions'),
   openSession: async (input: {
     kind: SessionKind;

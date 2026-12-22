@@ -577,6 +577,33 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
       }));
     },
 
+    /** The last confirmed receipts, to print their labels: how many pieces, and of what. */
+    async listRecentReceipts(ctx: ActorContext) {
+      assertPermission(ctx, PERMISSIONS.inventory.view);
+      const mine = await deps.locations.branchLocationIds(db, ctx);
+      const rows = await db.scanSession.findMany({
+        where: {
+          kind: 'RECEIVE',
+          status: 'COMMITTED',
+          ...(mine ? { locationId: { in: mine } } : {}),
+        },
+        orderBy: { committedAt: 'desc' },
+        take: 40,
+        include: { lines: { select: { quantity: true, variantId: true } } },
+      });
+      const ids = [...new Set(rows.flatMap((s) => s.lines.map((l) => l.variantId)))];
+      const nameOf = new Map(
+        (await deps.catalogue.variantsByIds(db, ids)).map((v) => [v.id, v.product.nameAr]),
+      );
+      return rows.map((s) => ({
+        id: s.id,
+        locationId: s.locationId,
+        committedAt: s.committedAt,
+        pieces: s.lines.reduce((sum, l) => sum + l.quantity, 0),
+        products: [...new Set(s.lines.flatMap((l) => nameOf.get(l.variantId) ?? []))],
+      }));
+    },
+
     async getSession(input: SessionRef, ctx: ActorContext): Promise<ScanSessionView> {
       assertPermission(ctx, PERMISSIONS.inventory.view);
       const data = parse(sessionRefSchema, input);

@@ -665,6 +665,11 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await s.scanSessions.openSession(request.body as never, actorOf(request)),
     }));
 
+    // The last confirmed receipts: which one to print labels for.
+    priv.get('/scan-sessions/receipts', async (request) => ({
+      data: await s.scanSessions.listRecentReceipts(actorOf(request)),
+    }));
+
     priv.get('/scan-sessions/:id', async (request: Params<{ id: string }>) => ({
       data: await s.scanSessions.getSession({ sessionId: request.params.id }, actorOf(request)),
     }));

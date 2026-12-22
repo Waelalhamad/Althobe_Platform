@@ -2,7 +2,7 @@ import {
   Alert,
   Button,
   Card,
-  Code,
+  Chip,
   EmptyState,
   Field,
   Input,
@@ -11,12 +11,22 @@ import {
   Select,
 } from '@althobe/ui/components';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
+import { getRouteApi, Link } from '@tanstack/react-router';
 import { toSVG } from 'bwip-js/browser';
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { Variant } from '../api';
+import { api, type Variant } from '../api';
+import { normalizeDigits } from '../format';
 import { PAGES } from '../help';
-import { categoriesQuery, productsQuery, variantsQuery } from '../queries';
+import {
+  balancesQuery,
+  can,
+  categoriesQuery,
+  meQuery,
+  myLocationsQuery,
+  productsQuery,
+  sessionQuery,
+  variantsQuery,
+} from '../queries';
 import {
   labelSizeOf,
   LabelSheets,
@@ -32,7 +42,7 @@ import {
 } from '../label-sheets';
 import { agentErrorText } from '../print-agent';
 import { markLabelsPrinted } from '../setup';
-import { bySize } from '../stock-filters';
+import { bySize, useVariantFilters } from '../stock-filters';
 import { categoryPath, categoryTree } from './Categories';
 
 const route = getRouteApi('/app/labels');
@@ -42,68 +52,132 @@ const route = getRouteApi('/app/labels');
 // sticker sheets (3 × 8 = 24 labels of 70 × 37 mm). The price is never on this label: it has its own
 // (pages/Pricing.tsx, ADR-028), of the same size.
 
+/** Where the pieces to label are: a receipt, what a location holds, or products not in yet. */
+type Source = 'receipt' | 'catalogue' | `at:${string}`;
+
+/** A size to label, and how many labels it gets unless another number is typed. */
+interface Row {
+  variant: Variant;
+  copies: number;
+}
+
+/** Labels per print job, so a big run shows its progress and loses little if the printer stops. */
+const JOB = 200;
+
+const day = new Intl.DateTimeFormat('ar-SY-u-nu-latn', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'Asia/Damascus',
+});
+
 export function LabelsPage() {
-  const { categoryId, productIds } = route.useSearch();
-  const navigate = useNavigate();
+  const search = route.useSearch();
+  const { data: user } = useQuery(meQuery);
+  const { data: myLocations = [] } = useQuery(myLocationsQuery);
+  const locations = myLocations.filter((l) => l.kind !== 'TRANSIT' && l.isActive);
+  const home = locations.find((l) => l.kind === 'STORE') ?? locations[0];
+  const seesStock = can(user, 'inventory.view');
+
+  const linked = search.sessionId
+    ? 'receipt'
+    : search.categoryId || search.productIds
+      ? 'catalogue'
+      : null;
+  const [chosenSource, setSource] = useState<Source | null>(linked);
+  const source: Source =
+    chosenSource ?? (seesStock && home ? (`at:${home.id}` as const) : 'catalogue');
+  const locationId = source.startsWith('at:') ? source.slice(3) : '';
+
+  // ── What each source holds ─────────────────────────────────────────────────────────────────
+  const { data: receipts = [] } = useQuery({
+    queryKey: ['receipts', 'recent'],
+    queryFn: api.recentReceipts,
+    enabled: source === 'receipt',
+  });
+  const [pickedReceipt, setPickedReceipt] = useState(search.sessionId ?? '');
+  const receiptId = pickedReceipt || receipts[0]?.id || '';
+  const receipt = useQuery({
+    ...sessionQuery(receiptId),
+    enabled: source === 'receipt' && Boolean(receiptId),
+  });
+  const stock = useQuery({ ...balancesQuery(locationId), enabled: Boolean(locationId) });
   const { data: categories = [] } = useQuery(categoriesQuery);
   const { data: allProducts = [] } = useQuery(productsQuery());
-  const products = allProducts.filter((p) => p.category.id === categoryId);
-  // The chosen products, from any categories; none chosen = every product of the category.
-  const selected = new Set(productIds ? productIds.split(',') : products.map((p) => p.id));
-  const chosen = allProducts.filter((p) => selected.has(p.id));
-  // Sizes load per category (one request each), then keep only the chosen products'.
-  const variantQueries = useQueries({
-    queries: [...new Set(chosen.map((p) => p.category.id))].map((id) =>
-      variantsQuery({ categoryId: id }),
-    ),
-  });
-  const order = new Map(chosen.map((p, i) => [p.id, i]));
-  const allSizes = variantQueries
-    .flatMap((q) => q.data ?? [])
-    .filter((v) => selected.has(v.product.id))
-    .sort((a, b) => (order.get(a.product.id) ?? 0) - (order.get(b.product.id) ?? 0));
-  // Only the labels of one size, when chosen.
-  const [sizeFilter, setSizeFilter] = useState('');
-  const sizes = [...new Set(allSizes.flatMap((v) => v.size ?? []))].sort(bySize);
-  const size = sizes.includes(sizeFilter) ? sizeFilter : '';
-  const variants = size ? allSizes.filter((v) => v.size === size) : allSizes;
-  const loadingVariants = variantQueries.some((q) => q.isLoading);
-  const select = (ids: string[]) =>
-    void navigate({
-      to: '/labels',
-      search: { categoryId, productIds: ids.length ? ids.join(',') : undefined },
-      replace: true,
-    });
-  const toggle = (id: string) =>
-    select(selected.has(id) ? [...selected].filter((x) => x !== id) : [...selected, id]);
-  const [allCopies, setAllCopies] = useState('1');
-  const [copies, setCopies] = useState<Record<string, number>>({});
-  const [settings, setSettings] = useState<Settings>(loadSettings);
-  const [customW, setCustomW] = useState(String(settings.thermal.w));
-  const [customH, setCustomH] = useState(String(settings.thermal.h));
-
-  useEffect(() => saveSettings(settings), [settings]);
-  const update = (patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch }));
-
-  const isPreset = THERMAL_PRESETS.some((p) => sizeKey(p) === sizeKey(settings.thermal));
-  const labelSize = labelSizeOf(settings);
-
-  const labels = useMemo(
-    () => variants.flatMap((v) => Array.from({ length: copies[v.id] ?? 1 }, () => v)),
-    [variants, copies],
+  const [categoryId, setCategoryId] = useState(search.categoryId ?? '');
+  // Ticked products stay ticked while others are looked for; none ticked = all that is shown.
+  const [ticked, setTicked] = useState(
+    () => new Set(search.productIds ? search.productIds.split(',') : []),
   );
-  const [printing, setPrinting] = useState(false);
-  const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const needed = [
+    ...new Set([
+      ...(categoryId ? [categoryId] : []),
+      ...allProducts.filter((p) => ticked.has(p.id)).map((p) => p.category.id),
+    ]),
+  ];
+  const catalogue = useQueries({
+    queries: (source === 'catalogue' ? needed : []).map((id) => variantsQuery({ categoryId: id })),
+  });
 
-  const applyCustom = () => {
-    const w = Number(customW);
-    const h = Number(customH);
-    if (validMm(w) && validMm(h)) update({ thermal: { w, h } });
+  const rows: Row[] =
+    source === 'receipt'
+      ? (receipt.data?.received ?? [])
+          .filter((r) => r.quantity > 0)
+          .map((r) => ({ variant: r.variant, copies: r.quantity }))
+      : source === 'catalogue'
+        ? catalogue
+            .flatMap((q) => q.data ?? [])
+            .filter((v) => v.isActive)
+            .map((variant) => ({ variant, copies: 1 }))
+        : (stock.data ?? [])
+            .filter((r) => r.balance.quantity > 0)
+            .map((r) => ({ variant: r.variant, copies: r.balance.quantity }));
+  const loading = receipt.isLoading || stock.isLoading || catalogue.some((q) => q.isLoading);
+
+  // ── Narrowing it ───────────────────────────────────────────────────────────────────────────
+  const inCategory = new Set(
+    allProducts.filter((p) => p.category.id === categoryId).map((p) => p.id),
+  );
+  const here =
+    source === 'catalogue' && categoryId
+      ? rows.filter((r) => inCategory.has(r.variant.product.id))
+      : rows;
+  const filters = useVariantFilters(here.map((r) => r.variant));
+  // A whole warehouse is never what is meant: something is chosen first. A receipt is a choice.
+  const chosen = source === 'receipt' || source === 'catalogue' || filters.filtering;
+  const visible = chosen ? here.filter((r) => filters.matches(r.variant)) : [];
+  const target = ticked.size
+    ? rows.filter(
+        (r) =>
+          ticked.has(r.variant.product.id) && (!filters.size || r.variant.size === filters.size),
+      )
+    : visible;
+  const products = new Map<string, Row[]>();
+  for (const r of visible) {
+    const id = r.variant.product.id;
+    products.set(id, [...(products.get(id) ?? []), r]);
+  }
+
+  const [copies, setCopies] = useState<Record<string, number>>({});
+  const copiesOf = (r: Row) => copies[r.variant.id] ?? r.copies;
+  const [allCopies, setAllCopies] = useState('');
+  const changeSource = (next: Source) => {
+    setSource(next);
+    setTicked(new Set());
+    setCopies({});
+    filters.clear();
   };
 
+  // ── Paper and printing ─────────────────────────────────────────────────────────────────────
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+  useEffect(() => saveSettings(settings), [settings]);
+  const labelSize = labelSizeOf(settings);
+  const labels = target.flatMap((r) => Array.from({ length: copiesOf(r) }, () => r.variant));
+  const [printing, setPrinting] = useState<string | null>(null);
+  const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
   /**
-   * Thermal labels go to the XP-365B through the print agent, each drawn once at 203 dpi however
-   * many copies; A4 sheets, or a PC without the agent, use the browser's print.
+   * Thermal labels go to the XP-365B through the print agent; A4 sheets, or a PC without the
+   * agent, use the browser's print.
    */
   const print = async () => {
     markLabelsPrinted();
@@ -112,19 +186,34 @@ export function LabelsPage() {
       window.print();
       return;
     }
-    setPrinting(true);
+    let sent = 0;
     try {
-      const done = await sendLabels(labels, labelSize, (v) => (
-        <Label variant={v} size={labelSize} border={settings.border} />
-      ));
-      if (done) setPrintMsg({ ok: true, text: `انبعت ${labels.length} ملصق للطابعة` });
-      else window.print();
+      while (sent < labels.length) {
+        setPrinting(`${sent} من ${labels.length}`);
+        const job = labels.slice(sent, sent + JOB);
+        const done = await sendLabels(job, labelSize, (v) => (
+          <Label variant={v} size={labelSize} border={settings.border} />
+        ));
+        if (!done) {
+          window.print();
+          return;
+        }
+        sent += job.length;
+      }
+      setPrintMsg({ ok: true, text: `انبعت ${sent} ملصق للطابعة` });
     } catch (e) {
-      setPrintMsg({ ok: false, text: agentErrorText(e) });
+      setPrintMsg({
+        ok: false,
+        text: `${agentErrorText(e)}${sent ? ` (انبعت ${sent} قبلها)` : ''}`,
+      });
     } finally {
-      setPrinting(false);
+      setPrinting(null);
     }
   };
+
+  const nameOf = (id: string) => locations.find((l) => l.id === id)?.nameAr ?? '';
+  const pieces = (product: string) =>
+    here.filter((r) => r.variant.product.nameAr === product).reduce((n, r) => n + r.copies, 0);
 
   return (
     <>
@@ -132,8 +221,12 @@ export function LabelsPage() {
         <PageTitle
           intro={PAGES.labels}
           actions={
-            <Button onClick={() => void print()} disabled={labels.length === 0 || printing}>
-              {printing ? 'عم يطبع…' : `طباعة ${labels.length} ملصق`}
+            <Button
+              size="lg"
+              onClick={() => void print()}
+              disabled={labels.length === 0 || printing !== null}
+            >
+              {printing ? `عم يطبع… ${printing}` : `اطبع ${labels.length} ملصق`}
             </Button>
           }
         >
@@ -145,29 +238,304 @@ export function LabelsPage() {
           </div>
         )}
 
-        <Card className="grid gap-3 md:grid-cols-2">
-          <Field label="التصنيف">
-            <Select
-              value={categoryId ?? ''}
-              onChange={(e) =>
-                void navigate({
-                  to: '/labels',
-                  search: {
-                    categoryId: e.target.value || undefined,
-                    // Products already chosen stay chosen; with none, the whole category is.
-                    productIds,
-                  },
-                })
-              }
-            >
-              <option value="">اختر تصنيفاً…</option>
-              {categoryTree(categories).map(({ category: c }) => (
-                <option key={c.id} value={c.id}>
-                  {categoryPath(categories, c.id)}
-                </option>
+        <Card className="flex flex-col gap-4">
+          <div>
+            <h2 className="mb-2 font-bold">1. وين القطع يلي بدها ملصقات؟</h2>
+            <div className="flex flex-wrap gap-2">
+              {seesStock && (
+                <>
+                  <Chip selected={source === 'receipt'} onClick={() => changeSource('receipt')}>
+                    📦 من استلام
+                  </Chip>
+                  {locations.map((l) => (
+                    <Chip
+                      key={l.id}
+                      selected={locationId === l.id}
+                      onClick={() => changeSource(`at:${l.id}`)}
+                    >
+                      الموجود ب{l.nameAr}
+                    </Chip>
+                  ))}
+                </>
+              )}
+              <Chip selected={source === 'catalogue'} onClick={() => changeSource('catalogue')}>
+                بضاعة جديدة لسا ما دخلت
+              </Chip>
+            </div>
+          </div>
+
+          <div>
+            <h2 className="mb-2 font-bold">
+              {source === 'receipt' ? '2. أي استلام؟' : '2. أي تصنيف؟'}
+            </h2>
+            {source === 'receipt' && (
+              <div className="mb-3 max-w-2xl">
+                <Select
+                  value={receiptId}
+                  onChange={(e) => {
+                    setPickedReceipt(e.target.value);
+                    setTicked(new Set());
+                    setCopies({});
+                    filters.clear();
+                  }}
+                  aria-label="أي استلام"
+                >
+                  {receipts.length === 0 && <option value="">ما في استلامات</option>}
+                  {receiptId && !receipts.some((r) => r.id === receiptId) && (
+                    <option value={receiptId}>الاستلام المختار</option>
+                  )}
+                  {receipts.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {day.format(new Date(r.committedAt))} · {nameOf(r.locationId)} · {r.pieces}{' '}
+                      قطعة · {r.products.slice(0, 3).join('، ')}
+                      {r.products.length > 3 ? '…' : ''}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+            {source === 'catalogue' ? (
+              <div className="flex flex-wrap gap-2">
+                {categoryTree(categories)
+                  .filter(({ category: c }) => c.isActive && c.productCount > 0)
+                  .map(({ category: c }) => (
+                    <Chip
+                      key={c.id}
+                      selected={categoryId === c.id}
+                      onClick={() => {
+                        setCategoryId(categoryId === c.id ? '' : c.id);
+                        filters.clear();
+                      }}
+                    >
+                      {categoryPath(categories, c.id)}
+                    </Chip>
+                  ))}
+              </div>
+            ) : (
+              filters.productChips(pieces)
+            )}
+          </div>
+
+          {here.length > 0 && (
+            <div className="grid gap-3 border-t border-stone/60 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+              {filters.optionFields}
+              {filters.searchField}
+            </div>
+          )}
+        </Card>
+
+        {products.size > 0 && (
+          <Card className="mt-4 overflow-x-auto p-0">
+            <div className="flex flex-wrap items-end gap-3 p-3">
+              <p className="pb-2 font-semibold">
+                {ticked.size
+                  ? `محدّد ${ticked.size} منتج · ${labels.length} ملصق`
+                  : `${products.size} منتج · ${labels.length} ملصق`}
+              </p>
+              {ticked.size > 0 && (
+                <Button variant="ghost" onClick={() => setTicked(new Set())}>
+                  شيل التحديد
+                </Button>
+              )}
+              <div className="ms-auto flex items-end gap-2">
+                <div className="w-32">
+                  <Field label="نسخ لكل مقاس">
+                    <Input
+                      type="number"
+                      min={0}
+                      max={500}
+                      dir="ltr"
+                      value={allCopies}
+                      placeholder={source === 'catalogue' ? '1' : 'قد الكمية'}
+                      onChange={(e) => {
+                        setAllCopies(e.target.value);
+                        const n = clampCopies(e.target.value);
+                        setCopies(
+                          e.target.value.trim()
+                            ? (c) => ({
+                                ...c,
+                                ...Object.fromEntries(target.map((r) => [r.variant.id, n])),
+                              })
+                            : {},
+                        );
+                      }}
+                    />
+                  </Field>
+                </div>
+              </div>
+            </div>
+            <table className="w-full">
+              <tbody>
+                {[...products].map(([id, own]) => (
+                  <ProductRow
+                    key={id}
+                    rows={own}
+                    ticked={ticked.has(id)}
+                    // Ticking some leaves the rest out: say so.
+                    dimmed={ticked.size > 0 && !ticked.has(id)}
+                    onTick={() =>
+                      setTicked((t) => {
+                        const next = new Set(t);
+                        if (!next.delete(id)) next.add(id);
+                        return next;
+                      })
+                    }
+                    copiesOf={copiesOf}
+                    onCopies={(variantId, n) => setCopies((c) => ({ ...c, [variantId]: n }))}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        )}
+
+        {products.size === 0 && (
+          <div className="mt-4">
+            {loading ? (
+              <p className="p-6 text-center text-ink-muted">جارٍ التحميل…</p>
+            ) : (
+              <EmptyState title={rows.length ? 'اختار تصنيف من فوق' : 'ما في قطع هون'}>
+                {source === 'catalogue'
+                  ? 'اكبس على التصنيف، وبيطلعوا منتجاته ومقاساتها.'
+                  : 'عدد الملصقات بيجي لحاله قد عدد القطع، وفيك تغيّره لأي مقاس.'}
+              </EmptyState>
+            )}
+          </div>
+        )}
+
+        {labels.length > 0 && (
+          <>
+            <h2 className="mb-2 mt-6 font-bold">
+              معاينة ({labelSize.w} × {labelSize.h} مم)
+            </h2>
+            <div className="flex flex-wrap gap-3">
+              {[...new Map(labels.map((v) => [v.id, v])).values()].slice(0, 4).map((v) => (
+                <div key={v.id} className="outline outline-1 outline-dashed outline-mauve">
+                  <Label variant={v} size={labelSize} border={false} />
+                </div>
               ))}
-            </Select>
-          </Field>
+            </div>
+          </>
+        )}
+        <PaperSettings settings={settings} onChange={setSettings} />
+        {source === 'catalogue' && labels.length > 0 && (
+          <NextStep
+            action={
+              <Link
+                to="/stock"
+                className="rounded-lg bg-brand px-4 py-2 font-semibold text-white hover:bg-brand-dark"
+              >
+                عمل المخزون ←
+              </Link>
+            }
+          >
+            بعد لصق الملصقات، أدخل القطع للمخزون بالمسح: «جرد افتتاحي» أول مرة، أو «استلام» للبضاعة
+            الجديدة — من الرئيسية.
+          </NextStep>
+        )}
+      </div>
+
+      <LabelSheets
+        items={labels}
+        settings={settings}
+        render={(v) => <Label variant={v} size={labelSize} border={settings.border} />}
+      />
+    </>
+  );
+}
+
+const clampCopies = (text: string) =>
+  Math.max(0, Math.min(500, Math.trunc(Number(normalizeDigits(text))) || 0));
+
+/** One product on one line, its sizes side by side with how many labels each gets. */
+function ProductRow({
+  rows,
+  ticked,
+  dimmed,
+  onTick,
+  copiesOf,
+  onCopies,
+}: {
+  rows: Row[];
+  ticked: boolean;
+  dimmed: boolean;
+  onTick: () => void;
+  copiesOf: (r: Row) => number;
+  onCopies: (variantId: string, n: number) => void;
+}) {
+  const v = rows[0]!.variant;
+  const details = v.options
+    .filter((o) => o.groupKey !== 'SIZE')
+    .map((o) => o.value)
+    .join(' · ');
+  const sorted = [...rows].sort((a, b) => bySize(a.variant.size ?? '', b.variant.size ?? ''));
+  return (
+    <tr className={`border-t border-stone ${dimmed ? 'opacity-40' : ''}`}>
+      <td className="w-10 p-3">
+        <input
+          type="checkbox"
+          className="size-5"
+          checked={ticked}
+          onChange={onTick}
+          aria-label={`حدّد ${details || v.product.nameAr}`}
+        />
+      </td>
+      <td className="p-3">
+        <div className="font-semibold">{v.product.nameAr}</div>
+        <div className="text-sm text-ink-muted">{details}</div>
+      </td>
+      <td className="p-2">
+        <div className="flex flex-wrap gap-2">
+          {sorted.map((r) => (
+            <label
+              key={r.variant.id}
+              className="flex flex-col items-center gap-0.5 text-sm font-semibold"
+            >
+              {r.variant.size ?? 'العدد'}
+              <Input
+                type="number"
+                min={0}
+                max={500}
+                dir="ltr"
+                className="w-16 text-center"
+                value={copiesOf(r)}
+                onChange={(e) => onCopies(r.variant.id, clampCopies(e.target.value))}
+              />
+            </label>
+          ))}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** The roll and its size: set once per computer, so closed until needed. */
+function PaperSettings({
+  settings,
+  onChange,
+}: {
+  settings: Settings;
+  onChange: (next: Settings) => void;
+}) {
+  const [customW, setCustomW] = useState(String(settings.thermal.w));
+  const [customH, setCustomH] = useState(String(settings.thermal.h));
+  const update = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
+  const isPreset = THERMAL_PRESETS.some((p) => sizeKey(p) === sizeKey(settings.thermal));
+  const applyCustom = () => {
+    const w = Number(customW);
+    const h = Number(customH);
+    if (validMm(w) && validMm(h)) update({ thermal: { w, h } });
+  };
+  return (
+    <Card className="mt-6">
+      <details>
+        <summary className="cursor-pointer font-bold">
+          ⚙️ الورق:{' '}
+          {settings.format === 'thermal'
+            ? `رول ${settings.thermal.w} × ${settings.thermal.h} مم`
+            : 'A4 لاصق، 24 ملصق'}
+        </summary>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
           <Field label="نوع الورق">
             <Select
               value={settings.format}
@@ -238,209 +606,9 @@ export function LabelsPage() {
             />
             طباعة إطار للتجربة — لمعرفة أين تقع حدود الملصق عند ضبط الطابعة
           </label>
-        </Card>
-
-        {categoryId && products.length > 0 && (
-          <Card className="mt-4">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <h2 className="font-bold">منتجات {categoryPath(categories, categoryId)}</h2>
-              <Button
-                variant="ghost"
-                onClick={() => select([...new Set([...selected, ...products.map((p) => p.id)])])}
-              >
-                تحديد الكل
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  const here = new Set(products.map((p) => p.id));
-                  const rest = [...selected].filter((id) => !here.has(id));
-                  // Nothing left would mean "the whole category" again: keep one marker.
-                  select(rest.length ? rest : ['none']);
-                }}
-              >
-                إلغاء الكل
-              </Button>
-            </div>
-            <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
-              {products.map((p) => (
-                <label
-                  key={p.id}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg p-2 hover:bg-surface"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selected.has(p.id)}
-                    onChange={() => toggle(p.id)}
-                  />
-                  <span>
-                    {p.title || p.category.nameAr}{' '}
-                    <span className="text-sm text-ink-muted">({p.variantCount} مقاس)</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </Card>
-        )}
-
-        {chosen.length > 0 && (
-          <Card className="mt-4">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <h2 className="font-bold">
-                المختار للطباعة: {chosen.length} منتج · {variants.length} مقاس
-              </h2>
-              <Button variant="ghost" onClick={() => select(['none'])}>
-                مسح الاختيار
-              </Button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {chosen.map((p) => (
-                <span
-                  key={p.id}
-                  className="flex items-center gap-1 rounded-full bg-blush px-3 py-1 text-sm"
-                >
-                  {p.category.nameAr} · {p.title || p.code}
-                  <button
-                    type="button"
-                    aria-label="إزالة"
-                    className="text-ink-muted hover:text-bad"
-                    onClick={() => toggle(p.id)}
-                  >
-                    ✕
-                  </button>
-                </span>
-              ))}
-            </div>
-            <p className="mt-2 text-sm text-ink-muted">
-              لإضافة منتجات من تصنيف آخر، اختر التصنيف من الأعلى وحدد منتجاته — يبقى ما اخترته هنا.
-            </p>
-          </Card>
-        )}
-
-        {variants.length > 0 && (
-          <Card className="mt-4 overflow-x-auto p-0">
-            <div className="flex flex-wrap items-end gap-2 p-3">
-              {sizes.length > 1 && (
-                <div className="w-36">
-                  <Field label="القياس">
-                    <Select value={size} onChange={(e) => setSizeFilter(e.target.value)}>
-                      <option value="">الكل</option>
-                      {sizes.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                </div>
-              )}
-              <div className="w-28">
-                <Field label="نسخ لكل مقاس">
-                  <Input
-                    type="number"
-                    min={0}
-                    max={500}
-                    dir="ltr"
-                    value={allCopies}
-                    onChange={(e) => setAllCopies(e.target.value)}
-                  />
-                </Field>
-              </div>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  const n = Math.max(0, Math.min(500, Number(allCopies) || 0));
-                  setCopies((c) => ({
-                    ...c,
-                    ...Object.fromEntries(variants.map((v) => [v.id, n])),
-                  }));
-                }}
-              >
-                تطبيق على الكل
-              </Button>
-            </div>
-            <table className="w-full">
-              <thead className="bg-blush text-sm text-ink-muted">
-                <tr>
-                  <th className="p-3 text-start">الصنف</th>
-                  <th className="p-3 text-start">الباركود</th>
-                  <th className="w-32 p-3 text-start">عدد النسخ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {variants.map((v) => (
-                  <tr key={v.id} className="border-t border-stone">
-                    <td className="p-3">{v.title}</td>
-                    <td className="p-3">
-                      <Code>{v.barcode}</Code>
-                    </td>
-                    <td className="p-2">
-                      <Input
-                        type="number"
-                        min={0}
-                        max={500}
-                        dir="ltr"
-                        value={copies[v.id] ?? 1}
-                        onChange={(e) =>
-                          setCopies((c) => ({
-                            ...c,
-                            [v.id]: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
-                          }))
-                        }
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
-        )}
-
-        {chosen.length === 0 && !loadingVariants && (
-          <div className="mt-4">
-            <EmptyState title="اختر ما تريد طباعته">
-              اختر تصنيفاً من الأعلى، ثم حدد منتجاً أو أكثر — ويمكنك إضافة منتجات من تصنيفات أخرى.
-              ثم حدد عدد النسخ لكل مقاس (عدد القطع الموجودة منه) واضغط «طباعة». في نافذة الطباعة
-              اختر المقياس 100% وبدون هوامش.
-            </EmptyState>
-          </div>
-        )}
-
-        {labels.length > 0 && (
-          <>
-            <h2 className="mb-2 mt-6 font-bold">
-              معاينة بالمقاس الحقيقي ({labelSize.w} × {labelSize.h} مم)
-            </h2>
-            <div className="flex flex-wrap gap-3">
-              {labels.slice(0, 6).map((v, i) => (
-                <div key={i} className="outline outline-1 outline-dashed outline-mauve">
-                  <Label variant={v} size={labelSize} border={false} />
-                </div>
-              ))}
-            </div>
-            <NextStep
-              action={
-                <Link
-                  to="/stock"
-                  className="rounded-lg bg-brand px-4 py-2 font-semibold text-white hover:bg-brand-dark"
-                >
-                  عمل المخزون ←
-                </Link>
-              }
-            >
-              بعد لصق الملصقات، أدخل القطع للمخزون بالمسح: «جرد افتتاحي» أول مرة، أو «استلام»
-              للبضاعة الجديدة — من الرئيسية.
-            </NextStep>
-          </>
-        )}
-      </div>
-
-      <LabelSheets
-        items={labels}
-        settings={settings}
-        render={(v) => <Label variant={v} size={labelSize} border={settings.border} />}
-      />
-    </>
+        </div>
+      </details>
+    </Card>
   );
 }
 

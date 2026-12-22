@@ -104,6 +104,11 @@ describe('suppliers (ADR-016)', () => {
       { kind: 'BILL', amount: 22_000n, note: 'فاتورة 3185' },
     ]);
 
+    // It is offered for printing its labels, with what it brought.
+    expect(await t.services.scanSessions.listRecentReceipts(w.owner)).toMatchObject([
+      { id, locationId: w.wh1.id, pieces: 10, products: ['ساعة'] },
+    ]);
+
     // The same name on the next invoice is the same product: nothing new is made.
     const again = await catalogue.generateProducts(
       { categoryId: watches.id, selections: [{ groupId: kind.id, valueIds: [name.id] }] },

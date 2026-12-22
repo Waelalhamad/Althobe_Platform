@@ -71,6 +71,7 @@ stock endpoints arriving in Phase 3 will require it.
 | `GET` / `PUT` | `/inventory/placements?locationId=` / `{ locationId, productIds, shelfId \| null }` (which shelf each product is on) | `inventory.view` / `inventory.receive` or `inventory.transfer` |
 | `GET` | `/inventory/movements?variantId=&locationId=` | `inventory.view` |
 | `GET` | `/scan-sessions` (open sessions, to resume) | `inventory.view` |
+| `GET` | `/scan-sessions/receipts` (the last 40 confirmed receipts, to print their labels) | `inventory.view` |
 | `POST` | `/scan-sessions` | by kind: `OPENING`/`RECEIVE` → `inventory.receive`, `TRANSFER` → `.transfer`, `DAMAGE` → `.damage`, `SALE` → `.issue`, `RETURN` → `.return` |
 | `GET` | `/scan-sessions/:id` | `inventory.view` |
 | `POST` | `/scan-sessions/:id/scans` | same as the session kind |

@@ -98,6 +98,11 @@ never in place of the EAN-13 label.
   colour, …) across the full width on up to three lines, the text shrinking with its length so it is never cut; SKU, barcode. The price is
   never on this label: it changes, the barcode does not. It has its own label, the same size on the
   same roll (ADR-028).
+- **Choosing what to print** starts from where the pieces are: a confirmed receipt (also a button on
+  the receipt itself), what a location holds, or products not in stock yet. Then the category, by
+  one tap. A receipt or a location gives each size as many labels as it has pieces; products not
+  in stock get one. Nothing is printable until something is chosen, so a whole warehouse is never
+  printed by mistake.
 - **Printed from the browser** (`apps/warehouse` → طباعة الملصقات), so any printer driver works.
   Two formats today:
   - **Thermal label printer:** 50 × 30 mm, one label per page.

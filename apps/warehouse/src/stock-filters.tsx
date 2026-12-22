@@ -1,4 +1,4 @@
-import { Field, Input, Select } from '@althobe/ui/components';
+import { Chip, Field, Input, Select } from '@althobe/ui/components';
 import { useState } from 'react';
 import type { Variant } from './api';
 
@@ -85,18 +85,22 @@ export function useVariantFilters(variants: readonly Variant[]) {
       <Input value={text} onChange={(e) => setText(e.target.value)} />
     </Field>
   );
-  const selectFields = (
+  /** The products as buttons, each with how many pieces or sizes it has: one tap instead of a list. */
+  const productChips = (countOf: (product: string) => number) => (
+    <div className="flex flex-wrap gap-2">
+      {categories.map((c) => (
+        <Chip
+          key={c}
+          selected={category === c}
+          onClick={() => chooseCategory(category === c ? '' : c)}
+        >
+          {c} <span className="tabular opacity-70">({countOf(c)})</span>
+        </Chip>
+      ))}
+    </div>
+  );
+  const optionFields = (
     <>
-      <Field label="المنتج">
-        <Select value={category} onChange={(e) => chooseCategory(e.target.value)}>
-          <option value="">الكل</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </Select>
-      </Field>
       {[...groups].map(([groupId, g]) => (
         <Field key={groupId} label={g.name}>
           <Select
@@ -118,6 +122,21 @@ export function useVariantFilters(variants: readonly Variant[]) {
       ))}
     </>
   );
+  const selectFields = (
+    <>
+      <Field label="المنتج">
+        <Select value={category} onChange={(e) => chooseCategory(e.target.value)}>
+          <option value="">الكل</option>
+          {categories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {optionFields}
+    </>
+  );
 
   return {
     matches,
@@ -131,5 +150,7 @@ export function useVariantFilters(variants: readonly Variant[]) {
     },
     searchField,
     selectFields,
+    optionFields,
+    productChips,
   };
 }

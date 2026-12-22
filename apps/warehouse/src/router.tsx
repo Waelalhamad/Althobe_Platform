@@ -134,10 +134,18 @@ const routes = [
   createRoute({
     getParentRoute: () => appRoute,
     path: '/labels',
-    validateSearch: (search: Record<string, unknown>) => ({
+    validateSearch: (
+      search: Record<string, unknown>,
+    ): {
+      categoryId?: string | undefined;
+      productIds?: string | undefined;
+      sessionId?: string | undefined;
+    } => ({
       categoryId: optionalString(search.categoryId),
-      // Comma-separated: the products to print; none = all of the category.
+      // Comma-separated: the products ticked; none = all of the category.
       productIds: optionalString(search.productIds),
+      // A confirmed receipt: its pieces, as many labels as came.
+      sessionId: optionalString(search.sessionId),
     }),
     // Loaded on demand: the barcode renderer is ~1 MB and only this page needs it.
     component: lazyRouteComponent(async () => import('./pages/Labels'), 'LabelsPage'),

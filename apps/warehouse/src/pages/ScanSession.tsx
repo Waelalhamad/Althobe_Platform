@@ -150,6 +150,7 @@ export function ScanSessionPage() {
   const navigate = useNavigate();
   const { data: session, error: loadError } = useQuery(sessionQuery(sessionId));
   const { data: locations = [] } = useQuery(locationsQuery);
+  const { data: user } = useQuery(meQuery);
 
   const [last, setLast] = useState<LastScan | null>(null);
   const [pending, setPending] = useState(0);
@@ -357,6 +358,19 @@ export function ScanSessionPage() {
       {session.status === 'COMMITTED' && session.kind === 'GIFT' && (
         <GiftDone sessionId={sessionId} />
       )}
+      {session.status === 'COMMITTED' &&
+        session.kind === 'RECEIVE' &&
+        can(user, 'inventory.receive') && (
+          <div className="mb-4">
+            <Link
+              to="/labels"
+              search={{ sessionId }}
+              className="inline-flex min-h-12 items-center rounded-lg bg-brand px-5 font-semibold text-white hover:bg-brand-dark"
+            >
+              🏷️ اطبع ملصقات هالاستلام
+            </Link>
+          </div>
+        )}
       {session.status === 'COMMITTED' && session.kind === 'RECEIVE' && session.received && (
         <CorrectReceipt session={session} />
       )}
