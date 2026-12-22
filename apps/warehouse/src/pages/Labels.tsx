@@ -17,7 +17,19 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import type { Variant } from '../api';
 import { PAGES } from '../help';
 import { categoriesQuery, productsQuery, variantsQuery } from '../queries';
-import { captureElement, png, printWithAgent } from '../print';
+import {
+  labelSizeOf,
+  LabelSheets,
+  loadSettings,
+  saveSettings,
+  sendLabels,
+  sizeKey,
+  THERMAL_PRESETS,
+  validMm,
+  type Format,
+  type Settings,
+  type Size,
+} from '../label-sheets';
 import { agentErrorText } from '../print-agent';
 import { markLabelsPrinted } from '../setup';
 import { categoryPath, categoryTree } from './Categories';
@@ -26,54 +38,8 @@ const route = getRouteApi('/app/labels');
 
 // docs/barcode.md → label specification. Printed from the browser so any printer driver works:
 // a thermal label printer (one label per page, size chosen to match the roll) or ordinary A4
-// sticker sheets (3 × 8 = 24 labels of 70 × 37 mm). Price is never on the label.
-
-interface Size {
-  w: number;
-  h: number;
-}
-
-// Common thermal rolls for 2–3" printers such as the Xprinter XP-365B (width × height, mm).
-const THERMAL_PRESETS: Size[] = [
-  { w: 40, h: 30 },
-  { w: 50, h: 25 },
-  { w: 50, h: 30 },
-  { w: 58, h: 40 },
-  { w: 60, h: 40 },
-];
-const A4_LABEL: Size = { w: 70, h: 37.125 };
-const STORAGE_KEY = 'althobe.labels.v1';
-
-type Format = 'thermal' | 'a4';
-
-interface Settings {
-  format: Format;
-  thermal: Size;
-  border: boolean;
-}
-
-const DEFAULTS: Settings = { format: 'thermal', thermal: { w: 50, h: 30 }, border: false };
-
-/** Remembered per computer: the printer and its roll do not change between visits. */
-function loadSettings(): Settings {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) } : DEFAULTS;
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-function saveSettings(settings: Settings) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // Storage unavailable (private window): settings simply are not remembered.
-  }
-}
-
-const sizeKey = (s: Size) => `${s.w}x${s.h}`;
-const validMm = (n: number) => Number.isFinite(n) && n >= 15 && n <= 120;
+// sticker sheets (3 × 8 = 24 labels of 70 × 37 mm). The price is never on this label: it has its own
+// (pages/Pricing.tsx, ADR-028), of the same size.
 
 export function LabelsPage() {
   const { categoryId, productIds } = route.useSearch();
@@ -114,18 +80,14 @@ export function LabelsPage() {
   const update = (patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch }));
 
   const isPreset = THERMAL_PRESETS.some((p) => sizeKey(p) === sizeKey(settings.thermal));
-  const labelSize = settings.format === 'thermal' ? settings.thermal : A4_LABEL;
-  const perPage = settings.format === 'thermal' ? 1 : 24;
+  const labelSize = labelSizeOf(settings);
 
   const labels = useMemo(
     () => variants.flatMap((v) => Array.from({ length: copies[v.id] ?? 1 }, () => v)),
     [variants, copies],
   );
-  const pages = chunk(labels, perPage);
   const [printing, setPrinting] = useState(false);
   const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const pageRule =
-    settings.format === 'thermal' ? `${settings.thermal.w}mm ${settings.thermal.h}mm` : 'A4';
 
   const applyCustom = () => {
     const w = Number(customW);
@@ -146,25 +108,9 @@ export function LabelsPage() {
     }
     setPrinting(true);
     try {
-      const done = await printWithAgent('labels', async () => {
-        const drawn = new Map<string, string>();
-        for (const v of labels) {
-          if (!drawn.has(v.id)) {
-            const canvas = await captureElement(
-              <Label variant={v} size={labelSize} border={settings.border} />,
-              labelSize.w,
-              203,
-              labelSize.h,
-            );
-            drawn.set(v.id, png(canvas));
-          }
-        }
-        return {
-          pages: labels.map((v) => drawn.get(v.id)!),
-          widthMm: labelSize.w,
-          heightMm: labelSize.h,
-        };
-      });
+      const done = await sendLabels(labels, labelSize, (v) => (
+        <Label variant={v} size={labelSize} border={settings.border} />
+      ));
       if (done) setPrintMsg({ ok: true, text: `انبعت ${labels.length} ملصق للطابعة` });
       else window.print();
     } catch (e) {
@@ -466,30 +412,11 @@ export function LabelsPage() {
         )}
       </div>
 
-      {/* Print output only. The @page rule sets the paper to exactly one label (or A4). */}
-      <style>{`@media print { @page { size: ${pageRule}; margin: 0; } html, body { margin: 0; padding: 0; background: #fff; } }`}</style>
-      {/* LTR so every label sits in the top-left corner of the paper, where the printer starts,
-          even if the driver's paper is larger than the label. The label content stays RTL. */}
-      <div className="hidden print:block" dir="ltr">
-        {pages.map((page, i) => (
-          <div
-            key={i}
-            className={settings.format === 'a4' ? 'grid grid-cols-3' : ''}
-            style={{
-              // No break after the last label: that would feed one blank label.
-              breakAfter: i < pages.length - 1 ? 'page' : 'auto',
-              overflow: 'hidden',
-              ...(settings.format === 'a4'
-                ? { width: '210mm', height: '297mm', gridTemplateRows: 'repeat(8, 37.125mm)' }
-                : { width: `${labelSize.w}mm`, height: `${labelSize.h}mm` }),
-            }}
-          >
-            {page.map((v, j) => (
-              <Label key={j} variant={v} size={labelSize} border={settings.border} />
-            ))}
-          </div>
-        ))}
-      </div>
+      <LabelSheets
+        items={labels}
+        settings={settings}
+        render={(v) => <Label variant={v} size={labelSize} border={settings.border} />}
+      />
     </>
   );
 }
@@ -606,10 +533,4 @@ function barWidthMm(availableMm: number): number {
 function detailsFont(text: string, widthMm: number): number {
   const fits = (0.85 * 3 * widthMm) / (Math.max(1, text.length) * 0.5);
   return Math.min(2.4, Math.max(1.6, fits));
-}
-
-function chunk<T>(items: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
 }

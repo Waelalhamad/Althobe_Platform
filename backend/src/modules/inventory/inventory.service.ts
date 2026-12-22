@@ -724,6 +724,25 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
     },
 
     /**
+     * Trusted call for price labels (ADR-028): what came into a location since a moment (bought,
+     * moved in, or counted as opening stock) — pieces that carry no price label yet.
+     */
+    async arrivalsSince(
+      q: Queryable,
+      locationId: string,
+      since: Date,
+    ): Promise<{ variantId: string; quantity: number; createdAt: Date }[]> {
+      return q.inventoryMovement.findMany({
+        where: {
+          locationId,
+          createdAt: { gt: since },
+          type: { in: ['OPENING', 'PURCHASE', 'TRANSFER_IN'] },
+        },
+        select: { variantId: true, quantity: true, createdAt: true },
+      });
+    },
+
+    /**
      * Trusted call for online orders (ADR-024): holds an order's pieces, each from the first of
      * `locationIds` that has it free, then the next. Runs in the caller's transaction, all or
      * nothing: not enough anywhere throws INSUFFICIENT_AVAILABLE_STOCK.

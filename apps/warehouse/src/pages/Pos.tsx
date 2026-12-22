@@ -53,6 +53,7 @@ import {
   membersQuery,
   partiesQuery,
   ratesQuery,
+  shopRateQuery,
   placementsQuery,
 } from '../queries';
 import { NewMemberForm } from './Members';
@@ -246,6 +247,7 @@ function Register({
 }) {
   const { data: user } = useQuery(meQuery);
   const { data: rateList = [] } = useQuery(ratesQuery);
+  const { data: shop } = useQuery(shopRateQuery);
   const queryClient = useQueryClient();
   const scanRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
@@ -269,6 +271,9 @@ function Register({
 
   const rates: Partial<Record<DrawerCurrency, string>> = { USD: '1' };
   for (const r of rateList) if (r.rate && r.currency !== 'LYD') rates[r.currency] = r.rate;
+
+  // ADR-028: dollars shown to a customer are at the rate the pieces are priced at.
+  const shopRate = shop?.rate ?? rates.SYP ?? null;
 
   const focusScan = () => setTimeout(() => scanRef.current?.focus(), 0);
 
@@ -687,7 +692,7 @@ function Register({
             total={total ?? 0n}
             paid={paid}
             setPaid={setPaid}
-            rates={rates}
+            shopRate={shopRate}
             remaining={remaining}
             account={account}
             setAccount={setAccount}
@@ -707,7 +712,7 @@ function Register({
 
       {calculating && (
         <Calculator
-          rate={rates.SYP ?? null}
+          rate={shopRate}
           onClose={() => {
             setCalculating(false);
             focusScan();
@@ -789,7 +794,7 @@ function Register({
 }
 
 /**
- * ADR-027: حاسبة — dollars to pounds and back at the owner's rate, for a customer who asks. Type in
+ * ADR-027: حاسبة — dollars to pounds and back at the shop's rate, for a customer who asks. Type in
  * either box; the other follows. The till charges in pounds only.
  */
 function Calculator({ rate, onClose }: { rate: string | null; onClose: () => void }) {
@@ -1008,7 +1013,7 @@ function PayStage({
   total,
   paid,
   setPaid,
-  rates,
+  shopRate,
   remaining,
   account,
   setAccount,
@@ -1023,7 +1028,7 @@ function PayStage({
   total: bigint;
   paid: Record<DrawerCurrency, bigint>;
   setPaid: (p: Record<DrawerCurrency, bigint>) => void;
-  rates: Partial<Record<DrawerCurrency, string>>;
+  shopRate: string | null;
   remaining: bigint | null;
   account: { party: Party; amount: bigint } | null;
   setAccount: (a: { party: Party; amount: bigint } | null) => void;
@@ -1054,9 +1059,9 @@ function PayStage({
           <div className="text-xl">
             المطلوب{' '}
             <span className="tabular font-bold">{formatMoney(total.toString(), 'SYP')}</span>
-            {rates.SYP && (
+            {shopRate && (
               <span className="ms-2 text-base text-ink-muted">
-                (≈ {formatMoney(toUsdCents(total.toString(), 'SYP', rates.SYP), 'USD')})
+                (≈ {formatMoney(toUsdCents(total.toString(), 'SYP', shopRate), 'USD')})
               </span>
             )}
           </div>

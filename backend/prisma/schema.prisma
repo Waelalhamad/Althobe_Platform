@@ -179,6 +179,8 @@ model User {
   receiptTerms         ReceiptTerms[]
   jobPostings          JobPosting[]
   productShelves       ProductShelf[]
+  shopRates            ShopRate[]
+  priceLabels          PriceLabel[]
   membersCreated       Member[]
   loyaltyEntries       LoyaltyEntry[]
   loyaltySettings      LoyaltySettings[]
@@ -452,6 +454,7 @@ model ProductVariant {
   posSaleLines       PosSaleLine[]
   shipmentLines      ShipmentLine[]
   onlineOrderLines   OnlineOrderLine[]
+  priceLabels        PriceLabel[]
 
   @@unique([productId, optionKey], map: "uq_product_variants_option_key")
   @@index([productId], map: "idx_product_variants_product_id")
@@ -555,6 +558,7 @@ model Location {
   posShifts          PosShift[]
   posSales           PosSale[]
   productShelves     ProductShelf[]
+  priceLabels        PriceLabel[]
   shelves            Shelf[]
 
   @@map("locations")
@@ -1667,4 +1671,39 @@ model ProductShelf {
   @@index([locationId], map: "idx_product_shelves_location")
   @@index([shelfId], map: "idx_product_shelves_shelf")
   @@map("product_shelves")
+}
+
+/**
+ * The rate the store prices at (ADR-028): pounds per dollar, one row, apart from the books' rate.
+ * It moves only when the owner says so, because moving it means new price labels on the pieces.
+ */
+model ShopRate {
+  id          Int      @id @default(1)
+  rate        Decimal  @db.Decimal(18, 6)
+  updatedById String   @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy User @relation(fields: [updatedById], references: [id])
+
+  @@map("shop_rate")
+}
+
+/**
+ * The price last printed on a size's price labels at a store, and when (ADR-028).
+ */
+model PriceLabel {
+  variantId   String   @map("variant_id") @db.Uuid
+  locationId  String   @map("location_id") @db.Uuid
+  // SYP minor units, as printed.
+  price       BigInt
+  printedById String   @map("printed_by") @db.Uuid
+  printedAt   DateTime @map("printed_at") @db.Timestamptz(3)
+
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+  location  Location       @relation(fields: [locationId], references: [id])
+  printedBy User           @relation(fields: [printedById], references: [id])
+
+  @@id([variantId, locationId])
+  @@index([locationId], map: "idx_price_labels_location")
+  @@map("price_labels")
 }

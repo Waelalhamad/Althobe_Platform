@@ -7,6 +7,7 @@ import { createLoyaltyService } from './modules/loyalty/loyalty.service.js';
 import { createPartiesService } from './modules/parties/parties.service.js';
 import { createPayrollService } from './modules/payroll/payroll.service.js';
 import { createOrdersService } from './modules/orders/orders.service.js';
+import { createPricingService } from './modules/retail/pricing.service.js';
 import { createRetailService } from './modules/retail/retail.service.js';
 import { createAuthService } from './modules/auth/auth.service.js';
 import { createCatalogueService } from './modules/catalogue/catalogue.service.js';
@@ -64,6 +65,7 @@ export function createServices(
     inventory,
     accounting,
     retail,
+    pricing: createPricingService(db, { inventory, locations, rates }),
     parties,
     loyalty,
     gifts: createGiftsService(db, {

@@ -123,6 +123,26 @@ export interface JobApplication {
   createdAt: string;
 }
 
+/** ADR-028. */
+export interface ShopRate {
+  rate: string | null;
+  own: boolean;
+  updatedAt: string | null;
+}
+
+export interface PricingRow {
+  variant: Variant;
+  quantity: number;
+  /** Average cost, USD cents; null without the right to see costs. */
+  cost: string | null;
+  /** What the store charges, SYP minor units. */
+  price: string | null;
+  printedPrice: string | null;
+  need: 'NONE' | 'NEVER' | 'CHANGED' | 'ARRIVED' | 'NO_PRICE';
+  /** How many labels to print for it. */
+  labels: number;
+}
+
 /** A shelf of a location's fixed list (ADR-025): «A-2-3» = aisle A, cabinet 2, shelf 3. */
 export interface Shelf {
   id: string;
@@ -1224,6 +1244,19 @@ export const api = {
   rates: async () => get<Rate[]>('/rates'),
   setRate: async (currency: Rate['currency'], rate: string, officialRate?: string | null) =>
     request<Rate>('PUT', '/rates', { currency, rate, officialRate }),
+  /** The rate the store prices at (ADR-028); `own` false: it follows the books' rate. */
+  shopRate: async () => get<ShopRate>('/rates/shop'),
+  setShopRate: async (rate: string) => request<ShopRate>('PUT', '/rates/shop', { rate }),
+  /** Every size in stock at a store: what it charges, and whether it needs a price label. */
+  pricing: async (locationId: string) => get<PricingRow[]>(`/pricing?locationId=${locationId}`),
+  shopRatePreview: async (locationId: string, rate: string) =>
+    get<{ products: number; pieces: number }>(
+      `/pricing/rate-preview?${query({ locationId, rate })}`,
+    ),
+  markPriceLabels: async (input: {
+    locationId: string;
+    labels: { variantId: string; price: string }[];
+  }) => post<{ count: number }>('/pricing/labels', input),
   setVariantActive: async (id: string, isActive: boolean) =>
     request<Variant>('PATCH', `/variants/${id}`, { isActive }),
   deleteVariant: async (id: string) => request<{ ok: true }>('DELETE', `/variants/${id}`),

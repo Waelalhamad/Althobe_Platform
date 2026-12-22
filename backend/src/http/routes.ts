@@ -179,6 +179,24 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await s.rates.setRate(request.body as never, actorOf(request)),
     }));
 
+    // ── The store's prices and price labels (ADR-028) ────────────────────────────────────────
+    priv.get('/rates/shop', async () => ({ data: await s.rates.shopRate() }));
+    priv.put('/rates/shop', async (request) => ({
+      data: await s.rates.setShopRate(request.body, actorOf(request)),
+    }));
+    // ?locationId=: every size in stock there: its pound price, and whether it needs a label.
+    priv.get('/pricing', async (request) => ({
+      data: await s.pricing.list(request.query, actorOf(request)),
+    }));
+    // ?locationId=&rate=: how many prices a new shop rate would change.
+    priv.get('/pricing/rate-preview', async (request) => ({
+      data: await s.pricing.ratePreview(request.query, actorOf(request)),
+    }));
+    // { locationId, labels: [{ variantId, price }] }: these were printed.
+    priv.post('/pricing/labels', async (request) => ({
+      data: await s.pricing.markPrinted(request.body, actorOf(request)),
+    }));
+
     // ── Categories → products → sizes (ADR-011) ─────────────────────────────────────────────
     priv.get('/categories', async (request) => ({
       data: await s.catalogue.listCategories(actorOf(request)),

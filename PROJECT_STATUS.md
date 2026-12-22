@@ -52,6 +52,11 @@ deployed.
   membership points online; returns; electronic payment; releasing unconfirmed orders
   automatically (staff cancel them).
 
+**Store pricing and price labels (2026-12-22, ADR-028):** «المتجر ← تسعير المحل»: what the store
+holds, priced in dollars one by one or many at once (one price, or cost + a percentage); the shop's
+own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
+label is missing or shows another price.
+
 **Retail price in dollars (2026-12-21, ADR-027):** each product's retail price in Syria is set in
 dollars («المفرق — سوريا ($)»); the till and the online store charge it in pounds at the owner's
 rate, rounded up to 100 ل.س (a pound price typed by hand still wins). The till takes Syrian pounds

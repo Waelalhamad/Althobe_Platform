@@ -183,9 +183,9 @@ export function defaultTitle(product: ProductView): string {
 export function createStoreService(db: Db, deps: StoreDeps, options: StoreOptions = {}) {
   const whatsapp = options.whatsapp?.replace(/\D/g, '') || null;
 
-  /** The SYP rate as the owner set it, or null. */
+  /** The rate the store prices at (ADR-028), or null. */
   async function sypRate(): Promise<string | null> {
-    return (await deps.rates.listRates()).find((r) => r.currency === 'SYP')?.rate ?? null;
+    return (await deps.rates.shopRate()).rate;
   }
 
   const priceOf = storePrice;

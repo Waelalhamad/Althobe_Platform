@@ -17,6 +17,17 @@ export const setRateSchema = z.object({
   officialRate: rateSchema.nullable().optional(),
 });
 
+export const shopRateSchema = z.object({ rate: rateSchema });
+
+/** The rate the store prices at (ADR-028). */
+export interface ShopRateView {
+  /** Pounds per 1 USD; null while neither it nor the books' rate is set. */
+  rate: string | null;
+  /** False: the owner has not set one, so the store follows the books' rate. */
+  own: boolean;
+  updatedAt: Date | null;
+}
+
 export interface RateView {
   currency: RateCurrency;
   /** Units per 1 USD; null until the owner sets it. */
@@ -39,6 +50,38 @@ export function createRatesService(db: Db) {
           officialRate: row?.officialRate?.toString() ?? null,
           updatedAt: row?.updatedAt ?? null,
         };
+      });
+    },
+
+    /**
+     * ADR-028: what the store turns dollar prices into pounds at. Its own rate, so the prices on
+     * the pieces do not move with every change of the books' rate; until one is set, that rate.
+     */
+    async shopRate(): Promise<ShopRateView> {
+      const own = await db.shopRate.findUnique({ where: { id: 1 } });
+      if (own) return { rate: own.rate.toString(), own: true, updatedAt: own.updatedAt };
+      const books = await db.exchangeRate.findUnique({ where: { currency: 'SYP' } });
+      return { rate: books?.rate.toString() ?? null, own: false, updatedAt: null };
+    },
+
+    async setShopRate(input: unknown, ctx: ActorContext): Promise<ShopRateView> {
+      assertPermission(ctx, PERMISSIONS.admin.rates);
+      const { rate } = parse(shopRateSchema, input);
+      return inTransaction(db, async (tx) => {
+        const before = await tx.shopRate.findUnique({ where: { id: 1 } });
+        const row = await tx.shopRate.upsert({
+          where: { id: 1 },
+          create: { id: 1, rate, updatedById: ctx.userId },
+          update: { rate, updatedById: ctx.userId },
+        });
+        await writeAudit(tx, {
+          actorId: ctx.userId,
+          action: 'rates.shop.set',
+          entityType: 'shop_rate',
+          before: before ? { rate: before.rate.toString() } : null,
+          after: { rate: row.rate.toString() },
+        });
+        return { rate: row.rate.toString(), own: true, updatedAt: row.updatedAt };
       });
     },
 

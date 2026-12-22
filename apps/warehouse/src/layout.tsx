@@ -27,6 +27,7 @@ type To =
   | '/pos'
   | '/orders'
   | '/pos/shifts'
+  | '/pricing'
   | '/members';
 
 interface NavItem {
@@ -77,6 +78,7 @@ const NAV: { section: Section; group: string | null; items: NavItem[] }[] = [
     group: null,
     items: [
       { to: '/pos', label: 'نقطة البيع', anyOf: ['retail.sell'] },
+      { to: '/pricing', label: 'تسعير المحل', anyOf: ['prices.write', 'retail.manage'] },
       { to: '/orders', label: 'الطلبات', anyOf: ['orders.manage'] },
       { to: '/pos/shifts', label: 'الورديات والفواتير', anyOf: ['retail.sell'] },
       { to: '/members', label: 'الأعضاء', anyOf: ['members.manage', 'loyalty.settings'] },
@@ -141,7 +143,8 @@ const SHARED = [
 
 function sectionOf(pathname: string, previous: Section): Section {
   if (pathname.startsWith('/finance') || pathname.startsWith('/hiring')) return 'finance';
-  if (['/pos', '/members', '/orders'].some((p) => pathname.startsWith(p))) return 'store';
+  if (['/pos', '/members', '/orders', '/pricing'].some((p) => pathname.startsWith(p)))
+    return 'store';
   if (pathname === '/' || SHARED.some((p) => pathname.startsWith(p))) return previous;
   return 'stock';
 }

@@ -133,6 +133,19 @@ export const ratesQuery = queryOptions({
   queryFn: async () => withLocalCopy('rates', api.rates),
 });
 
+/** The rate the store prices at (ADR-028); kept for the till without internet. */
+export const shopRateQuery = queryOptions({
+  queryKey: ['rates', 'shop'],
+  queryFn: async () => withLocalCopy('shop-rate', api.shopRate),
+});
+
+export const pricingQuery = (locationId: string) =>
+  queryOptions({
+    queryKey: ['pricing', locationId],
+    queryFn: async () => api.pricing(locationId),
+    enabled: Boolean(locationId),
+  });
+
 // ─── Accounting (ADR-013). Every key starts with 'books', so one invalidation refreshes all. ──
 export const glAccountsQuery = queryOptions({
   queryKey: ['books', 'accounts'],

@@ -440,8 +440,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         .getBalance({ variantId: variant.id, locationId }, ctx)
         .then((b) => b.availableQuantity)
         .catch(() => null);
-      const rates = await ownerRates();
-      return { variant, price: shopSypPrice(variant.prices, rates.SYP), available };
+      const shop = await deps.rates.shopRate();
+      return { variant, price: shopSypPrice(variant.prices, shop.rate), available };
     },
 
     /**
@@ -458,6 +458,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         (v) => v.isActive && v.product.isActive,
       );
       const rates = await ownerRates();
+      const shop = await deps.rates.shopRate();
       const codes = new Map<string, string[]>();
       for (const b of await deps.catalogue.externalBarcodes(
         db,
@@ -478,7 +479,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           productId: v.product.id,
           productName: v.product.nameAr,
           photoId: v.photoId,
-          price: shopSypPrice(v.prices, rates.SYP),
+          price: shopSypPrice(v.prices, shop.rate),
           available: free.get(v.id)!,
         })),
       };
@@ -563,10 +564,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             // (ADR-027: the dollar price in pounds, unless a pound price was typed).
             const offlinePrice = new Map(offline?.prices.map((p) => [p.variantId, p.unitPrice]));
             const todayRates = await ownerRates();
+            // ADR-028: priced at the shop's rate; the books still use the owner's.
+            const shop = await deps.rates.shopRate();
             const priceOf = (vid: string) =>
               offline
                 ? offlinePrice.get(vid)
-                : (shopSypPrice(byId.get(vid)!.prices, todayRates.SYP) ?? undefined);
+                : (shopSypPrice(byId.get(vid)!.prices, shop.rate) ?? undefined);
             const unpriced = ids.filter((vid) => !priceOf(vid));
             if (unpriced.length) throw new NoRetailPriceError(unpriced);
 
