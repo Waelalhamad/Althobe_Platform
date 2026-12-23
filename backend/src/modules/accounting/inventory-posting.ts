@@ -19,6 +19,8 @@ export interface InventoryAccounts {
   gifts: string;
   /** F-04: sent between branches and never arrived. */
   shippingLoss: string;
+  /** ADR-029: a cost put right on pieces in stock. */
+  costSettlement: string;
 }
 
 const MEMO: Record<MovementView['type'], string> = {
@@ -34,6 +36,7 @@ const MEMO: Record<MovementView['type'], string> = {
   STOCKTAKE: 'فرق جرد',
   GIFT: 'هدية / إكرامية',
   SHIPPING_LOSS: 'فقد بالشحن',
+  COST_ADJUSTMENT: 'تعديل كلفة',
 };
 
 /**
@@ -44,6 +47,7 @@ const MEMO: Record<MovementView['type'], string> = {
  *   OPENING      ↔ opening balances         PURCHASE  ↔ suppliers (what we owe for the goods)
  *   SALE, RETURN ↔ cost of goods sold       DAMAGE    ↔ damaged goods   GIFT ↔ gifts
  *   ADJUSTMENT, STOCKTAKE ↔ stock differences
+ *   COST_ADJUSTMENT ↔ cost settlement, in equity: no supplier, no box, no profit (ADR-029)
  *   TRANSFER_OUT / TRANSFER_IN ↔ goods in transit (the two halves cancel out)
  *
  * A movement worth nothing (e.g. stock that came in without a cost) posts nothing.
@@ -74,7 +78,7 @@ export function entryForMovement(m: MovementView, accounts: InventoryAccounts): 
   return {
     voucherType: 'INVENTORY',
     entryDate: businessDate(m.createdAt),
-    memo: `${m.reversesId ? 'تراجع عن ' : ''}${MEMO[m.type]} · ${pieces(Math.abs(m.quantity))}${details ? ` · ${details}` : ''}`,
+    memo: `${m.reversesId ? 'تراجع عن ' : ''}${MEMO[m.type]} · ${pieces(Math.abs(m.quantity) || m.balanceAfter)}${details ? ` · ${details}` : ''}`,
     sourceType: INVENTORY_SOURCE,
     sourceId: m.id,
     createdById: m.createdById,
@@ -107,6 +111,8 @@ function counterFor(m: MovementView, a: InventoryAccounts): string {
       return a.gifts;
     case 'SHIPPING_LOSS':
       return a.shippingLoss;
+    case 'COST_ADJUSTMENT':
+      return a.costSettlement;
     case 'ADJUSTMENT':
       return adjustmentAccount(m.reasonCode, a);
     case 'STOCKTAKE':

@@ -87,6 +87,8 @@ export const DEFAULT_CHART: AccountDef[] = [
   { code: '3201', nameAr: 'جاري المالك', role: 'OWNER_CURRENT' },
   { code: '3301', nameAr: 'الأرباح المحتجزة', role: 'RETAINED' },
   { code: '3901', nameAr: 'أرصدة افتتاحية', role: 'OPENING_EQUITY' },
+  // ADR-029: stock that came in at a stand-in cost, put at its real one.
+  { code: '3902', nameAr: 'تسوية كلفة البضاعة', role: 'STOCK_COST_SETTLEMENT' },
 
   { code: '4', nameAr: 'الإيرادات', heading: true },
   { code: '41', nameAr: 'المبيعات', heading: true },

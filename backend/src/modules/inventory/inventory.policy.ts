@@ -17,6 +17,7 @@ const ALL_MOVEMENTS: readonly MovementType[] = [
   'STOCKTAKE',
   'RECEIPT_CORRECTION',
   'GIFT',
+  'COST_ADJUSTMENT',
 ];
 
 const ALLOWED_MOVEMENTS: Record<LocationKind, ReadonlySet<MovementType>> = {

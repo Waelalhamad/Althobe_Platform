@@ -83,6 +83,28 @@ describe('stock movements post to the books (ADR-013)', () => {
     ]);
   });
 
+  it('posts more movements than one batch at once, however recent they are', async () => {
+    await t.db.inventoryBalance.create({
+      data: { variantId: w.x.id, locationId: w.wh1.id, quantity: 1100, valueBaseAmount: 110_000n },
+    });
+    await t.db.inventoryMovement.createMany({
+      data: Array.from({ length: 1100 }, (_, i) => ({
+        variantId: w.x.id,
+        locationId: w.wh1.id,
+        type: 'PURCHASE' as const,
+        quantity: 1,
+        balanceAfter: i + 1,
+        referenceType: 'MANUAL' as const,
+        unitCostBaseAmount: 100n,
+        valueBaseAmount: 100n,
+        createdById: w.owner.userId,
+      })),
+    });
+    expect(await acc.syncInventory()).toBe(1100);
+    expect(await acc.syncInventory()).toBe(0);
+    expect((await acc.checkBooks(w.owner)).ok).toBe(true);
+  });
+
   it('opening stock posts against opening balances, at the cost typed in the count', async () => {
     const session = await t.services.scanSessions.openSession(
       { kind: 'OPENING', locationId: w.wh2.id },

@@ -23,6 +23,7 @@ import {
   ReceiptNeedsSourceError,
   ScanSessionNotOpenError,
   ReceiptCorrectionNotPossibleError,
+  ReceiptCostAdjustedError,
   ReceiptCostOnTheRoadError,
   ShipmentExcessError,
   ShipmentStateError,
@@ -745,7 +746,38 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
           referenceId: sessionId,
           reason: data.reason,
         };
+        // ADR-029: the pieces' cost was put right after this receipt. What it corrects still moves
+        // at the line's cost (that is what is owed for it), and the rest of the cost those pieces
+        // carry now moves with them, back where the adjustment took it from.
+        const adjusted = await tx.inventoryMovement.findFirst({
+          where: {
+            variantId: change.variantId,
+            type: 'COST_ADJUSTMENT',
+            seq: { gt: received[0]!.seq },
+            // A cost someone set, not one that only moved beside a corrected receipt.
+            unitCostAmount: { not: null },
+          },
+          orderBy: { seq: 'desc' },
+          select: { unitCostBaseAmount: true },
+        });
+        const extra = adjusted ? adjusted.unitCostBaseAmount - first.unitCostBaseAmount! : 0n;
+        const recost = (variantId: string, by: bigint): MovementEntry[] =>
+          by === 0n
+            ? []
+            : [
+                {
+                  variantId,
+                  locationId: session.location_id,
+                  type: 'COST_ADJUSTMENT',
+                  quantity: 0,
+                  recost: { by },
+                  referenceType: 'MANUAL',
+                  referenceId: sessionId,
+                  reason: `تصحيح استلام — ${data.reason}`,
+                },
+              ];
         if (change.unitCost !== undefined) {
+          if (adjusted) throw new ReceiptCostAdjustedError(change.variantId);
           // A cost typed for now (the real one not known yet) is put right later, wherever the
           // pieces went: where they are, each goes in again at the right cost and out at the one
           // it came in at, so only the stock's value moves; what is no longer in stock takes the
@@ -803,11 +835,16 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
           if (moved <= 0) continue;
           await activeVariant(tx, change.toVariantId);
           entries.push(
+            ...recost(change.variantId, -extra * BigInt(moved)),
             { ...base, variantId: change.variantId, quantity: -moved },
             { ...base, variantId: change.toVariantId, quantity: moved },
+            ...recost(change.toVariantId, extra * BigInt(moved)),
           );
         } else if (change.quantity !== now) {
-          entries.push({ ...base, variantId: change.variantId, quantity: change.quantity - now });
+          const delta = change.quantity - now;
+          const line = { ...base, variantId: change.variantId, quantity: delta };
+          const cost = recost(change.variantId, extra * BigInt(delta));
+          entries.push(...(delta < 0 ? [...cost, line] : [line, ...cost]));
         }
       }
       const result = await applyMovements(tx, deps, entries, ctx, {
@@ -815,7 +852,9 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
         entityType: 'scan_session',
         entityId: sessionId,
       });
-      return { locationId: session.location_id, movements: result.movements, gone };
+      // What the supplier's bill follows: the receipt's own movements, not the cost beside them.
+      const movements = result.movements.filter((m) => m.type === 'RECEIPT_CORRECTION');
+      return { locationId: session.location_id, movements, gone };
     },
 
     /**

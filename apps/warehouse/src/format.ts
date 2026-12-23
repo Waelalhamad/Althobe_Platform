@@ -43,6 +43,8 @@ const ERRORS: Record<string, string> = {
   CATEGORY_INACTIVE: 'هذا التصنيف موقوف',
   RECEIPT_COST_ON_THE_ROAD:
     'في قطع من هالمقاس بالطريق لليبيا — أكّد وصول الشحنة أول، وبعدين صلّح التكلفة',
+  RECEIPT_COST_ADJUSTED:
+    'كلفة هالصنف تعدّلت بعد هالاستلام — إذا بدك تغيّرها كمان، غيّرها من «تعديل الكلفة»',
   RECEIPT_HAS_SOURCE: 'هالاستلام إلو مورد أو مصدر من قبل',
   SPLIT_GROUP_INVALID: 'اختار خيار من خيارات هالتصنيف (مو القياس)، ويكون مستعمل بمنتجاتو',
   SPLIT_CONFLICT: 'في تصنيف داخلي فيه منتج بنفس التصميم — شوف التصنيف الداخلي قبل',
@@ -177,6 +179,7 @@ export const MOVEMENT_TYPE: Record<string, string> = {
   RECEIPT_CORRECTION: 'تصحيح استلام',
   GIFT: 'هدية / إكرامية',
   SHIPPING_LOSS: 'فقد بالشحن',
+  COST_ADJUSTMENT: 'تعديل كلفة',
 };
 
 /** Why stock was adjusted by hand (F-03), and where it goes in the books. */

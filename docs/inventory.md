@@ -64,6 +64,7 @@ Which movement types each kind accepts. Enforced in `InventoryService`, defined 
 | `DAMAGE` | yes | yes | |
 | `STOCKTAKE` | yes | yes | |
 | `RECEIPT_CORRECTION` | yes | yes | A receipt's cost put right later reaches its pieces wherever they went: in again at the right cost and out at the old one, at each location; pieces already gone take the difference to COGS (5101). Refused while pieces of that variant are on the road (`RECEIPT_COST_ON_THE_ROAD`) |
+| `COST_ADJUSTMENT` | yes | yes | The cost of pieces in stock put right (ADR-029): value moves, no piece does (quantity 0). Never on the road between branches |
 | Reservation | yes | yes | The store holds pieces for online orders (ADR-024); the till sells only what is not held |
 
 The store receives directly from a supplier too (owner, 2026-12-07): some goods go on sale

@@ -474,6 +474,21 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await s.inventory.requestAdjustment(request.body as never, writeContextOf(request)),
     }));
 
+    // ── «تعديل الكلفة» (ADR-029) ─────────────────────────────────────────────────────────────
+    // { batchId, reason, locationIds, items: [{ productId | variantId, unitCost }] }. Requires
+    // Idempotency-Key. A long list comes in several calls with one batchId.
+    priv.post('/inventory/costs', async (request) => ({
+      data: await s.costs.adjustCosts(request.body, writeContextOf(request)),
+    }));
+    priv.get('/inventory/costs/log', async (request) => {
+      const rows = await s.costs.costLog(actorOf(request));
+      const names = await s.auth.displayNames(rows.map((r) => r.createdById));
+      return { data: rows.map((r) => ({ ...r, createdByName: names[r.createdById] ?? null })) };
+    });
+    priv.get('/inventory/costs/log/:id', async (request: Params<{ id: string }>) => ({
+      data: await s.costs.costLogLines(request.params.id, actorOf(request)),
+    }));
+
     // ── Shipments between branches (F-04): a transfer to the other branch is sent to the road;
     // the receiving end opens a scan of what arrived and confirms it like any session.
     priv.get(

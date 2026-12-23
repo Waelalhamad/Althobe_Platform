@@ -110,7 +110,10 @@ export async function applyMovements(
   });
 
   const movements = await repo.insertMovements(tx, rows);
-  for (const key of keys) await repo.updateBalance(tx, state.get(repo.balanceKeyOf(key))!);
+  await repo.updateBalances(
+    tx,
+    keys.map((key) => state.get(repo.balanceKeyOf(key))!),
+  );
 
   const result: LedgerResult = {
     movements: movements.map(toMovementView),
@@ -182,7 +185,11 @@ async function assertReferencesUsable(
   for (const id of variantIds) {
     const variant = variantById.get(id);
     if (!variant) throw new NotFoundError('variant', id);
-    if (!variant.isActive || !variant.product.isActive) throw new VariantInactiveError(id);
+    // A stopped item still in stock keeps a cost, and it may be wrong.
+    const onlyCost = entries.every((e) => e.variantId !== id || e.type === 'COST_ADJUSTMENT');
+    if (!onlyCost && (!variant.isActive || !variant.product.isActive)) {
+      throw new VariantInactiveError(id);
+    }
   }
   for (const id of locationIds) {
     const location = locationById.get(id);
@@ -225,6 +232,22 @@ function valueOf(
   previousValues: bigint[],
 ): { value: bigint; unitCostBase: bigint } {
   const qty = entry.quantity;
+
+  // ADR-029: no piece moves; the value becomes what the pieces cost, or moves by a given amount.
+  if (entry.recost) {
+    const value =
+      'by' in entry.recost
+        ? entry.recost.by
+        : entry.recost.toUnitCost * BigInt(balance.quantity) - balance.valueBaseAmount;
+    const after = balance.valueBaseAmount + value;
+    if (balance.quantity === 0 || after < 0n) {
+      throw new ReceiptCorrectionNotPossibleError({
+        ...keyOf(entry),
+        quantity: balance.quantity,
+      });
+    }
+    return { value, unitCostBase: divRoundHalfUp(after, BigInt(balance.quantity)) };
+  }
 
   // A received line taken back leaves at its own cost, not the average (developer report F-02),
   // so the books undo exactly what the receipt posted. Only while it is still there: the stock

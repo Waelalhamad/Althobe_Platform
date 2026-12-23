@@ -150,10 +150,18 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
    */
   async function syncInventory(): Promise<number> {
     let posted = 0;
+    // Past the saved cursor when a batch is too recent to move it: hundreds of movements at once
+    // (a cost list, a big receipt) are all posted now, not 500 now and the rest minutes later.
+    let after: bigint | null = null;
     for (;;) {
-      const { count, more } = await inTransaction(db, async (tx) => syncBatch(tx));
+      const from: bigint | null = after;
+      const { count, next }: { count: number; next: bigint | null } = await inTransaction(
+        db,
+        async (tx) => syncBatch(tx, from),
+      );
       posted += count;
-      if (!more) return posted;
+      if (next === null) return posted;
+      after = next;
     }
   }
 
@@ -167,12 +175,16 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
     await running;
   }
 
-  async function syncBatch(tx: Tx): Promise<{ count: number; more: boolean }> {
+  async function syncBatch(
+    tx: Tx,
+    after: bigint | null,
+  ): Promise<{ count: number; next: bigint | null }> {
     await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${SYNC_LOCK})`);
     const state = await tx.accountingSyncState.findUnique({ where: { name: 'inventory' } });
-    const afterSeq = state?.lastSeq ?? 0n;
+    const saved = state?.lastSeq ?? 0n;
+    const afterSeq = after !== null && after > saved ? after : saved;
     const movements = await deps.inventory.movementsAfter(tx, afterSeq, SYNC_BATCH);
-    if (movements.length === 0) return { count: 0, more: false };
+    if (movements.length === 0) return { count: 0, next: null };
 
     const already = await tx.journalEntry.findMany({
       where: { sourceType: INVENTORY_SOURCE, sourceId: { in: movements.map((m) => m.id) } },
@@ -195,7 +207,8 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
     const [clock] = await tx.$queryRaw<{ now: Date }[]>(Prisma.sql`SELECT now() AS now`);
     const now = clock!.now;
     const settled = movements.filter((m) => m.createdAt.getTime() < now.getTime() - SETTLED_MS);
-    if (settled.length) {
+    // The saved cursor never skips over a batch that was too recent to be sure of.
+    if (settled.length && afterSeq === saved) {
       const lastSeq = settled[settled.length - 1]!.seq;
       await tx.accountingSyncState.upsert({
         where: { name: 'inventory' },
@@ -203,9 +216,8 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
         update: { lastSeq },
       });
     }
-    // More to read only when the batch was full and the cursor moved; otherwise the rest is
-    // recent and was just posted.
-    return { count: drafts.length, more: movements.length === SYNC_BATCH && settled.length > 0 };
+    const last = movements[movements.length - 1]!.seq;
+    return { count: drafts.length, next: movements.length === SYNC_BATCH ? last : null };
   }
 
   async function inventoryAccounts(q: Queryable): Promise<InventoryAccounts> {
@@ -227,6 +239,7 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
       misc: await accountByRole(q, 'MISC_EXPENSE'),
       gifts: await accountByRole(q, 'GIFTS_EXPENSE'),
       shippingLoss: await accountByRole(q, 'SHIPPING_LOSS'),
+      costSettlement: await accountByRole(q, 'STOCK_COST_SETTLEMENT'),
     };
   }
 

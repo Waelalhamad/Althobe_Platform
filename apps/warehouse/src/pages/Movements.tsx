@@ -114,7 +114,13 @@ export function MovementsPage() {
                     className={`tabular p-3 font-bold ${m.quantity < 0 ? 'text-bad' : 'text-ok'}`}
                     dir="ltr"
                   >
-                    {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
+                    {m.type === 'COST_ADJUSTMENT' ? (
+                      <span className="text-ink-muted">—</span>
+                    ) : m.quantity > 0 ? (
+                      `+${m.quantity}`
+                    ) : (
+                      m.quantity
+                    )}
                   </td>
                   <td className="tabular p-3">{formatQuantity(m.balanceAfter)}</td>
                   <td className="p-3">{createdByName ?? '—'}</td>

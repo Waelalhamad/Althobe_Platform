@@ -10,6 +10,7 @@ type To =
   | '/products'
   | '/labels'
   | '/balances'
+  | '/costs'
   | '/stocktakes'
   | '/movements'
   | '/adjustments'
@@ -57,6 +58,7 @@ const NAV: { section: Section; group: string | null; items: NavItem[] }[] = [
     group: 'المخزون',
     items: [
       { to: '/balances', label: 'الأرصدة', anyOf: ['inventory.view'] },
+      { to: '/costs', label: 'تعديل الكلفة', anyOf: ['inventory.adjust.approve'] },
       {
         to: '/stocktakes',
         label: 'الجرد',

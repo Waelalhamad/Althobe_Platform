@@ -9,7 +9,7 @@ export interface BalanceKey {
 /** One requested change to the ledger. Built by service operations, applied by applyMovements. */
 export interface MovementEntry extends BalanceKey {
   type: MovementType;
-  /** Signed. Positive adds stock, negative removes it. Never zero. */
+  /** Signed. Positive adds stock, negative removes it. Zero only for a COST_ADJUSTMENT. */
   quantity: number;
   referenceType: ReferenceType;
   referenceId?: string | null;
@@ -27,6 +27,11 @@ export interface MovementEntry extends BalanceKey {
   pairedWith?: number;
   /** An undo: the movement it undoes and exactly the value that leaves or returns with it. */
   undo?: { movementId: string; value: bigint };
+  /**
+   * COST_ADJUSTMENT only (ADR-029): `toUnitCost` puts every piece at the location at this cost
+   * (USD cents); `by` moves the stock's value by this much, for a receipt corrected after it.
+   */
+  recost?: { toUnitCost: bigint } | { by: bigint };
   /** F-04: made by a shipment, the only thing that moves stock on the road between branches. */
   viaShipment?: boolean;
 }

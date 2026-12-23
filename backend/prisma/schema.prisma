@@ -50,6 +50,8 @@ enum MovementType {
   GIFT
   // Sent between branches and never arrived (F-04).
   SHIPPING_LOSS
+  // The cost of pieces in stock put right (ADR-029): their value moves, no piece does.
+  COST_ADJUSTMENT
 
   @@map("movement_type")
 }

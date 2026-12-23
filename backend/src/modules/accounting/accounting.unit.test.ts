@@ -20,6 +20,7 @@ const accounts: InventoryAccounts = {
   misc: 'misc',
   gifts: 'gifts',
   shippingLoss: 'shipping-loss',
+  costSettlement: 'cost-settlement',
 };
 
 function movement(overrides: Partial<MovementView>): MovementView {

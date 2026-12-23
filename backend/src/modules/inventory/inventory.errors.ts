@@ -26,6 +26,17 @@ export class ReceiptCostOnTheRoadError extends DomainError {
   }
 }
 
+/** A receipt's cost put right after the pieces' own cost was (ADR-029): it would count twice. */
+export class ReceiptCostAdjustedError extends DomainError {
+  constructor(variantId: string) {
+    super(
+      'RECEIPT_COST_ADJUSTED',
+      'The cost of these pieces was adjusted after the receipt: adjust it again there',
+      { variantId },
+    );
+  }
+}
+
 /** «تراجع» refused: the stock it would take back is no longer there at that value. */
 export class MovementUndoNotPossibleError extends DomainError {
   constructor(details: Record<string, unknown>) {

@@ -62,7 +62,9 @@ export type SystemRole =
   | 'SHIPPING_LOSS'
   // Membership points (ADR-021): the store's debt to members, and what the points cost.
   | 'LOYALTY_POINTS'
-  | 'LOYALTY_EXPENSE';
+  | 'LOYALTY_EXPENSE'
+  // The other side of a cost put right on stock (ADR-029): equity, never the profit.
+  | 'STOCK_COST_SETTLEMENT';
 
 /** A line about to be posted. amountBase is USD cents, debit positive. */
 export interface DraftLine {

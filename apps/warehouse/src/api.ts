@@ -1318,6 +1318,45 @@ export const api = {
   place: async (input: { locationId: string; productIds: string[]; shelfId: string | null }) =>
     request<Placement[]>('PUT', '/inventory/placements', input),
 
+  /** «تعديل الكلفة» (ADR-029): USD cents per piece for what is in stock at these locations. */
+  adjustCosts: async (
+    input: {
+      batchId: string;
+      reason: string;
+      locationIds: string[];
+      items: ({ productId: string; unitCost: string } | { variantId: string; unitCost: string })[];
+    },
+    idempotencyKey: string,
+  ) =>
+    request<{ changed: number; pieces: number; difference: string }>(
+      'POST',
+      '/inventory/costs',
+      input,
+      { 'idempotency-key': idempotencyKey },
+    ),
+  costLog: async () =>
+    get<
+      {
+        batchId: string;
+        createdByName: string | null;
+        reason: string;
+        createdAt: string;
+        changed: number;
+        pieces: number;
+        difference: string;
+      }[]
+    >('/inventory/costs/log'),
+  costLogLines: async (batchId: string) =>
+    get<
+      {
+        variant: Variant;
+        locationId: string;
+        quantity: number;
+        oldUnitCost: string;
+        newUnitCost: string;
+        difference: string;
+      }[]
+    >(`/inventory/costs/log/${batchId}`),
   /** The last confirmed receipts, newest first: which one to print labels for. */
   recentReceipts: async () =>
     get<

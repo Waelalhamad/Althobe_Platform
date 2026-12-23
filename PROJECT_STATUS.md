@@ -52,6 +52,10 @@ deployed.
   membership points online; returns; electronic payment; releasing unconfirmed orders
   automatically (staff cancel them).
 
+**Costs put right (2026-12-23, ADR-029):** «المخزون ← تعديل الكلفة»: the real cost of pieces in
+stock, by product or size, typed or pasted from a sheet; their value moves against 3902 تسوية كلفة
+البضاعة, with a log of who, when, why, and each cost before and after.
+
 **Store pricing and price labels (2026-12-22, ADR-028):** «المتجر ← تسعير المحل»: what the store
 holds, priced in dollars one by one or many at once (one price, or cost + a percentage); the shop's
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose

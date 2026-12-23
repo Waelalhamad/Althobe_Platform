@@ -95,6 +95,21 @@ export async function updateBalance(tx: Tx, balance: LockedBalance): Promise<voi
   });
 }
 
+/** The same for many balances in one statement: a whole receipt or a cost list at once. */
+export async function updateBalances(tx: Tx, balances: LockedBalance[]): Promise<void> {
+  if (balances.length === 0) return;
+  const rows = balances.map(
+    (b) =>
+      Prisma.sql`(${b.id}::uuid, ${b.quantity}::int, ${b.reservedQuantity}::int, ${b.valueBaseAmount}::bigint)`,
+  );
+  await tx.$executeRaw`
+    UPDATE inventory_balances AS b
+    SET quantity = v.quantity, reserved_quantity = v.reserved, value_base_amount = v.value,
+        version = b.version + 1, updated_at = now()
+    FROM (VALUES ${Prisma.join(rows)}) AS v(id, quantity, reserved, value)
+    WHERE b.id = v.id`;
+}
+
 export async function findBalance(q: Queryable, key: BalanceKey) {
   return q.inventoryBalance.findUnique({
     where: { variantId_locationId: { variantId: key.variantId, locationId: key.locationId } },
@@ -132,6 +147,9 @@ export async function listMovements(
       ...(args.variantId ? { variantId: args.variantId } : {}),
       ...(args.locationId ? { locationId: args.locationId } : {}),
       ...(args.locationIds ? { locationId: { in: args.locationIds } } : {}),
+      // A cost list writes hundreds at once, and no piece moved: they show for one item, and in
+      // the cost log (ADR-029).
+      ...(args.variantId ? {} : { type: { not: 'COST_ADJUSTMENT' } }),
       ...(args.beforeSeq !== undefined ? { seq: { lt: args.beforeSeq } } : {}),
     },
     orderBy: { seq: 'desc' },
