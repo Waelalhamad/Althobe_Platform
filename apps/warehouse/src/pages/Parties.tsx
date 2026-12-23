@@ -416,6 +416,9 @@ function PartyForm({
 
 const ENTRY_KIND: Record<string, string> = {
   BILL: 'بضاعة استلمناها',
+  BILL_CORRECTION: 'تصحيح استلام',
+  BILL_RECOST: 'تعديل حسب الكلفة',
+  BILL_MOVED: 'نقل استلام',
   PAYMENT: 'دفعنا له',
   INVOICE: 'فاتورة جملة',
   RECEIPT: 'قبضنا منه',
@@ -489,6 +492,7 @@ export function PartyPage() {
       </div>
 
       {manage && !customer && p.isActive && <ClaimReceipts party={p} />}
+      {manage && !customer && p.isActive && p.currency === 'USD' && <SupplierBills party={p} />}
       {editing && <PartyForm kind={p.kind} party={p} onDone={() => setEditing(false)} />}
       {settling && <SettleForm party={p} onDone={() => setSettling(false)} />}
 
@@ -635,6 +639,177 @@ function ClaimReceipts({ party }: { party: Party }) {
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * ADR-030: the supplier's receipts. Goods billed at a cost put right since («تعديل الكلفة») bring
+ * the debt with them; receipts written on the wrong supplier go to the right one.
+ */
+function SupplierBills({ party }: { party: Party }) {
+  const { data: receipts = [] } = useQuery({
+    queryKey: ['parties', 'receipts', party.id],
+    queryFn: async () => api.supplierReceipts(party.id),
+  });
+  const { data: suppliers = [] } = useQuery(partiesQuery('SUPPLIER'));
+  const refresh = useRefreshParties();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [toId, setToId] = useState('');
+  const [reason, setReason] = useState('');
+  const [recostReason, setRecostReason] = useState('الكلفة الصحيحة');
+  const [keys, setKeys] = useState(() => [crypto.randomUUID(), crypto.randomUUID()] as const);
+  const done = async () => {
+    setKeys([crypto.randomUUID(), crypto.randomUUID()]);
+    setPicked(new Set());
+    await refresh();
+  };
+
+  const difference = receipts.reduce((s, r) => s + BigInt(r.difference), 0n);
+  const off = receipts.filter((r) => r.difference !== '0');
+  const billed = receipts.reduce((s, r) => s + BigInt(r.billed), 0n);
+  const chosen = receipts.filter((r) => picked.has(r.sessionId));
+  const recost = useMutation({
+    mutationFn: async () => api.recostBills(party.id, { reason: recostReason.trim() }, keys[0]),
+    onSuccess: async (r) => {
+      toast(`تعدّل دين ${party.nameAr}: ${formatMoney(r.difference)}`);
+      await done();
+    },
+  });
+  const move = useMutation({
+    mutationFn: async () =>
+      api.moveReceipts(
+        party.id,
+        { toPartyId: toId, sessionIds: chosen.map((r) => r.sessionId), reason: reason.trim() },
+        keys[1],
+      ),
+    onSuccess: async (r) => {
+      toast(`انتقل ${r.receipts} استلام (${r.pieces} قطعة) — ${formatMoney(r.value)}`);
+      await done();
+    },
+  });
+  if (!receipts.length) return null;
+
+  return (
+    <>
+      {off.length > 0 && (
+        <Card className="mb-6 border-warn">
+          <h2 className="text-lg font-bold">الدين مو على الكلفة الصحيحة</h2>
+          <p className="mt-1 text-ink-muted">
+            كلفة بضاعة {off.length} استلام تعدّلت بعد ما وصلت. الفواتير مسجّلة{' '}
+            <b className="tabular">{formatMoney(billed.toString())}</b>، والصحيح{' '}
+            <b className="tabular">{formatMoney((billed + difference).toString())}</b> (الفرق{' '}
+            <b className="tabular">{formatMoney(difference.toString())}</b>). بينحسب كل يلي
+            استلمناه، حتى يلي انباع أو انتقل. الفرق بيروح من «تسوية كلفة البضاعة»، والمخزون
+            والصناديق ما بيتغيروا.
+          </p>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <div className="w-72">
+              <Field label="السبب">
+                <Input value={recostReason} onChange={(e) => setRecostReason(e.target.value)} />
+              </Field>
+            </div>
+            <ConfirmButton
+              disabled={recostReason.trim().length < 3 || recost.isPending}
+              onConfirm={() => recost.mutate()}
+            >
+              عدّل الدين حسب الكلفة
+            </ConfirmButton>
+          </div>
+          {recost.error && (
+            <div className="mt-3">
+              <Alert>{errorText(recost.error)}</Alert>
+            </div>
+          )}
+        </Card>
+      )}
+
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-bold">
+            استلاماته ({receipts.length}) ·{' '}
+            <span className="tabular">{formatMoney(billed.toString())}</span>
+          </h2>
+          <Button variant="secondary" onClick={() => setOpen((o) => !o)}>
+            {open ? 'إخفاء' : 'عرض / نقل لمورد تاني'}
+          </Button>
+        </div>
+        {open && (
+          <>
+            <p className="mt-1 text-sm text-ink-muted">
+              استلام انسجّل على {party.nameAr} بالغلط؟ علّم عليه واختار المورد الصحيح.
+            </p>
+            <div className="mt-3 max-h-96 overflow-auto">
+              <table className="w-full">
+                <tbody>
+                  {receipts.map((r) => (
+                    <tr key={r.sessionId} className="border-t border-stone first:border-0">
+                      <td className="p-2">
+                        <label className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            className="size-5"
+                            checked={picked.has(r.sessionId)}
+                            onChange={() =>
+                              setPicked((old) => {
+                                const next = new Set(old);
+                                if (!next.delete(r.sessionId)) next.add(r.sessionId);
+                                return next;
+                              })
+                            }
+                          />
+                          <span className="tabular">
+                            {new Date(r.committedAt).toLocaleDateString('ar-SY-u-nu-latn')}
+                          </span>
+                        </label>
+                      </td>
+                      <td className="p-2">{r.goods.join('، ')}</td>
+                      <td className="tabular p-2">{r.pieces} قطعة</td>
+                      <td className="tabular p-2 text-end font-bold">{formatMoney(r.billed)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {chosen.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                <div className="w-64">
+                  <Field label="انقلهن إلى">
+                    <Select value={toId} onChange={(e) => setToId(e.target.value)}>
+                      <option value="">— اختر المورد —</option>
+                      {suppliers
+                        .filter((s) => s.id !== party.id && s.isActive && s.currency === 'USD')
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.nameAr}
+                          </option>
+                        ))}
+                    </Select>
+                  </Field>
+                </div>
+                <div className="w-72">
+                  <Field label="السبب">
+                    <Input value={reason} onChange={(e) => setReason(e.target.value)} />
+                  </Field>
+                </div>
+                <ConfirmButton
+                  disabled={!toId || reason.trim().length < 3 || move.isPending}
+                  onConfirm={() => move.mutate()}
+                >
+                  انقل {chosen.length} استلام ({chosen.reduce((n, r) => n + r.pieces, 0)} قطعة)
+                </ConfirmButton>
+              </div>
+            )}
+            {move.error && (
+              <div className="mt-3">
+                <Alert>{errorText(move.error)}</Alert>
+              </div>
+            )}
+          </>
+        )}
+      </Card>
+    </>
   );
 }
 

@@ -34,5 +34,5 @@ differences. Until the costs are right, every sale's profit is wrong.
 
 ## Consequences
 
-- What suppliers are owed does not move: a bill entered at 1 $ a piece stays at 1 $ a piece.
+- What suppliers are owed does not move by itself: ADR-030 brings their bills to the new cost.
 - A piece sold at the stand-in cost and returned later comes back at that cost.

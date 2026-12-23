@@ -84,6 +84,24 @@ export const claimReceiptsSchema = z.object({
   dryRun: z.boolean().default(false),
 });
 
+/** ADR-030: a supplier's bills brought to the costs put right since. */
+export const recostBillsSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  /** Only say what would happen. */
+  dryRun: z.boolean().default(false),
+});
+
+/** ADR-030: receipts written on the wrong supplier. */
+export const moveReceiptsSchema = z.object({
+  toPartyId: z.uuid(),
+  sessionIds: z
+    .array(z.uuid())
+    .min(1)
+    .max(1000)
+    .transform((list) => [...new Set(list)]),
+  reason: z.string().trim().min(3).max(300),
+});
+
 export const settleSchema = z.object({
   side: z.enum(['PAYABLE', 'RECEIVABLE']),
   boxId: z.uuid().optional(),

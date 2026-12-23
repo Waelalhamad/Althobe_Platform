@@ -61,6 +61,10 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Supplier bills at the right cost (2026-12-23, ADR-030):** on a supplier's page, «عدّل الدين حسب
+الكلفة» brings their bills to the costs put right since (3902 ↔ 2101), and receipts written on the
+wrong supplier move to the right one.
+
 **Retail price in dollars (2026-12-21, ADR-027):** each product's retail price in Syria is set in
 dollars («المفرق — سوريا ($)»); the till and the online store charge it in pounds at the owner's
 rate, rounded up to 100 ل.س (a pound price typed by hand still wins). The till takes Syrian pounds

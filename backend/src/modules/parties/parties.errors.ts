@@ -63,3 +63,10 @@ export class ReceiptHasSourceError extends DomainError {
     });
   }
 }
+
+/** ADR-030: a receipt is moved from the supplier it is written on, to another. */
+export class ReceiptNotOfPartyError extends DomainError {
+  constructor(sessionId: string, partyId: string) {
+    super('RECEIPT_NOT_OF_PARTY', 'This receipt is not on that supplier', { sessionId, partyId });
+  }
+}

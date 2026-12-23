@@ -1090,6 +1090,19 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await par.claimReceipts(request.params.id, request.body, writeContextOf(request)),
     }));
 
+    // ADR-030: a supplier's receipts; their bills at the costs put right; receipts to another supplier.
+    priv.get('/parties/:id/receipts', async (request: Id) => ({
+      data: await par.receiptsOf(request.params.id, actorOf(request)),
+    }));
+
+    priv.post('/parties/:id/recost-bills', async (request: Id) => ({
+      data: await par.recostBills(request.params.id, request.body, writeContextOf(request)),
+    }));
+
+    priv.post('/parties/:id/move-receipts', async (request: Id) => ({
+      data: await par.moveReceipts(request.params.id, request.body, writeContextOf(request)),
+    }));
+
     priv.get('/parties/:id', async (request: Id) => ({
       data: await par.getParty(request.params.id, actorOf(request)),
     }));

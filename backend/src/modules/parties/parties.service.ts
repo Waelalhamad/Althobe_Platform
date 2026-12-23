@@ -23,6 +23,7 @@ import {
   PartyCurrencyMismatchError,
   PartyNotUsableError,
   ReceiptHasSourceError,
+  ReceiptNotOfPartyError,
   UnassignedTooSmallError,
   WrongSessionKindError,
 } from './parties.errors.js';
@@ -30,9 +31,11 @@ import {
   claimReceiptsSchema,
   createPartySchema,
   goodsOutTermsSchema,
+  moveReceiptsSchema,
   partiesQuerySchema,
   partyCashSchema,
   receiptTermsSchema,
+  recostBillsSchema,
   settleSchema,
   updatePartySchema,
   type PartyKind,
@@ -219,6 +222,84 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       receivable: { books: receivable, named: customers, unassigned: receivable - customers },
       payable: { books: payable, named: suppliers, unassigned: payable - suppliers },
     };
+  }
+
+  /**
+   * ADR-030: a supplier's receipts, what each is billed at (corrections and earlier recosts
+   * included), and what its pieces cost now that costs were put right.
+   */
+  async function billsOf(q: Queryable, partyId: string, ids?: readonly string[]) {
+    const terms = await q.receiptTerms.findMany({
+      where: { partyId, ...(ids ? { sessionId: { in: [...ids] } } : {}) },
+      select: { sessionId: true },
+    });
+    const sessionIds = terms.map((t) => t.sessionId);
+    const recosted = new Map(
+      (
+        await q.partyEntry.groupBy({
+          by: ['receiptId'],
+          where: { kind: 'BILL_RECOST', receiptId: { in: sessionIds } },
+          _sum: { amount: true },
+        })
+      ).map((r) => [r.receiptId, r._sum.amount ?? 0n]),
+    );
+    return (await deps.scanSessions.receiptsAtCostNow(q, sessionIds)).map((r) => {
+      const billed = r.value + (recosted.get(r.sessionId) ?? 0n);
+      return { ...r, billed, difference: r.valueNow - billed };
+    });
+  }
+
+  /**
+   * Brings these bills to what their pieces cost now: a row per receipt on the supplier's account,
+   * and one entry between them and 3902, where the stock's own difference went (ADR-029).
+   */
+  async function recost(
+    tx: Tx,
+    party: Party,
+    bills: { sessionId: string; committedAt: Date; difference: bigint }[],
+    reason: string,
+    ctx: ActorContext,
+  ) {
+    const changed = bills.filter((b) => b.difference !== 0n);
+    const total = changed.reduce((s, b) => s + b.difference, 0n);
+    if (!changed.length) return null;
+    const entryId =
+      total === 0n
+        ? null
+        : await deps.accounting.postPartyEntry(tx, {
+            side: 'PAYABLE',
+            control: { currency: 'USD', amount: -total, base: -total },
+            other: { role: 'STOCK_COST_SETTLEMENT', base: total },
+            voucherType: 'JOURNAL',
+            sourceType: 'SUPPLIER_BILLS_RECOST',
+            sourceId: uuidv7(),
+            branch: party.branch as Branch,
+            memo: `تعديل دين ${party.nameAr} حسب الكلفة الصحيحة — ${reason}`,
+            createdById: ctx.userId,
+          });
+    await tx.partyEntry.createMany({
+      data: changed.map((b) => ({
+        partyId: party.id,
+        kind: 'BILL_RECOST',
+        amount: b.difference,
+        amountBase: b.difference,
+        sourceType: 'RECEIPT_RECOST',
+        sourceId: uuidv7(),
+        receiptId: b.sessionId,
+        journalEntryId: entryId,
+        note: `استلام ${b.committedAt.toISOString().slice(0, 10)} — ${reason}`,
+        createdById: ctx.userId,
+      })),
+    });
+    return entryId;
+  }
+
+  /** Costs put right are in dollars: only a supplier kept in dollars can follow them. */
+  function inDollars(party: Party): Party {
+    if (party.currency !== 'USD') {
+      throw new PartyCurrencyMismatchError(party.id, party.currency, ['USD']);
+    }
+    return party;
   }
 
   return {
@@ -588,6 +669,17 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
                 },
               });
             }
+            // ADR-030: a bill already brought to the right cost stays at it: its pieces that came
+            // or went by this correction count at that cost, not at the receipt's.
+            if (
+              terms?.partyId &&
+              (await tx.partyEntry.count({
+                where: { kind: 'BILL_RECOST', receiptId: sessionId },
+              }))
+            ) {
+              const party = await lockParty(tx, terms.partyId);
+              await recost(tx, party, await billsOf(tx, party.id, [sessionId]), reason, ctx);
+            }
             if (terms && (terms.source === 'OPENING' || terms.source === 'OWNER')) {
               for (const [currency, t] of byCurrency) {
                 if (t.base === 0n) continue;
@@ -800,6 +892,135 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
         suppliers: list(totals.SUPPLIER),
         books: await unassigned(db),
       };
+    },
+
+    /** A supplier's receipts: what came, what each is billed at, and what it cost in truth. */
+    async receiptsOf(partyId: string, ctx: ActorContext) {
+      assertPermission(ctx, PERMISSIONS.parties.manage);
+      return (await billsOf(db, partyId)).map(({ value: _, valueNow: __, ...r }) => r).reverse();
+    },
+
+    /**
+     * «تعديل الدين حسب الكلفة» (ADR-030): goods billed at a stand-in cost, whose real cost came
+     * later through «تعديل الكلفة». Every piece received counts, sold or moved since or not.
+     * Run again, it adds only what changed.
+     */
+    async recostBills(partyId: string, input: unknown, ctx: WriteContext) {
+      assertPermission(ctx, PERMISSIONS.parties.manage);
+      const data = parse(recostBillsSchema, input);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          {
+            key: ctx.idempotencyKey,
+            operation: 'parties.bills.recost',
+            request: { partyId, ...data },
+          },
+          async () => {
+            const party = inDollars(usable(await lockParty(tx, partyId), 'SUPPLIER'));
+            const bills = await billsOf(tx, partyId);
+            const result = {
+              partyId,
+              receipts: bills.length,
+              changed: bills.filter((b) => b.difference !== 0n).length,
+              pieces: bills.reduce((n, b) => n + b.pieces, 0),
+              billed: bills.reduce((s, b) => s + b.billed, 0n),
+              right: bills.reduce((s, b) => s + b.valueNow, 0n),
+              difference: bills.reduce((s, b) => s + b.difference, 0n),
+              journalEntryId: null as string | null,
+            };
+            if (data.dryRun || !result.changed) return result;
+            result.journalEntryId = await recost(tx, party, bills, data.reason, ctx);
+            await writeAudit(tx, {
+              actorId: ctx.userId,
+              action: 'parties.bills.recost',
+              entityType: 'party',
+              entityId: partyId,
+              after: { ...result, reason: data.reason },
+            });
+            return result;
+          },
+        ),
+      );
+    },
+
+    /**
+     * Receipts written on the wrong supplier (ADR-030) go to the right one, at what they are billed
+     * at. Together the suppliers are owed the same: the books, the stock and its cost do not move.
+     * Payments stay with whoever was paid.
+     */
+    async moveReceipts(fromPartyId: string, input: unknown, ctx: WriteContext) {
+      assertPermission(ctx, PERMISSIONS.parties.manage);
+      const data = parse(moveReceiptsSchema, input);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          {
+            key: ctx.idempotencyKey,
+            operation: 'parties.receipts.move',
+            request: { fromPartyId, ...data },
+          },
+          async () => {
+            if (fromPartyId === data.toPartyId) {
+              throw new ReceiptNotOfPartyError(data.sessionIds[0]!, fromPartyId);
+            }
+            // Always in the same order, so two moves cannot wait for each other.
+            const locked = new Map<string, Party>();
+            for (const id of [fromPartyId, data.toPartyId].sort()) {
+              locked.set(id, await lockParty(tx, id));
+            }
+            const from = inDollars(locked.get(fromPartyId)!);
+            const to = inDollars(usable(locked.get(data.toPartyId)!, 'SUPPLIER'));
+            const bills = await billsOf(tx, from.id, data.sessionIds);
+            for (const id of data.sessionIds) {
+              if (!bills.some((b) => b.sessionId === id)) {
+                throw new ReceiptNotOfPartyError(id, from.id);
+              }
+            }
+            await tx.receiptTerms.updateMany({
+              where: { sessionId: { in: data.sessionIds }, partyId: from.id },
+              data: { partyId: to.id },
+            });
+            const row = (
+              b: (typeof bills)[number],
+              party: Party,
+              amount: bigint,
+              what: string,
+            ) => ({
+              partyId: party.id,
+              kind: 'BILL_MOVED',
+              amount,
+              amountBase: amount,
+              sourceType: 'RECEIPT_MOVED',
+              sourceId: uuidv7(),
+              receiptId: b.sessionId,
+              note: `استلام ${b.committedAt.toISOString().slice(0, 10)} (${b.pieces} قطعة) ${what} — ${data.reason}`,
+              createdById: ctx.userId,
+            });
+            await tx.partyEntry.createMany({
+              data: bills
+                .filter((b) => b.billed !== 0n)
+                .flatMap((b) => [
+                  row(b, from, -b.billed, `انتقل إلى ${to.nameAr}`),
+                  row(b, to, b.billed, `انتقل من ${from.nameAr}`),
+                ]),
+            });
+            const result = {
+              receipts: bills.length,
+              pieces: bills.reduce((n, b) => n + b.pieces, 0),
+              value: bills.reduce((s, b) => s + b.billed, 0n),
+            };
+            await writeAudit(tx, {
+              actorId: ctx.userId,
+              action: 'parties.receipts.move',
+              entityType: 'party',
+              entityId: from.id,
+              after: { ...result, ...data },
+            });
+            return result;
+          },
+        ),
+      );
     },
 
     /**

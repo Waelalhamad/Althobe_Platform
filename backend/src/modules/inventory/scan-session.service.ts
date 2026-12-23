@@ -905,6 +905,99 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
       });
     },
 
+    /**
+     * Trusted call for parties (ADR-030): these receipts with what their pieces cost now that costs
+     * were put right («تعديل الكلفة») after they came in — every piece received, gone since or not.
+     * - A size's last cost adjustment since the receipt gives its cost.
+     * - A size with none, because none was left in stock, takes its product's, if all sizes agree.
+     * - Otherwise the receipt's own cost stands (also a size in stock whose cost was left as it was).
+     */
+    async receiptsAtCostNow(q: Queryable, ids: readonly string[]) {
+      const receipts = await this.committedReceipts(q, ids);
+      const came = await q.inventoryMovement.findMany({
+        where: {
+          referenceType: 'SCAN_SESSION',
+          referenceId: { in: receipts.map((r) => r.sessionId) },
+        },
+        orderBy: { seq: 'asc' },
+        select: {
+          referenceId: true,
+          variantId: true,
+          quantity: true,
+          valueBaseAmount: true,
+          seq: true,
+        },
+      });
+      const products = new Map<string, string>();
+      const names = new Map<string, string>();
+      for (const v of await deps.catalogue.variantsByIds(q, [
+        ...new Set(came.map((m) => m.variantId)),
+      ])) {
+        products.set(v.id, v.product.id);
+        names.set(v.id, v.product.nameAr);
+      }
+      const adjusted = await q.inventoryMovement.findMany({
+        where: {
+          type: 'COST_ADJUSTMENT',
+          // A cost someone set, not one that only moved beside a corrected receipt.
+          unitCostAmount: { not: null },
+          variant: { productId: { in: [...new Set(products.values())] } },
+        },
+        orderBy: { seq: 'asc' },
+        select: {
+          variantId: true,
+          seq: true,
+          unitCostBaseAmount: true,
+          variant: { select: { productId: true } },
+        },
+      });
+      const byProduct = groupBy(adjusted, (a) => a.variant.productId);
+      const history = groupBy(
+        await q.inventoryMovement.findMany({
+          where: { variantId: { in: [...products.keys()] } },
+          select: { variantId: true, seq: true, quantity: true },
+        }),
+        (m) => m.variantId,
+      );
+      const stockBefore = (variantId: string, seq: bigint) =>
+        (history.get(variantId) ?? []).reduce((n, m) => (m.seq < seq ? n + m.quantity : n), 0);
+
+      const costNow = (variantId: string, since: bigint): bigint | null => {
+        const after = (byProduct.get(products.get(variantId) ?? '') ?? []).filter(
+          (a) => a.seq > since,
+        );
+        const own = after.filter((a) => a.variantId === variantId).at(-1);
+        if (own) return own.unitCostBaseAmount;
+        const last = after.at(-1);
+        if (!last || stockBefore(variantId, last.seq) > 0) return null;
+        const lastOfSize = new Map(after.map((a) => [a.variantId, a.unitCostBaseAmount]));
+        const costs = new Set(lastOfSize.values());
+        return costs.size === 1 ? last.unitCostBaseAmount : null;
+      };
+
+      const byReceipt = groupBy(came, (m) => m.referenceId!);
+      return receipts.map(({ byCurrency, ...r }) => {
+        const own = byReceipt.get(r.sessionId) ?? [];
+        const lines = groupBy(own, (m) => m.variantId);
+        let valueNow = 0n;
+        for (const [variantId, moves] of lines) {
+          const quantity = moves.reduce((n, m) => n + m.quantity, 0);
+          const cost = costNow(variantId, own[0]!.seq);
+          valueNow +=
+            cost === null
+              ? moves.reduce((n, m) => n + m.valueBaseAmount, 0n)
+              : cost * BigInt(quantity);
+        }
+        return {
+          ...r,
+          currencies: [...byCurrency.keys()],
+          /** What came in it: «يلك», «فروة»… */
+          goods: [...new Set([...lines.keys()].flatMap((id) => names.get(id) ?? []))],
+          valueNow,
+        };
+      });
+    },
+
     async cancelSession(input: SessionRef, ctx: ActorContext): Promise<void> {
       const data = parse(sessionRefSchema, input);
       await inTransaction(db, async (tx) => {
@@ -929,6 +1022,17 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
 }
 
 export type ScanSessionService = ReturnType<typeof createScanSessionService>;
+
+function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
 
 function entryTypeOf(kind: ScanSessionKind) {
   switch (kind) {

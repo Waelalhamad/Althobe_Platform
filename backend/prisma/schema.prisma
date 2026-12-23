@@ -682,6 +682,7 @@ model ScanSession {
   events           ScanSessionEvent[]
   receiptTerms     ReceiptTerms?
   gift             Gift?
+  partyEntries     PartyEntry[]
   shipmentSent     Shipment?          @relation("ShipmentSend")
   shipmentReceived Shipment?          @relation("ShipmentReceive")
 
@@ -1200,6 +1201,8 @@ model PartyEntry {
   sourceType     String   @map("source_type")
   sourceId       String   @map("source_id") @db.Uuid
   journalEntryId String?  @map("journal_entry_id") @db.Uuid
+  // ADR-030: the receipt a BILL_RECOST or BILL_MOVED row is about.
+  receiptId      String?  @map("receipt_id") @db.Uuid
   note           String?
   createdById    String   @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1207,9 +1210,11 @@ model PartyEntry {
   party        Party         @relation(fields: [partyId], references: [id])
   journalEntry JournalEntry? @relation(fields: [journalEntryId], references: [id])
   createdBy    User          @relation(fields: [createdById], references: [id])
+  receipt      ScanSession?  @relation(fields: [receiptId], references: [id])
 
   @@unique([kind, sourceId], map: "uq_party_entries_source")
   @@index([partyId, createdAt], map: "idx_party_entries_party")
+  @@index([receiptId], map: "idx_party_entries_receipt")
   @@map("party_entries")
 }
 

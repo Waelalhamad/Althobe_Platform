@@ -1119,7 +1119,16 @@ export interface Party {
 export interface PartyDetail extends Party {
   entries: {
     id: string;
-    kind: 'BILL' | 'PAYMENT' | 'INVOICE' | 'RECEIPT' | 'POS_SALE' | 'POS_REFUND';
+    kind:
+      | 'BILL'
+      | 'BILL_CORRECTION'
+      | 'BILL_RECOST'
+      | 'BILL_MOVED'
+      | 'PAYMENT'
+      | 'INVOICE'
+      | 'RECEIPT'
+      | 'POS_SALE'
+      | 'POS_REFUND';
     amount: string;
     balance: string;
     sourceType: string;
@@ -1129,6 +1138,26 @@ export interface PartyDetail extends Party {
     createdBy: string;
     createdAt: string;
   }[];
+}
+
+/** ADR-030: a supplier's receipt, what it is billed at, and how far that is from its real cost. */
+export interface SupplierReceipt {
+  sessionId: string;
+  committedAt: string;
+  pieces: number;
+  goods: string[];
+  /** USD cents. */
+  billed: string;
+  difference: string;
+}
+
+export interface RecostResult {
+  receipts: number;
+  changed: number;
+  pieces: number;
+  billed: string;
+  right: string;
+  difference: string;
 }
 
 export interface PartiesSummary {
@@ -1499,6 +1528,26 @@ export const api = {
     request<ClaimResult>('POST', `/parties/${id}/claim-receipts`, input, {
       'idempotency-key': idempotencyKey,
     }),
+  supplierReceipts: async (id: string) => get<SupplierReceipt[]>(`/parties/${id}/receipts`),
+  recostBills: async (
+    id: string,
+    input: { reason: string; dryRun?: boolean },
+    idempotencyKey: string,
+  ) =>
+    request<RecostResult>('POST', `/parties/${id}/recost-bills`, input, {
+      'idempotency-key': idempotencyKey,
+    }),
+  moveReceipts: async (
+    id: string,
+    input: { toPartyId: string; sessionIds: string[]; reason: string },
+    idempotencyKey: string,
+  ) =>
+    request<{ receipts: number; pieces: number; value: string }>(
+      'POST',
+      `/parties/${id}/move-receipts`,
+      input,
+      { 'idempotency-key': idempotencyKey },
+    ),
   settleUnassigned: async (
     input: {
       side: 'PAYABLE' | 'RECEIVABLE';
