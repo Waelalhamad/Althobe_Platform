@@ -83,6 +83,8 @@ export const PERMISSIONS = {
     undo: 'admin.undo',
     // Gifts (developer report F-06): only the owner gives them.
     gifts: 'admin.gifts',
+    // «استخدام المنصة»: how the platform is used (ADR-031).
+    usage: 'admin.usage',
   },
 } as const;
 

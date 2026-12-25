@@ -27,6 +27,7 @@ import { StocktakesPage } from './pages/Stocktakes';
 import { LocationsPage } from './pages/Locations';
 import { ShelvesPage } from './pages/Shelves';
 import { RatesPage } from './pages/Rates';
+import { UsagePage } from './pages/Usage';
 import { UsersPage } from './pages/Users';
 import { AccountsPage, StatementPage } from './pages/Accounts';
 import { ClosePage } from './pages/Close';
@@ -181,6 +182,15 @@ const routes = [
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/reports', component: ReportsPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/users', component: UsersPage }),
+  // How the platform is used (ADR-031), for the owner
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/usage',
+    validateSearch: (search: Record<string, unknown>): { week?: string | undefined } => ({
+      week: optionalString(search.week),
+    }),
+    component: UsagePage,
+  }),
   createRoute({ getParentRoute: () => appRoute, path: '/locations', component: LocationsPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/shelves', component: ShelvesPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/pricing', component: PricingPage }),

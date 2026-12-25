@@ -39,6 +39,7 @@ import {
 } from '../queries';
 import { categoryPath, categoryTree } from './Categories';
 import { TermHint } from './Help';
+import { useNoResult } from '../usage';
 import {
   EditableAmount,
   GroupPicker,
@@ -392,6 +393,7 @@ export function ProductsTable({
   const filtered = Boolean(
     categoryId || search.trim() || price || Object.values(filters).some(Boolean),
   );
+  useNoResult(filtered && !loading && visible.length === 0);
   const clear = () => {
     setFilters({});
     setSearch('');

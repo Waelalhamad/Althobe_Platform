@@ -10,6 +10,7 @@ import {
   ROLE_INFO,
   type PrintRole,
 } from './print-agent';
+import { trackPrint } from './usage';
 
 // Printing through the agent: what is on screen (a receipt, a label, a waybill) is drawn as an
 // image at the printer's own dots — 203 dpi on the Xprinters — and sent to the right printer.
@@ -148,13 +149,20 @@ export async function printWithAgent(
   make: () => Promise<PrintJob>,
   jobId: string = crypto.randomUUID(),
 ): Promise<boolean> {
-  if (!agentToken.get()) return false;
-  const state = (await agentStatus())?.roles[role];
-  if (!state?.installed) return false;
-  if (!state.ready) throw new AgentError(state.error ?? 'PRINT_FAILED');
-  const job = await make();
-  await agentPrint(role, jobId, job.pages, { widthMm: job.widthMm, heightMm: job.heightMm });
-  return true;
+  try {
+    const state = agentToken.get() ? (await agentStatus())?.roles[role] : undefined;
+    if (!state?.installed) {
+      trackPrint('NOT_SET_UP');
+      return false;
+    }
+    if (!state.ready) throw new AgentError(state.error ?? 'PRINT_FAILED');
+    const job = await make();
+    await agentPrint(role, jobId, job.pages, { widthMm: job.widthMm, heightMm: job.heightMm });
+    return true;
+  } catch (error) {
+    trackPrint(error instanceof AgentError ? error.code : 'PRINT_FAILED');
+    throw error;
+  }
 }
 
 export const dpiOf = (role: PrintRole) => ROLE_INFO[role].dpi;

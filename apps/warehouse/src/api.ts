@@ -1,6 +1,8 @@
 // Hand-typed client for the Phase 2 endpoints (docs/api.md). Phase 3 replaces this with a client
 // generated from the OpenAPI document. Money and sequence numbers arrive as strings.
 
+import { trackError } from './usage';
+
 export type LocationKind = 'WAREHOUSE' | 'STORE' | 'TRANSIT';
 export type SessionKind =
   'OPENING' | 'RECEIVE' | 'TRANSFER' | 'DAMAGE' | 'SALE' | 'RETURN' | 'GIFT' | 'SHIPMENT_IN';
@@ -862,6 +864,46 @@ export class ApiError extends Error {
   }
 }
 
+/** How the platform was used in one week, Saturday to Friday (ADR-031). */
+export interface UsageSummary {
+  week: string;
+  /** Whether any screen reported that week; before that only the stock work is known. */
+  recorded: boolean;
+  views: number;
+  minutes: number;
+  pages: { page: string; views: number; minutes: number; devices: number }[];
+  errors: { code: string; page: string; action: string | null; count: number }[];
+  prints: { code: string; count: number }[];
+  noResults: { page: string; count: number }[];
+  people: { name: string; views: number; minutes: number; errors: number; devices: number }[];
+  devices: { device: string; name: string; minutes: number; lastAt: string }[];
+  sessions: {
+    kind: SessionKind;
+    opened: number;
+    done: number;
+    cancelled: number;
+    left: number;
+    leftEmpty: number;
+  }[];
+  scans: number;
+  typed: number;
+  corrections: number;
+}
+
+export interface UsageSuggestion {
+  key: 'SHARED_ACCOUNT' | 'LEFT_OPEN' | 'CORRECTIONS' | 'TYPED' | 'ERROR' | 'PRINT' | 'NO_RESULT';
+  count: number;
+  of?: number;
+  about?: string;
+}
+
+export interface UsageReport {
+  weeks: string[];
+  current: UsageSummary;
+  previous: UsageSummary;
+  suggestions: UsageSuggestion[];
+}
+
 /** What كشخة's online store shows of a product (ADR-024). */
 export interface StoreListing {
   productId: string;
@@ -969,12 +1011,17 @@ async function request<T>(
       ...extraHeaders,
     },
     body: body === undefined ? null : JSON.stringify(body),
+  }).catch((error: unknown) => {
+    trackError('NETWORK', method, path);
+    throw error;
   });
   const json = (await response.json().catch(() => ({}))) as {
     data?: T;
     error?: { code: string; message: string; details?: Record<string, unknown> };
   };
   if (!response.ok) {
+    // 401: simply not logged in yet, or no longer.
+    if (response.status !== 401) trackError(json.error?.code ?? 'NETWORK', method, path);
     throw new ApiError(
       response.status,
       json.error?.code ?? 'NETWORK',
@@ -1801,6 +1848,7 @@ export const api = {
     request<{ balance: string }>('POST', `/payroll/employees/${employeeId}/${kind}`, input, {
       'idempotency-key': idempotencyKey,
     }),
+  usageReport: async (week?: string) => get<UsageReport>(`/usage/report?${query({ week })}`),
   payrollSummary: async () => get<PayrollSummary>('/payroll/summary'),
   payrollRuns: async () => get<PayrollRun[]>('/payroll/runs'),
   payrollRun: async (id: string) => get<PayrollRunDetail>(`/payroll/runs/${id}`),

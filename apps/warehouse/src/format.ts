@@ -116,6 +116,10 @@ const ERRORS: Record<string, string> = {
     'لا توجد وردية مفتوحة في المتجر. افتح وردية المتجر من «نقطة البيع» أولاً، ثم سجّل التسليم.',
 };
 
+/** An error known only by its code (استخدام المنصة). */
+export const errorCodeText = (code: string): string =>
+  ERRORS[code] ?? (code.endsWith('_NOT_FOUND') ? ERRORS.NOT_FOUND! : `خطأ: ${code}`);
+
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     // A type still chosen in categories: name them, so the owner knows where to remove it.

@@ -32,6 +32,7 @@ import {
   placementsQuery,
   shelvesQuery,
 } from '../queries';
+import { useNoResult } from '../usage';
 
 const route = getRouteApi('/app/balances');
 
@@ -74,6 +75,7 @@ export function BalancesPage() {
           : codeOf(v) === shelf || codeOf(v).startsWith(`${shelf}-`))),
   );
   const filtering = filters.filtering || Boolean(status) || Boolean(shelf);
+  useNoResult(filtering && !isLoading && visible.length === 0);
   const clear = () => {
     filters.clear();
     setStatus('');

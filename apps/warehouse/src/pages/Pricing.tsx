@@ -30,6 +30,7 @@ import { PhotoThumb } from '../photo';
 import { agentErrorText } from '../print-agent';
 import { can, meQuery, pricingQuery, shopRateQuery } from '../queries';
 import { useVariantFilters } from '../stock-filters';
+import { useNoResult } from '../usage';
 import { EditableAmount } from './catalogue-parts';
 import { useStore } from './Pos';
 
@@ -75,6 +76,7 @@ export function PricingPage() {
   const filters = useVariantFilters(rows.map((r) => r.variant));
   const matching = rows.filter((r) => filters.matches(r.variant));
   const visible = matching.filter((r) => !status || statusOf(r) === status);
+  useNoResult(!isLoading && rows.length > 0 && visible.length === 0);
 
   const groups: Group[] = [];
   const byProduct = new Map<string, Group>();

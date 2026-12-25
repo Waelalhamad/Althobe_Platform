@@ -21,6 +21,7 @@ import { createShelvesService } from './modules/inventory/shelves.service.js';
 import { createShipmentsService } from './modules/inventory/shipments.service.js';
 import { createStocktakeService } from './modules/inventory/stocktake.service.js';
 import { createStoreService } from './modules/store/store.service.js';
+import { createUsageService } from './modules/usage/usage.service.js';
 
 /** Composition root: the only place modules are wired together. No DI container needed. */
 export function createServices(
@@ -84,6 +85,7 @@ export function createServices(
     shelves: createShelvesService(db, { locations }),
     costs: createCostsService(db, ledgerDeps),
     stocktakes: createStocktakeService(db, ledgerDeps),
+    usage: createUsageService(db, { scanSessions, inventory }),
   };
 }
 

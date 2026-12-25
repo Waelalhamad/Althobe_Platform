@@ -998,6 +998,52 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
       });
     },
 
+    /**
+     * How sessions opened in a period went (ADR-031), for the usage report. Left: still open a day
+     * later. Typed: a quantity written by hand instead of scanned.
+     */
+    async usageStats(q: Queryable, from: Date, to: Date) {
+      const dayAgo = new Date(Date.now() - 86_400_000);
+      const [sessions, scans, typed] = await Promise.all([
+        q.scanSession.findMany({
+          where: { createdAt: { gte: from, lt: to } },
+          select: {
+            kind: true,
+            status: true,
+            createdAt: true,
+            _count: { select: { lines: true } },
+          },
+        }),
+        q.scanSessionEvent.count({ where: { createdAt: { gte: from, lt: to } } }),
+        q.auditLog.count({
+          where: {
+            action: 'inventory.scan_session.set_quantity',
+            createdAt: { gte: from, lt: to },
+          },
+        }),
+      ]);
+      const kinds = new Map<
+        ScanSessionKind,
+        { opened: number; done: number; cancelled: number; left: number; leftEmpty: number }
+      >();
+      for (const s of sessions) {
+        const k = kinds.get(s.kind) ?? { opened: 0, done: 0, cancelled: 0, left: 0, leftEmpty: 0 };
+        k.opened++;
+        if (s.status === 'COMMITTED') k.done++;
+        else if (s.status === 'CANCELLED') k.cancelled++;
+        else if (s.createdAt < dayAgo) {
+          k.left++;
+          if (s._count.lines === 0) k.leftEmpty++;
+        }
+        kinds.set(s.kind, k);
+      }
+      return {
+        kinds: [...kinds].map(([kind, k]) => ({ kind, ...k })).sort((a, b) => b.opened - a.opened),
+        scans,
+        typed,
+      };
+    },
+
     async cancelSession(input: SessionRef, ctx: ActorContext): Promise<void> {
       const data = parse(sessionRefSchema, input);
       await inTransaction(db, async (tx) => {

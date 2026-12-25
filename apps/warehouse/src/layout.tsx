@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, type User } from './api';
 import { can, doesStockWork, meQuery, modeQuery } from './queries';
 import { forgetLocalCopies } from './offline';
+import { finishUsage } from './usage';
 
 type To =
   | '/stock'
@@ -137,6 +138,7 @@ const SHARED = [
   '/help',
   '/account',
   '/users',
+  '/usage',
   '/settings',
   '/options',
   '/locations',
@@ -251,6 +253,7 @@ export function AppLayout() {
     );
 
   const logout = async () => {
+    await finishUsage();
     await api.logout().catch(() => undefined);
     forgetLocalCopies();
     queryClient.clear();

@@ -40,6 +40,10 @@ export function AccountPage() {
         </div>
         <div className="mt-1 text-sm">{me?.roles.map((r) => ROLE[r] ?? r).join('، ')}</div>
       </Card>
+      <p className="mb-4 max-w-2xl text-sm text-ink-muted">
+        النظام بيسجّل أي صفحات بتنفتح ومدة استخدامها والأخطاء يلي بتطلع، باسم الحساب وعلى أي جهاز،
+        لنحسّنه. ما بيسجّل شو بتكتب ولا كلمات السر.
+      </p>
 
       <Card className="max-w-md">
         <form onSubmit={submit} className="flex flex-col gap-3">

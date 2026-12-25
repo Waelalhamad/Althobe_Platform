@@ -195,6 +195,7 @@ model User {
   storeListings        StoreListing[]
   storeSettings        StoreSettings[]
   onlineOrderEvents    OnlineOrderEvent[]
+  usageEvents          UsageEvent[]
 
   @@map("users")
 }
@@ -1713,4 +1714,39 @@ model PriceLabel {
   @@id([variantId, locationId])
   @@index([locationId], map: "idx_price_labels_location")
   @@map("price_labels")
+}
+
+// ─── How the platform is used (ADR-031) ─────────────────────────────────────────────────────────
+
+// What the app reports of its use, to improve it: never what was typed. Kept 90 days.
+model UsageEvent {
+  id         BigInt   @id @default(autoincrement())
+  // PAGE (opened) · TIME (active time on it) · ERROR · NO_RESULT (a search) · PRINT (not printed)
+  kind       String
+  // The page's route, without ids: /products/$productId
+  page       String
+  // ERROR and PRINT: the error's code.
+  code       String?
+  // ERROR: the request that was refused, without ids: POST /pos/sales
+  action     String?
+  durationMs Int?     @map("duration_ms")
+  // A random number each browser gives itself: several computers can share one account.
+  deviceId   String   @map("device_id") @db.Uuid
+  device     String
+  userId     String   @map("user_id") @db.Uuid
+  createdAt  DateTime @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([createdAt], map: "idx_usage_events_created")
+  @@map("usage_events")
+}
+
+// A finished week's numbers (Saturday to Friday, Damascus), kept after its events are deleted.
+model UsageWeek {
+  weekStart DateTime @id @map("week_start") @db.Date
+  summary   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("usage_weeks")
 }

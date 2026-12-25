@@ -217,6 +217,8 @@ All **require `Idempotency-Key`**.
 | `POST` | `/inventory/adjustments` — `{ variantId, locationId, delta, reasonCode: COUNT_DIFFERENCE\|DAMAGE\|SAMPLE\|INTERNAL_USE\|GIFT, note? }` → `{ status: APPLIED\|PENDING, requestId }` | `inventory.adjust` |
 | `GET` | `/inventory/adjustment-requests?status=` | `inventory.view` |
 | `POST` | `/inventory/adjustment-requests/:id/approve` · `/reject` — `{ note? }` (not by the asker) | `inventory.adjust.approve` |
+| `POST` | `/usage/events` — `{ deviceId, events: [{ kind, page, code?, action?, durationMs?, agoMs }] }`, at most 100; only names the app made are accepted (ADR-031) | authenticated |
+| `GET` | `/usage/report?week=` — a week (Saturday) beside the one before it, and three suggestions | `admin.usage` |
 | `GET` | `/gift-recipients` · `/gifts?from=&to=&recipientId=&kind=&locationId=` · `/gifts/:sessionId` (ADR-019) | `admin.gifts` or `accounting.view` |
 | `POST` | `/gifts/:sessionId` — `{ recipientId \| recipient: { name, kind, phone? }, occasion, reference? }` confirms a `GIFT` scan session | `admin.gifts` |
 | `POST` | `/gifts/:sessionId/photo` — `{ image }` (base64) · `GET` the same path redirects to the photo | `admin.gifts` |

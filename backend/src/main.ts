@@ -77,3 +77,16 @@ const loyaltyDaily = async () => {
 };
 setTimeout(() => void loyaltyDaily(), 60_000).unref();
 setInterval(() => void loyaltyDaily(), 6 * 3_600_000).unref();
+
+// How the platform is used (ADR-031): each finished week's numbers are kept, then events older than
+// 90 days are deleted. Idempotent, like the run above.
+const usageDaily = async () => {
+  try {
+    const r = await services.usage.runDaily();
+    if (r.weeks || r.deleted) app.log.info({ usage: r }, 'usage daily run');
+  } catch (error) {
+    app.log.error({ err: error }, 'usage daily run failed');
+  }
+};
+setTimeout(() => void usageDaily(), 90_000).unref();
+setInterval(() => void usageDaily(), 6 * 3_600_000).unref();

@@ -19,6 +19,7 @@ import { errorText, formatMoney } from '../format';
 import { PAGES } from '../help';
 import { MemberCardSection } from './MemberCard';
 import { can, loyaltySettingsQuery, meQuery, memberQuery, membersQuery } from '../queries';
+import { useNoResult } from '../usage';
 
 // العضوية والنقاط (ADR-021): members of the store, their points, and the rules.
 
@@ -54,6 +55,7 @@ export function MembersPage() {
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
   const { data: members = [], isLoading } = useQuery(membersQuery(q.trim()));
+  useNoResult(Boolean(q.trim()) && !isLoading && members.length === 0);
   const navigate = useNavigate();
 
   return (

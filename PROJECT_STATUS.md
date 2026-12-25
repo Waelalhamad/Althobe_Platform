@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 2026-12-09
+Last updated: 2026-12-25
 
 Read this first in every session. It is the only file that describes what actually exists.
 If it disagrees with the code, the code wins — and this file gets fixed in the same PR.
@@ -60,6 +60,11 @@ stock, by product or size, typed or pasted from a sheet; their value moves again
 holds, priced in dollars one by one or many at once (one price, or cost + a percentage); the shop's
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
+
+**How the platform is used (2026-12-25, ADR-031):** «الإعدادات ← استخدام المنصة» (owner): each week's
+pages, active minutes, error messages, print failures, searches with no result, scan sessions left
+unfinished, accounts and computers, beside the week before, with the three things most worth
+improving. Nothing typed is recorded; events are kept 90 days, the weeks' numbers for good.
 
 **Supplier bills at the right cost (2026-12-23, ADR-030):** on a supplier's page, «عدّل الدين حسب
 الكلفة» brings their bills to the costs put right since (3902 ↔ 2101), and receipts written on the

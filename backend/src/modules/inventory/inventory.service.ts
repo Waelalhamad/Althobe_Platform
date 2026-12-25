@@ -875,6 +875,18 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
       return activeHolds(q, orderIds);
     },
 
+    /** Stock differences put right by hand in a period (ADR-031), for the usage report. */
+    async countCorrections(q: Queryable, from: Date, to: Date): Promise<number> {
+      return q.inventoryMovement.count({
+        where: {
+          type: 'ADJUSTMENT',
+          reasonCode: 'COUNT_DIFFERENCE',
+          reversesId: null,
+          createdAt: { gte: from, lt: to },
+        },
+      });
+    },
+
     /** Trusted call for accounting's books check: total stock value per location, USD cents. */
     async valueByLocation(
       q: Queryable,

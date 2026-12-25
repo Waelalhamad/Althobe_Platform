@@ -1114,6 +1114,21 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     priv.post('/parties/:id/settle', async (request: Id) => ({
       data: await par.settle(request.params.id, request.body, writeContextOf(request)),
     }));
+
+    // ── How the platform is used (ADR-031) ─────────────────────────────────────────────────
+    // Every screen reports its own use, a batch now and then; several share the shop's address.
+    priv.post(
+      '/usage/events',
+      { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+      async (request) => ({
+        data: await s.usage.record(request.body, actorOf(request), request.headers['user-agent']),
+      }),
+    );
+
+    // ?week=YYYY-MM-DD (a Saturday); this week when absent.
+    priv.get('/usage/report', async (request) => ({
+      data: await s.usage.report(request.query, actorOf(request)),
+    }));
     done();
   });
 }

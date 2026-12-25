@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError } from './api';
 import { createAppRouter } from './router';
+import { forgetUsage, startUsage, trackPage } from './usage';
 import './styles.css';
 
 const queryClient = new QueryClient({
@@ -23,6 +24,14 @@ const queryClient = new QueryClient({
   },
 });
 const router = createAppRouter(queryClient);
+
+// ADR-031: which pages are used and where people get stuck, to improve them.
+router.subscribe('onResolved', ({ pathChanged }) => {
+  const route = router.state.matches.at(-1)?.fullPath;
+  if (route === '/login') forgetUsage();
+  else if (pathChanged && route) trackPage(route);
+});
+startUsage();
 
 // ADR-026: keeps the app's page and files on this computer, so the till opens without internet.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

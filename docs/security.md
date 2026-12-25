@@ -71,6 +71,7 @@ stocktakes.applied_alone).
 Branch scope (ADR-020): users.branch SY | LY keeps a user to one branch's stock. Writes are checked
 in the stock ledger, and reads in each service (LOCATION_OUT_OF_BRANCH). Null means every branch.
 admin.gifts            (implemented, ADR-019: give gifts; owner only)
+admin.usage            (implemented, ADR-031: how the platform is used, by account and computer; owner only)
 hiring.manage          (implemented, ADR-023: jobs and applications — personal data)
 store.publish          (implemented, ADR-024: show a product in كشخة's online store, its title and text; the store's settings and delivery fees)
 orders.manage          (implemented, ADR-024: the store's orders — customers' names, phones, addresses; confirm, send, deliver, cancel. Owner, manager, store staff)

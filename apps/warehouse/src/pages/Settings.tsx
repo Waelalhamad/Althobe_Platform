@@ -10,6 +10,7 @@ type To =
   | '/shelves'
   | '/rates'
   | '/users'
+  | '/usage'
   | '/finance/accounts'
   | '/settings/loyalty'
   | '/settings/printers'
@@ -47,6 +48,12 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     title: 'المستخدمون',
     hint: 'من يدخل النظام وما دوره',
     anyOf: ['admin.users.write'],
+  },
+  {
+    to: '/usage',
+    title: 'استخدام المنصة',
+    hint: 'أكتر الصفحات استخداماً، ووين الشغل بيعلق، وشو نحسّن',
+    anyOf: ['admin.usage'],
   },
   {
     to: '/settings/loyalty',

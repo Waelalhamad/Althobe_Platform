@@ -56,6 +56,7 @@ import {
   shopRateQuery,
   placementsQuery,
 } from '../queries';
+import { useNoResult } from '../usage';
 import { NewMemberForm } from './Members';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 
@@ -1315,6 +1316,7 @@ function MemberPanel({ onPick, onClose }: { onPick: (m: Member) => void; onClose
     enabled: term.length >= 2,
   });
   const shown = found.filter((m) => m.isActive).slice(0, 12);
+  useNoResult(term.length >= 2 && !isFetching && shown.length === 0);
   return (
     <div className="fixed inset-0 z-40 flex flex-col gap-3 overflow-y-auto bg-surface p-4 print:hidden">
       <div className="flex gap-2">
@@ -1423,6 +1425,7 @@ function SearchPanel({
     enabled: term.length >= 2,
   });
   const shown = results.filter((v) => v.isActive).slice(0, 24);
+  useNoResult(term.length >= 2 && !isFetching && shown.length === 0);
   // ADR-027: the price the till charges (the dollar price in pounds) comes from the server, kept
   // with the store's pieces; a piece not in the store is left to the scan to price.
   const priceOf = (v: (typeof results)[number]) => keptPrice(v.id);
