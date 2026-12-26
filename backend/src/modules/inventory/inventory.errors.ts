@@ -57,6 +57,13 @@ export class AdjustmentRequestStateError extends DomainError {
   }
 }
 
+/** ADR-034: this missing piece was already answered. */
+export class MissingPieceAnsweredError extends DomainError {
+  constructor(id: string) {
+    super('MISSING_PIECE_ANSWERED', 'This missing piece was already answered', { id });
+  }
+}
+
 export class SelfApprovalError extends DomainError {
   constructor(id: string) {
     super('SELF_APPROVAL', 'Someone other than the person who asked approves an adjustment', {

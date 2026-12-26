@@ -99,6 +99,18 @@ export interface RetailShiftPosting {
   pointsSpentBase?: bigint;
 }
 
+/** The count of a closed shift put right, one currency (ADR-034). */
+export interface ShiftCorrectionPosting {
+  correctionId: string;
+  createdById: string;
+  memo: string;
+  currency: 'SYP' | 'USD' | 'TRY';
+  /** Right count − recorded count, minor units. */
+  amount: bigint;
+  /** The entry the shift posted when it closed, if it posted one. */
+  shiftEntryId: string | null;
+}
+
 /** A change to the members' points outside a sale (ADR-021): an adjustment or a new value. */
 export interface LoyaltyPosting {
   sourceType: 'LOYALTY_ADJUST' | 'LOYALTY_REVALUE' | 'LOYALTY_EXPIRE' | 'LOYALTY_BIRTHDAY';
@@ -446,6 +458,33 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
           sourceId: shift.shiftId,
           createdById: shift.createdById,
           lines: kept,
+        },
+      ]);
+      return id!;
+    },
+
+    /**
+     * Trusted call for retail (ADR-034): the count of a closed shift was put right. The store box
+     * takes the change against over/short, dated today, at the rate the shift was posted at: a
+     * shortage that never was leaves nothing behind.
+     */
+    async postShiftCorrection(tx: Tx, c: ShiftCorrectionPosting): Promise<string> {
+      const branch: Branch = 'SY';
+      const box = await accountByRole(tx, `STORE_CASH_${c.currency}`);
+      const posted = c.shiftEntryId ? await reports.getEntry(tx, c.shiftEntryId) : null;
+      const rate = posted?.lines.find((l) => l.account.id === box)?.rate;
+      const cash = line(box, c.currency, c.amount, await rateFor(c.currency, rate), { branch });
+      if (cash.amountBase === 0n) throw new AmountTooSmallError();
+      const overShort = await accountByRole(tx, 'CASH_OVER_SHORT');
+      const [id] = await postEntries(tx, [
+        {
+          voucherType: 'RETAIL',
+          entryDate: businessDate(new Date()),
+          memo: c.memo,
+          sourceType: 'POS_SHIFT_CORRECTION',
+          sourceId: c.correctionId,
+          createdById: c.createdById,
+          lines: [cash, line(overShort, 'USD', -cash.amountBase, '1', { branch })],
         },
       ]);
       return id!;

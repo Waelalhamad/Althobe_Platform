@@ -124,6 +124,9 @@ test('exchange at the till, recode a piece, and close the drawer with a count', 
   await expect(closeButton).toBeDisabled();
   const counted = page.getByLabel('المعدود — ليرة سورية');
   await counted.fill('0');
+  await expect(page.getByText(/المتوقع .* وإنت كاتب 0\. أكيد الدرج فاضي؟/)).toBeVisible();
+  await expect(closeButton).toBeDisabled();
+  await counted.fill(String(expected + 5_000));
   await expect(page.getByText('الفرق كبير')).toBeVisible();
   await expect(closeButton).toBeDisabled();
   await page.screenshot({ path: 'e2e/screenshots/close-shift.png', fullPage: true });

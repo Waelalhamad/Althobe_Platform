@@ -61,6 +61,7 @@ import { useWorking } from '../update';
 import { useNoResult } from '../usage';
 import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
+import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 
 export const DRAWER: DrawerCurrency[] = ['SYP', 'USD', 'TRY'];
@@ -153,6 +154,7 @@ function OpenShift({ store }: { store: Location }) {
     queryFn: async () => api.lastCount(store.id),
   });
   const [texts, setTexts] = useState<Record<DrawerCurrency, string> | null>(null);
+  const [note, setNote] = useState('');
   const fromLast = (): Record<DrawerCurrency, string> => {
     if (!last) return EMPTY_COUNTS;
     const out = { ...EMPTY_COUNTS };
@@ -164,8 +166,18 @@ function OpenShift({ store }: { store: Location }) {
   };
   const shown = texts ?? fromLast();
   const counts = parseCounts(shown);
+  // ADR-034: other money than the last count is said, and why: the server's rule.
+  const changed =
+    last && counts
+      ? DRAWER.map((c) => ({
+          currency: c,
+          before: last.counted[c] ?? '0',
+          now: counts[c] ?? '0',
+        })).filter((c) => c.before !== c.now)
+      : [];
   const open = useMutation({
-    mutationFn: async () => api.openShift(store.id, counts!),
+    mutationFn: async () =>
+      api.openShift(store.id, counts!, changed.length ? note.trim() : undefined),
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ['pos'] }),
   });
   if (isLoading) return <p className="text-ink-muted">جارٍ التحميل…</p>;
@@ -186,13 +198,33 @@ function OpenShift({ store }: { store: Location }) {
               : 'عُدّ ما في الدرج الآن واكتبه بكل عملة (اترك الفارغ صفراً).'}
           </p>
           <CashInputs texts={shown} onChange={setTexts} />
+          {changed.length > 0 && (
+            <div className="rounded-xl bg-warn-soft p-3">
+              <p className="font-bold text-warn">المبلغ غير آخر معدود:</p>
+              <ul className="mb-2 list-disc ps-5">
+                {changed.map((c) => (
+                  <li key={c.currency} className="tabular">
+                    آخر معدود {formatMoney(c.before, c.currency)}، وإنت كاتب{' '}
+                    <b>{formatMoney(c.now, c.currency)}</b>
+                  </li>
+                ))}
+              </ul>
+              <Input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="ليش تغيّر؟ مثال: انسحب مبلغ للصندوق الرئيسي"
+                aria-label="سبب تغيير المبلغ"
+                maxLength={300}
+              />
+            </div>
+          )}
           {open.isError && <Alert>{errorText(open.error)}</Alert>}
           <div>
             <Button
               type="submit"
               size="lg"
               className="w-full sm:w-auto"
-              disabled={!counts || open.isPending}
+              disabled={!counts || open.isPending || (changed.length > 0 && note.trim().length < 3)}
             >
               ابدأ البيع
             </Button>
@@ -256,6 +288,9 @@ function Register({
   const scanRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState('');
   const [scanError, setScanError] = useState<string | null>(null);
+  // «قطعة مش موجودة بالسيستم» (ADR-034): the code no piece has, and the question when it is open.
+  const [unknownCode, setUnknownCode] = useState<string | null>(null);
+  const [missing, setMissing] = useState<{ barcode?: string } | null>(null);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [stage, setStage] = useState<'cart' | 'pay'>('cart');
@@ -293,6 +328,7 @@ function Register({
         markOffline();
         return offlineLookup(store.id, barcode);
       }),
+    onMutate: () => setUnknownCode(null),
     onSuccess: (piece, { trail }) => {
       if (piece.price === null) {
         sound.bad();
@@ -311,9 +347,10 @@ function Register({
         return lines.map((l, i) => (i === at ? { ...l, quantity: l.quantity + 1 } : l));
       });
     },
-    onError: (error) => {
+    onError: (error, { barcode }) => {
       sound.bad();
       setScanError(errorText(error));
+      if (error instanceof ApiError && error.code === 'BARCODE_NOT_FOUND') setUnknownCode(barcode);
     },
   });
 
@@ -541,6 +578,7 @@ function Register({
         payExactSyp();
       } else if (e.key === 'Escape') {
         if (calculating) setCalculating(false);
+        else if (missing) setMissing(null);
         else if (choosingMember) setChoosingMember(false);
         else if (finding) setFinding(null);
         else if (stage === 'pay') setStage('cart');
@@ -619,8 +657,18 @@ function Register({
                   className="rounded-2xl bg-bad-soft px-4 py-3 text-lg font-bold text-bad"
                 >
                   {scanError}
+                  {unknownCode && (
+                    <Button
+                      variant="secondary"
+                      className="ms-3"
+                      onClick={() => setMissing({ barcode: unknownCode })}
+                    >
+                      خبّر المخزون عنها
+                    </Button>
+                  )}
                 </div>
               )}
+              <MissingAnswers locationId={store.id} />
               {found && (
                 <FoundNotice
                   variant={found.variant}
@@ -737,6 +785,9 @@ function Register({
                       👤 عضو — امسح الكرت أو دوّر عليه
                     </Button>
                   )}
+                  <Button variant="secondary" onClick={() => setMissing({})}>
+                    ❓ قطعة مش موجودة بالسيستم
+                  </Button>
                   {manager && <DiscountField value={discountText} onChange={setDiscount} />}
                   {lastSaleId && (
                     <Link
@@ -823,6 +874,23 @@ function Register({
           }}
           onClose={() => {
             setFinding(null);
+            focusScan();
+          }}
+          onMissing={() => {
+            setFinding(null);
+            setMissing({});
+          }}
+        />
+      )}
+
+      {missing && (
+        <MissingPieceDialog
+          locationId={store.id}
+          {...missing}
+          onClose={() => {
+            setMissing(null);
+            setUnknownCode(null);
+            setScanError(null);
             focusScan();
           }}
         />

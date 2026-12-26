@@ -196,6 +196,9 @@ model User {
   storeSettings        StoreSettings[]
   onlineOrderEvents    OnlineOrderEvent[]
   usageEvents          UsageEvent[]
+  shiftCorrections     PosShiftCorrection[]
+  missingPieces        MissingPiece[]        @relation("MissingPieceCreatedBy")
+  missingAnswered      MissingPiece[]        @relation("MissingPieceAnsweredBy")
 
   @@map("users")
 }
@@ -566,6 +569,7 @@ model Location {
   productShelves     ProductShelf[]
   priceLabels        PriceLabel[]
   shelves            Shelf[]
+  missingPieces      MissingPiece[]
 
   @@map("locations")
 }
@@ -845,14 +849,15 @@ model JournalEntry {
   createdById String   @map("created_by") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  reverses         JournalEntry?      @relation("JournalReversal", fields: [reversesId], references: [id])
-  reversedBy       JournalEntry?      @relation("JournalReversal")
-  createdBy        User               @relation(fields: [createdById], references: [id])
+  reverses         JournalEntry?        @relation("JournalReversal", fields: [reversesId], references: [id])
+  reversedBy       JournalEntry?        @relation("JournalReversal")
+  createdBy        User                 @relation(fields: [createdById], references: [id])
   lines            JournalLine[]
   periods          AccountingPeriod[]
   posShifts        PosShift[]
-  payrollAccruals  PayrollRun[]       @relation("PayrollRunAccrual")
-  payrollReversals PayrollRun[]       @relation("PayrollRunReversal")
+  shiftCorrections PosShiftCorrection[]
+  payrollAccruals  PayrollRun[]         @relation("PayrollRunAccrual")
+  payrollReversals PayrollRun[]         @relation("PayrollRunReversal")
   payrollPayments  PayrollPayment[]
   employeeAdvances EmployeeAdvance[]
   partyEntries     PartyEntry[]
@@ -932,14 +937,17 @@ model PosShift {
   closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
   // ADR-032: why the drawer was far from what it should hold.
   closeNote      String?   @map("close_note")
+  // ADR-034: why it was opened with other money than the last count.
+  openingNote    String?   @map("opening_note")
   journalEntryId String?   @map("journal_entry_id") @db.Uuid
 
-  location     Location       @relation(fields: [locationId], references: [id])
-  openedBy     User           @relation("PosShiftOpenedBy", fields: [openedById], references: [id])
-  closedBy     User?          @relation("PosShiftClosedBy", fields: [closedById], references: [id])
-  journalEntry JournalEntry?  @relation(fields: [journalEntryId], references: [id])
+  location     Location             @relation(fields: [locationId], references: [id])
+  openedBy     User                 @relation("PosShiftOpenedBy", fields: [openedById], references: [id])
+  closedBy     User?                @relation("PosShiftClosedBy", fields: [closedById], references: [id])
+  journalEntry JournalEntry?        @relation(fields: [journalEntryId], references: [id])
   cash         PosShiftCash[]
   sales        PosSale[]
+  corrections  PosShiftCorrection[]
 
   @@index([locationId, openedAt(sort: Desc)], map: "idx_pos_shifts_location_opened")
   @@map("pos_shifts")
@@ -956,6 +964,28 @@ model PosShiftCash {
 
   @@id([shiftId, currency])
   @@map("pos_shift_cash")
+}
+
+// ADR-034: a count or an opening put right afterwards, one row per currency. Append-only (trigger).
+model PosShiftCorrection {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  shiftId        String   @map("shift_id") @db.Uuid
+  // COUNT (a closed shift; posts to the books) · OPENING (an open one; nothing to post)
+  kind           String
+  currency       String   @db.Char(3)
+  beforeAmount   BigInt   @map("before_amount")
+  afterAmount    BigInt   @map("after_amount")
+  reason         String
+  journalEntryId String?  @map("journal_entry_id") @db.Uuid
+  createdById    String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  shift        PosShift      @relation(fields: [shiftId], references: [id])
+  journalEntry JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdBy    User          @relation(fields: [createdById], references: [id])
+
+  @@index([shiftId, createdAt], map: "idx_pos_shift_corrections_shift")
+  @@map("pos_shift_corrections")
 }
 
 model PosSale {
@@ -987,17 +1017,17 @@ model PosSale {
   createdById   String   @map("created_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  shift     PosShift      @relation(fields: [shiftId], references: [id])
-  location  Location      @relation(fields: [locationId], references: [id])
-  refundOf  PosSale?      @relation("PosRefund", fields: [refundOfId], references: [id])
-  refunds   PosSale[]     @relation("PosRefund")
+  shift        PosShift      @relation(fields: [shiftId], references: [id])
+  location     Location      @relation(fields: [locationId], references: [id])
+  refundOf     PosSale?      @relation("PosRefund", fields: [refundOfId], references: [id])
+  refunds      PosSale[]     @relation("PosRefund")
   // ADR-032: a sale given in place of pieces brought back: the refund receipt it replaces.
-  exchangeOfId String?  @unique(map: "uq_pos_sales_exchange_of_id") @map("exchange_of_id") @db.Uuid
-  exchangeOf   PosSale? @relation("PosExchange", fields: [exchangeOfId], references: [id])
-  exchangedFor PosSale? @relation("PosExchange")
-  createdBy User          @relation(fields: [createdById], references: [id])
-  lines     PosSaleLine[]
-  payments  PosPayment[]
+  exchangeOfId String?       @unique(map: "uq_pos_sales_exchange_of_id") @map("exchange_of_id") @db.Uuid
+  exchangeOf   PosSale?      @relation("PosExchange", fields: [exchangeOfId], references: [id])
+  exchangedFor PosSale?      @relation("PosExchange")
+  createdBy    User          @relation(fields: [createdById], references: [id])
+  lines        PosSaleLine[]
+  payments     PosPayment[]
 
   // Membership (ADR-021): the member, and the points spent on it (on a refund: given back) with
   // their value in SYP and USD cents, and the points it earned (on a refund: taken back).
@@ -1758,4 +1788,26 @@ model UsageWeek {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("usage_weeks")
+}
+
+// ADR-034: a piece the cashier holds and the system does not have; the stock team enters it and
+// answers. Open while answeredAt is null.
+model MissingPiece {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  locationId   String    @map("location_id") @db.Uuid
+  description  String
+  // What was scanned and not found, if anything was.
+  barcode      String?
+  createdById  String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  answer       String?
+  answeredById String?   @map("answered_by") @db.Uuid
+  answeredAt   DateTime? @map("answered_at") @db.Timestamptz(3)
+
+  location   Location @relation(fields: [locationId], references: [id])
+  createdBy  User     @relation("MissingPieceCreatedBy", fields: [createdById], references: [id])
+  answeredBy User?    @relation("MissingPieceAnsweredBy", fields: [answeredById], references: [id])
+
+  @@index([locationId, answeredAt], map: "idx_missing_pieces_location")
+  @@map("missing_pieces")
 }

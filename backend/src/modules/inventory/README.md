@@ -38,4 +38,7 @@ StocktakeService      createStocktake  startCounting  scanCount  setCount  submi
                       getStocktake  applyStocktake  cancelStocktake
 ```
 
+`MissingPiecesService` (ADR-034): pieces a cashier holds and the system does not have. A note for
+whoever receives stock, with an answer; it never moves stock.
+
 Full rules: [`docs/inventory.md`](../../../../docs/inventory.md).

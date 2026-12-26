@@ -421,6 +421,20 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await s.shelves.place(request.body, actorOf(request)),
     }));
 
+    // «قطعة مش موجودة بالسيستم» (ADR-034): told at the till, answered by whoever keeps the stock.
+    priv.get('/inventory/missing-pieces', async (request) => ({
+      data: await s.missingPieces.list(request.query, actorOf(request)),
+    }));
+    priv.post('/inventory/missing-pieces', async (request) => ({
+      data: await s.missingPieces.report(request.body, actorOf(request)),
+    }));
+    priv.post(
+      '/inventory/missing-pieces/:id/answer',
+      async (request: FastifyRequest<{ Params: { id: string } }>) => ({
+        data: await s.missingPieces.answer(request.params.id, request.body, actorOf(request)),
+      }),
+    );
+
     priv.get(
       '/inventory/balances',
       async (
@@ -902,6 +916,15 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
 
     priv.post('/retail/shifts/:id/close', async (request: Id) => ({
       data: await pos.closeShift(request.params.id, request.body, actorOf(request)),
+    }));
+
+    // ADR-034: a wrong count of a closed shift, or a wrong opening of an open one, put right.
+    priv.post('/retail/shifts/:id/correct-count', async (request: Id) => ({
+      data: await pos.correctCount(request.params.id, request.body, actorOf(request)),
+    }));
+
+    priv.post('/retail/shifts/:id/correct-opening', async (request: Id) => ({
+      data: await pos.correctOpening(request.params.id, request.body, actorOf(request)),
     }));
 
     priv.get('/retail/today', async (request) => ({

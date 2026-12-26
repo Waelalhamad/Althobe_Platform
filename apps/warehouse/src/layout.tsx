@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { api, type User } from './api';
-import { can, doesStockWork, meQuery, modeQuery } from './queries';
+import { can, doesStockWork, meQuery, missingPiecesQuery, modeQuery } from './queries';
 import { forgetLocalCopies } from './offline';
 import { finishUsage } from './usage';
 
@@ -37,6 +37,8 @@ interface NavItem {
   label: string;
   /** Shown only to users holding one of these permissions; none = everyone. */
   anyOf?: string[];
+  /** Not here for whoever holds this one: they have it on another side. */
+  unless?: string;
 }
 
 type Section = 'stock' | 'store' | 'finance';
@@ -106,6 +108,13 @@ const NAV: { section: Section; group: string | null; items: NavItem[] }[] = [
       { to: '/finance/entries', label: 'القيود', anyOf: ['accounting.post'] },
       { to: '/finance/accounts', label: 'دليل الحسابات', anyOf: ['accounting.post'] },
       { to: '/finance/close', label: 'إقفال الشهر', anyOf: ['accounting.close'] },
+      // ADR-034: the accountant puts a wrong count right, and does not sell.
+      {
+        to: '/pos/shifts',
+        label: 'ورديات المتجر',
+        anyOf: ['retail.correct'],
+        unless: 'retail.sell',
+      },
     ],
   },
 ];
@@ -127,7 +136,10 @@ function visibleNav(user: User | undefined) {
   return NAV.filter((g) => hasSection(user, g.section))
     .map((g) => ({
       ...g,
-      items: g.items.filter((i) => !i.anyOf || i.anyOf.some((p) => can(user, p))),
+      items: g.items.filter(
+        (i) =>
+          (!i.anyOf || i.anyOf.some((p) => can(user, p))) && !(i.unless && can(user, i.unless)),
+      ),
     }))
     .filter((g) => g.items.length > 0);
 }
@@ -231,6 +243,12 @@ export function AppLayout() {
     enabled: can(user, 'orders.manage'),
     refetchInterval: 60_000,
   });
+  // Pieces a cashier waits for, shown on «عمل المخزون» (ADR-034).
+  const { data: missing } = useQuery({
+    ...missingPiecesQuery(),
+    enabled: can(user, 'inventory.receive'),
+  });
+  const waiting = missing?.filter((p) => !p.answer).length ?? 0;
   const label = (item: NavItem) =>
     item.to === '/hiring' && fresh?.count ? (
       <>
@@ -247,6 +265,16 @@ export function AppLayout() {
           aria-label={`${newOrders.count} طلب جديد`}
         >
           {newOrders.count}
+        </span>
+      </>
+    ) : item.to === '/stock' && waiting > 0 ? (
+      <>
+        {item.label}{' '}
+        <span
+          className="tabular rounded-full bg-bad px-2 text-xs font-bold text-white ring-1 ring-white"
+          aria-label={`${waiting} قطعة مش موجودة بالسيستم`}
+        >
+          {waiting}
         </span>
       </>
     ) : (

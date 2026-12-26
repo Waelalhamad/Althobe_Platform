@@ -414,8 +414,22 @@ export interface Shift {
   closedAt: string | null;
   /** Why it was closed far from what it should hold (ADR-032). */
   closeNote: string | null;
+  /** Why it was opened with other money than the last count (ADR-034). */
+  openingNote: string | null;
   journalEntryId: string | null;
   cash: ShiftCash[];
+  /** What was put right afterwards, newest first (ADR-034). */
+  corrections: {
+    id: string;
+    kind: 'COUNT' | 'OPENING';
+    currency: DrawerCurrency;
+    before: string;
+    after: string;
+    reason: string;
+    journalEntryId: string | null;
+    createdBy: { id: string; nameAr: string };
+    createdAt: string;
+  }[];
   salesCount: number;
   refundsCount: number;
   salesTotal: string;
@@ -999,6 +1013,19 @@ export interface OrderView extends Omit<OrderSummary, 'pieces'> {
   }[];
 }
 
+/** A piece in the cashier's hand that the system does not have (ADR-034). */
+export interface MissingPiece {
+  id: string;
+  locationId: string;
+  description: string;
+  barcode: string | null;
+  createdBy: { id: string; nameAr: string };
+  createdAt: string;
+  answer: string | null;
+  answeredBy: { id: string; nameAr: string } | null;
+  answeredAt: string | null;
+}
+
 export interface StoreSettings {
   whatsapp: string | null;
   phone: string | null;
@@ -1029,9 +1056,11 @@ async function request<T>(
   path: string,
   body?: unknown,
   extraHeaders: Record<string, string> = {},
+  timeoutMs?: number,
 ): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     method,
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     credentials: 'same-origin',
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -1399,8 +1428,15 @@ export const api = {
   deleteOptionGroup: async (id: string) => request<{ ok: true }>('DELETE', `/option-groups/${id}`),
   deleteOptionValue: async (id: string) => request<{ ok: true }>('DELETE', `/option-values/${id}`),
 
+  // A connection that drops silently never answers: after 20 s it is asked again, not waited for.
   balances: async (locationId: string) =>
-    get<{ variant: Variant; balance: Balance }[]>(`/inventory/balances?locationId=${locationId}`),
+    request<{ variant: Variant; balance: Balance }[]>(
+      'GET',
+      `/inventory/balances?locationId=${locationId}`,
+      undefined,
+      {},
+      20_000,
+    ),
   /** A location's shelf list (ADR-025), in code order. */
   shelves: async (locationId: string) =>
     get<Shelf[]>(`/inventory/shelves?locationId=${locationId}`),
@@ -1665,6 +1701,17 @@ export const api = {
   summary: async () => get<SummaryRow[]>('/inventory/summary'),
   /** Applies a small take-away at once; anything else waits for approval (F-03). */
   /** «بدّل الكود» (ADR-032): pieces counted under a wrong code go to the right one, value and all. */
+  /** «قطعة مش موجودة بالسيستم» (ADR-034): waiting ones, then those answered in the last two days. */
+  missingPieces: async (locationId?: string) =>
+    get<MissingPiece[]>(`/inventory/missing-pieces?${query({ locationId })}`),
+  reportMissingPiece: async (locationId: string, description: string, barcode?: string) =>
+    post<MissingPiece>('/inventory/missing-pieces', {
+      locationId,
+      description,
+      ...(barcode ? { barcode } : {}),
+    }),
+  answerMissingPiece: async (id: string, answer: string) =>
+    post<MissingPiece>(`/inventory/missing-pieces/${id}/answer`, { answer }),
   recode: async (
     input: {
       fromVariantId: string;
@@ -1765,8 +1812,14 @@ export const api = {
       `/retail/shifts/last-count?${query({ locationId })}`,
     ),
   shift: async (id: string) => get<Shift>(`/retail/shifts/${id}`),
-  openShift: async (locationId: string, opening: CashCount) =>
-    post<Shift>('/retail/shifts', { locationId, opening }),
+  /** ADR-034: `note` says why, when the opening differs from the last count. */
+  openShift: async (locationId: string, opening: CashCount, note?: string) =>
+    post<Shift>('/retail/shifts', { locationId, opening, ...(note ? { note } : {}) }),
+  /** ADR-034: the right count of a closed shift, or the right opening of an open one. */
+  correctCount: async (id: string, counted: CashCount, reason: string) =>
+    post<Shift>(`/retail/shifts/${id}/correct-count`, { counted, reason }),
+  correctOpening: async (id: string, opening: CashCount, reason: string) =>
+    post<Shift>(`/retail/shifts/${id}/correct-opening`, { opening, reason }),
   /** ADR-032: `note` says why, when the count is far from what the drawer should hold. */
   closeShift: async (id: string, counted: CashCount, note?: string) =>
     post<Shift>(`/retail/shifts/${id}/close`, { counted, ...(note ? { note } : {}) }),

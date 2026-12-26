@@ -35,10 +35,12 @@ export const PERMISSIONS = {
     close: 'accounting.close',
   },
   // The store's point of sale (ADR-014): ring up sales and run one's own shift; refunds,
-  // discounts and closing someone else's shift are for a manager.
+  // discounts and closing someone else's shift are for a manager. Putting a count or an opening
+  // right afterwards (ADR-034) is for the owner and the accountant.
   retail: {
     sell: 'retail.sell',
     manage: 'retail.manage',
+    correct: 'retail.correct',
   },
   // Payroll (ADR-015). employees.read sees who works here, not what they earn; payroll.manage
   // sees salaries and advances, keeps the employee list, and pays.
@@ -112,6 +114,11 @@ export type BranchCode = 'SY' | 'LY';
 // Stock writes additionally carry an idempotency key, so a retried request never acts twice.
 export interface WriteContext extends ActorContext {
   idempotencyKey: string;
+}
+
+/** Any one of these is enough; the first is the one named when none is held. */
+export function assertAnyPermission(ctx: ActorContext, ...anyOf: [Permission, ...Permission[]]) {
+  if (!anyOf.some((p) => ctx.permissions.has(p))) throw new PermissionDeniedError(anyOf[0]);
 }
 
 export function assertPermission(ctx: ActorContext, permission: Permission): void {

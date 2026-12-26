@@ -120,6 +120,14 @@ export function doesStockWork(user: User | undefined): boolean {
   ].some((p) => can(user, p));
 }
 
+/** Pieces the system does not have (ADR-034), asked again every minute: someone waits for them. */
+export const missingPiecesQuery = (locationId?: string) =>
+  queryOptions({
+    queryKey: ['missing-pieces', locationId ?? 'all'],
+    queryFn: async () => api.missingPieces(locationId),
+    refetchInterval: 60_000,
+  });
+
 /** What the store sold today (ADR-014), for the owner's «اليوم». */
 export const posTodayQuery = queryOptions({
   queryKey: ['pos', 'today'],

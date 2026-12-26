@@ -13,12 +13,23 @@ const cashCount = z
   })
   .default({});
 
-export const openShiftSchema = z.object({ locationId: id, opening: cashCount });
+const why = z.string().trim().min(3).max(300);
+
+export const openShiftSchema = z.object({
+  locationId: id,
+  opening: cashCount,
+  /** Why the drawer starts with other money than the last count (ADR-034). */
+  note: why.optional(),
+});
 export const closeShiftSchema = z.object({
   counted: cashCount,
   /** Why the count is far from what the drawer should hold (ADR-032). */
-  note: z.string().trim().min(3).max(300).optional(),
+  note: why.optional(),
 });
+
+/** ADR-034: the right amounts of the currencies named; the others stay as they are. */
+export const correctCountSchema = z.object({ counted: cashCount, reason: why });
+export const correctOpeningSchema = z.object({ opening: cashCount, reason: why });
 
 export const saleSchema = z
   .object({

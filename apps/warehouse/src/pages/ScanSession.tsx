@@ -14,7 +14,7 @@ import { newScanId, useScanInput } from '@althobe/ui/scanner';
 import { sound } from '@althobe/ui/sound';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { isTransient, sendScan } from '../scan-retry';
 import {
   api,
@@ -37,9 +37,9 @@ import {
   fromMinorUnits,
   SESSION_KIND,
   toMinorUnits,
-  toUsdCents,
 } from '../format';
 import { PhotoThumb } from '../photo';
+import { costOutliers, stockCosts, type StockCosts } from '../receipt-costs';
 import { useVariantFilters } from '../stock-filters';
 import { ShipmentExpected, ShipmentSendNote } from './Shipments';
 import { GiftCard, GiftDone, giftBody, giftReady, NO_GIFT, type GiftDraft } from './GiftForm';
@@ -94,49 +94,6 @@ const SOURCES: { key: ReceiptSource; label: string; hint: string; money?: boolea
   { key: 'OWNER', label: 'من المالك / إنتاج داخلي', hint: 'على جاري المالك' },
 ];
 
-/**
- * Lines whose cost is more than 15% away from the other sizes of the same product in this
- * receipt, or from what the same size already costs in this warehouse (F-07): a typo in a cost
- * goes straight into the stock's value. `inStock`: average cost per variant, USD cents.
- */
-function costOutliers(session: ScanSession, inStock?: Map<string, bigint>): string[] {
-  const usd = session.lines.map((l) =>
-    l.unitCost
-      ? BigInt(toUsdCents(l.unitCost.amount, l.unitCost.currency, l.unitCost.rateToBase))
-      : null,
-  );
-  const out: string[] = [];
-  session.lines.forEach((l, i) => {
-    const mine = usd[i];
-    if (mine === null || mine === undefined) return;
-    const others = usd.filter(
-      (c, j): c is bigint =>
-        j !== i && c !== null && session.lines[j]!.variant.product.id === l.variant.product.id,
-    );
-    const before = inStock?.get(l.variant.id);
-    if (before && before > 0n) {
-      const gap = mine - before;
-      if ((gap < 0n ? -gap : gap) * 100n > 15n * before) {
-        out.push(
-          `${l.variant.title}: ${formatMoney(mine.toString())} والموجود منو بالمخزن بـ ${formatMoney(before.toString())}`,
-        );
-        return;
-      }
-    }
-    if (others.length === 0) return;
-    const n = BigInt(others.length);
-    const sum = others.reduce((a, b) => a + b, 0n);
-    const gap = mine * n - sum;
-    // |mine − average| > 15% of the average, without dividing.
-    if (sum > 0n && (gap < 0n ? -gap : gap) * 100n > 15n * sum) {
-      out.push(
-        `${l.variant.title}: ${formatMoney(mine.toString())} والباقي حوالي ${formatMoney((sum / n).toString())}`,
-      );
-    }
-  });
-  return out;
-}
-
 type LastScan =
   { status: 'ok' | 'dup'; line: ScanLine } | { status: 'bad'; code: string; message: string };
 
@@ -171,6 +128,7 @@ export function ScanSessionPage() {
     // A receipt checks its costs against what the same sizes already cost here (F-07).
     enabled: Boolean(open && (outgoing || session?.kind === 'RECEIVE') && session?.locationId),
   });
+  const costsHere = useMemo(() => stockCosts(sourceBalances ?? []), [sourceBalances]);
 
   const updateLine = (line: ScanLine) =>
     queryClient.setQueryData<ScanSession>(sessionQuery(sessionId).queryKey, (old) => {
@@ -292,13 +250,6 @@ export function ScanSessionPage() {
       : null;
   const available = new Map(
     (sourceBalances ?? []).map((r) => [r.variant.id, r.balance.availableQuantity]),
-  );
-  const averages = new Map(
-    (sourceBalances ?? []).flatMap((r) =>
-      r.balance.averageCostBaseAmount && r.balance.quantity > 0
-        ? [[r.variant.id, BigInt(r.balance.averageCostBaseAmount)] as const]
-        : [],
-    ),
   );
   const availableOf = (variantId: string) =>
     outgoing && open ? (available.get(variantId) ?? 0) : undefined;
@@ -456,7 +407,7 @@ export function ScanSessionPage() {
       </Card>
 
       {open && (session.kind === 'RECEIVE' || session.kind === 'SALE') && (
-        <TermsCard session={session} terms={terms} onChange={setTerms} averages={averages} />
+        <TermsCard session={session} terms={terms} onChange={setTerms} here={costsHere} />
       )}
       {open && session.kind === 'SHIPMENT_IN' && <ShipmentExpected session={session} />}
       {open && session.kind === 'GIFT' && (
@@ -492,7 +443,7 @@ export function ScanSessionPage() {
                 savingLines > 0 ||
                 (session.totalQuantity === 0 && session.kind !== 'SHIPMENT_IN') ||
                 overScanned.length > 0 ||
-                !termsReady(session, terms, termsCurrency, averages) ||
+                !termsReady(session, terms, termsCurrency, costsHere) ||
                 (session.kind === 'GIFT' && !giftReady(gift))
               }
             >
@@ -966,14 +917,14 @@ function termsReady(
   session: ScanSession,
   t: Terms,
   cashCurrency: Currency | null,
-  averages: Map<string, bigint>,
+  here: StockCosts,
 ): boolean {
   if (session.kind === 'RECEIVE') {
     if (!t.source) return false;
     if (t.source === 'SUPPLIER' && !t.partyId) return false;
     if (t.paidNow && !(t.boxId && cashCurrency && toMinorUnits(t.amount, cashCurrency)))
       return false;
-    if (costOutliers(session, averages).length > 0 && !t.costChecked) return false;
+    if (costOutliers(session, here).length > 0 && !t.costChecked) return false;
     return true;
   }
   if (session.kind === 'SALE' && t.partyId) return /^\d+$/.test(t.amount) && t.amount !== '0';
@@ -988,12 +939,12 @@ function TermsCard({
   session,
   terms,
   onChange,
-  averages,
+  here,
 }: {
   session: ScanSession;
   terms: Terms;
   onChange: (t: Terms) => void;
-  averages: Map<string, bigint>;
+  here: StockCosts;
 }) {
   const { data: user } = useQuery(meQuery);
   const receipt = session.kind === 'RECEIVE';
@@ -1010,7 +961,7 @@ function TermsCard({
   const goods = one
     ? session.lines.reduce((s, l) => s + BigInt(l.unitCost!.amount) * BigInt(l.quantity), 0n)
     : null;
-  const outliers = receipt ? costOutliers(session, averages) : [];
+  const outliers = receipt ? costOutliers(session, here) : [];
   // Goods out on account is a sale with money in it: only whoever keeps the accounts.
   if (!receipt && (!manage || parties.length === 0)) return null;
 
@@ -1153,9 +1104,7 @@ function TermsCard({
       )}
       {outliers.length > 0 && (
         <Alert tone="warn">
-          <div className="font-bold">
-            تكلفة بعض المقاسات بتختلف أكتر من 15% عن باقي مقاسات نفس المنتج:
-          </div>
+          <div className="font-bold">في كلفة شكلها غلط. تأكد منها قبل ما تأكد الاستلام:</div>
           <ul className="list-disc ps-5">
             {outliers.map((o) => (
               <li key={o}>{o}</li>

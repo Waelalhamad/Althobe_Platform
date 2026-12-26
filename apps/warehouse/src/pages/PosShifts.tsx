@@ -1,5 +1,6 @@
 import {
   Alert,
+  Button,
   Card,
   ConfirmButton,
   EmptyState,
@@ -12,11 +13,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Shift } from '../api';
-import { CURRENCY_NAME, errorText, formatMoney } from '../format';
+import { CURRENCY_NAME, errorText, formatMoney, fromMinorUnits } from '../format';
 import { PAGES } from '../help';
 import { useTill } from '../offline';
-import { ratesQuery } from '../queries';
-import { EMPTY_COUNTS, parseCounts, useStore } from './Pos';
+import { can, meQuery, ratesQuery } from '../queries';
+import { CashInputs, DRAWER, EMPTY_COUNTS, parseCounts, useStore } from './Pos';
 
 /** الورديات: every shift of the store, newest first, and a receipt by its number. */
 export function PosShiftsPage() {
@@ -109,6 +110,7 @@ export function PosShiftsPage() {
 /** One shift: its drawer per currency, its receipts, and closing it. */
 export function PosShiftPage() {
   const { shiftId } = useParams({ from: '/app/pos/shifts/$shiftId' });
+  const { data: user } = useQuery(meQuery);
   const { data: shift, error } = useQuery({
     queryKey: ['pos', 'shift', shiftId],
     queryFn: async () => api.shift(shiftId),
@@ -147,12 +149,19 @@ export function PosShiftPage() {
       </p>
 
       <Drawer shift={shift} />
+      {shift.openingNote && (
+        <p className="mb-4">
+          <b>سبب اختلاف المبلغ الافتتاحي:</b> {shift.openingNote}
+        </p>
+      )}
       {shift.closeNote && (
         <p className="mb-4">
           <b>سبب الفرق:</b> {shift.closeNote}
         </p>
       )}
-      {shift.status === 'OPEN' && <CloseShift shift={shift} />}
+      <Corrections shift={shift} />
+      {shift.status === 'OPEN' && can(user, 'retail.sell') && <CloseShift shift={shift} />}
+      {can(user, 'retail.correct') && <CorrectShift key={shift.status} shift={shift} />}
       {shift.journalEntryId && (
         <p className="mb-4">
           <Link
@@ -281,6 +290,8 @@ function CloseShift({ shift }: { shift: Shift }) {
       ...c,
       missing: counted === undefined && c.expected !== '0',
       difference,
+      // ADR-034: 0 typed where there should be money, the mistake of 2026-12-25.
+      zero: counted === '0' && BigInt(c.expected) > 0n,
       // No rate known here: the server decides.
       far: difference !== null && Math.abs(Number(difference)) / rate > EXPLAIN_ABOVE,
     };
@@ -294,8 +305,9 @@ function CloseShift({ shift }: { shift: Shift }) {
       void queryClient.invalidateQueries({ queryKey: ['books'] });
     },
   });
+  const zeros = drawer.filter((c) => c.zero);
   const far =
-    drawer.some((c) => c.far) ||
+    drawer.some((c) => c.far || c.zero) ||
     (close.error instanceof ApiError && close.error.code === 'COUNT_UNEXPLAINED');
   return (
     <Card className="mb-4 print:hidden">
@@ -342,8 +354,15 @@ function CloseShift({ shift }: { shift: Shift }) {
       </div>
       {far && (
         <div className="mt-3 rounded-xl bg-warn-soft p-3">
+          {zeros.map((c) => (
+            <p key={c.currency} className="mb-2 text-lg font-bold text-bad">
+              المتوقع {formatMoney(c.expected, c.currency)} وإنت كاتب 0. أكيد الدرج فاضي؟
+            </p>
+          ))}
           <p className="mb-2 font-bold text-warn">
-            الفرق كبير. عدّ الدرج مرة تانية. وإذا الرقم صح، اكتب السبب:
+            {zeros.length > 0
+              ? 'إذا فيه مصاري، اكتب المبلغ فوق. وإذا فاضي عن جد، اكتب وين راحت:'
+              : 'الفرق كبير. عدّ الدرج مرة تانية. وإذا الرقم صح، اكتب السبب:'}
           </p>
           <Input
             value={note}
@@ -380,5 +399,177 @@ function CloseShift({ shift }: { shift: Shift }) {
         )}
       </div>
     </Card>
+  );
+}
+
+const CORRECTION = { COUNT: 'المعدود', OPENING: 'المبلغ الافتتاحي' } as const;
+
+/** What was put right on this shift, by whom, when and why (ADR-034). */
+function Corrections({ shift }: { shift: Shift }) {
+  if (!shift.corrections.length) return null;
+  return (
+    <Card className="mb-4">
+      <h2 className="mb-2 text-lg font-bold">التصحيحات</h2>
+      <ul className="flex flex-col gap-2">
+        {shift.corrections.map((c) => (
+          <li key={c.id}>
+            <b>{CORRECTION[c.kind]}:</b>{' '}
+            <span className="tabular">
+              من {formatMoney(c.before, c.currency)} إلى <b>{formatMoney(c.after, c.currency)}</b>
+            </span>{' '}
+            — {c.reason}
+            <div className="text-sm text-ink-muted">
+              {c.createdBy.nameAr} · {new Date(c.createdAt).toLocaleString('ar-SY-u-nu-latn')}
+              {c.journalEntryId && (
+                <>
+                  {' · '}
+                  <Link
+                    to="/finance/entries/$entryId"
+                    params={{ entryId: c.journalEntryId }}
+                    className="text-brand"
+                  >
+                    قيد التصحيح ←
+                  </Link>
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/**
+ * ADR-034, for the owner and the accountant: the count of a closed shift, or the opening of an open
+ * one, put right with a reason. The books follow the count by themselves.
+ */
+function CorrectShift({ shift }: { shift: Shift }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const closed = shift.status === 'CLOSED';
+  const recorded = Object.fromEntries(
+    shift.cash.map((c) => [c.currency, (closed ? c.counted : c.opening) ?? '0']),
+  ) as Record<(typeof DRAWER)[number], string>;
+  const [texts, setTexts] = useState<typeof EMPTY_COUNTS | null>(null);
+  const [reason, setReason] = useState('');
+  // The shift open now started from this count: if the count was wrong, so is where it started.
+  const { data: next } = useQuery({
+    queryKey: ['pos', 'correcting', shift.locationId],
+    queryFn: async () => ({
+      last: await api.lastCount(shift.locationId),
+      open: await api.currentShift(shift.locationId),
+    }),
+    enabled: closed,
+  });
+  const wrongStart =
+    closed && next?.open && next.last?.closedAt === shift.closedAt
+      ? next.open.cash.filter((c) => c.opening !== recorded[c.currency])
+      : [];
+
+  const counts = texts && parseCounts(texts);
+  const changes = counts
+    ? DRAWER.map((currency) => ({
+        currency,
+        before: recorded[currency],
+        after: counts[currency] ?? '0',
+      })).filter((c) => c.before !== c.after)
+    : [];
+  const save = useMutation({
+    mutationFn: async () => {
+      const right = Object.fromEntries(changes.map((c) => [c.currency, c.after]));
+      return closed
+        ? api.correctCount(shift.id, right, reason.trim())
+        : api.correctOpening(shift.id, right, reason.trim());
+    },
+    onSuccess: async () => {
+      toast('تصحّح وانكتب بالسجل');
+      setTexts(null);
+      setReason('');
+      await queryClient.invalidateQueries({ queryKey: ['pos'] });
+      void queryClient.invalidateQueries({ queryKey: ['books'] });
+    },
+  });
+
+  return (
+    <div className="mb-4 print:hidden">
+      {wrongStart.length > 0 && shift.corrections.length > 0 && next?.open && (
+        <div className="mb-3">
+          <Alert tone="warn">
+            الوردية المفتوحة هلأ بدأت بمبلغ غير هالمعدود. شوف شو كان بالدرج وقتها، و
+            <Link
+              to="/pos/shifts/$shiftId"
+              params={{ shiftId: next.open.id }}
+              className="font-bold underline"
+            >
+              عدّل مبلغها الافتتاحي
+            </Link>
+            .
+          </Alert>
+        </div>
+      )}
+      {texts === null ? (
+        <Button
+          variant="secondary"
+          onClick={() =>
+            setTexts(
+              Object.fromEntries(
+                DRAWER.map((c) => [c, recorded[c] === '0' ? '' : fromMinorUnits(recorded[c], c)]),
+              ) as typeof EMPTY_COUNTS,
+            )
+          }
+        >
+          {closed ? 'تصحيح المعدود' : 'تعديل المبلغ الافتتاحي'}
+        </Button>
+      ) : (
+        <Card>
+          <h2 className="mb-2 text-lg font-bold">
+            {closed ? 'تصحيح المعدود' : 'تعديل المبلغ الافتتاحي'}
+          </h2>
+          <p className="mb-3 text-ink-muted">
+            {closed
+              ? 'اكتب المبلغ يلي كان بالدرج فعلاً وقت الإغلاق. الدفاتر بتتصحّح لحالها بقيد مربوط بالوردية. إذا حدا سجّل سند لنفس الفرق من قبل، لازم ينلغى، وإلا بينحسب مرتين.'
+              : 'اكتب المبلغ يلي كان بالدرج فعلاً أول الوردية. بيتغيّر «المفروض بالدرج» بس، والدفاتر ما بتتأثر.'}
+          </p>
+          <CashInputs texts={texts} onChange={setTexts} />
+          {changes.length > 0 && (
+            <ul className="mt-3 list-disc ps-5">
+              {changes.map((c) => (
+                <li key={c.currency} className="tabular">
+                  {CURRENCY_NAME[c.currency]}: من {formatMoney(c.before, c.currency)} إلى{' '}
+                  <b>{formatMoney(c.after, c.currency)}</b>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-3">
+            <Field label="السبب (إجباري)">
+              <Input
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="مثال: انكتب 0 بالغلط والمصاري ضلت بالدرج"
+                maxLength={300}
+              />
+            </Field>
+          </div>
+          {save.isError && (
+            <div className="mt-2">
+              <Alert>{errorText(save.error)}</Alert>
+            </div>
+          )}
+          <div className="mt-3 flex gap-2">
+            <ConfirmButton
+              onConfirm={() => save.mutate()}
+              disabled={!changes.length || reason.trim().length < 3 || save.isPending}
+            >
+              احفظ التصحيح
+            </ConfirmButton>
+            <Button variant="ghost" onClick={() => setTexts(null)}>
+              رجوع
+            </Button>
+          </div>
+        </Card>
+      )}
+    </div>
   );
 }

@@ -92,3 +92,26 @@ export class ExchangePeriodOverError extends DomainError {
     super('EXCHANGE_PERIOD_OVER', 'Too long since the sale for an exchange', { saleId, days });
   }
 }
+
+/** ADR-034: the drawer starts with other money than the last count, and nobody said why. */
+export class OpeningUnexplainedError extends DomainError {
+  constructor(differences: { currency: string; lastCount: bigint; opening: bigint }[]) {
+    super('OPENING_UNEXPLAINED', 'The opening differs from the last count: say why', {
+      differences,
+    });
+  }
+}
+
+/** ADR-034: only a closed shift has a count to put right. */
+export class ShiftNotClosedError extends DomainError {
+  constructor(shiftId: string) {
+    super('SHIFT_NOT_CLOSED', 'The shift is still open', { shiftId });
+  }
+}
+
+/** ADR-034: the amounts given are the ones already recorded. */
+export class NothingToCorrectError extends DomainError {
+  constructor(shiftId: string) {
+    super('NOTHING_TO_CORRECT', 'These are the amounts already recorded', { shiftId });
+  }
+}

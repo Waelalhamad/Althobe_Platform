@@ -12,7 +12,8 @@ receipts.
 - `catalogue`: `lookupBarcode` and `variantsByIds`, for the piece and its `retailSyp` price.
 - `locations`: the store.
 - `currency`: the owner's rates.
-- `accounting`: `postRetailShift`, one journal entry when a shift closes.
+- `accounting`: `postRetailShift`, one journal entry when a shift closes; `postShiftCorrection`, one
+  per currency when its count is put right (ADR-034).
 
 ## Used By
 
@@ -28,12 +29,14 @@ receipts.
 - At most one open shift per store. A sale or a close locks the shift row, so they happen one
   at a time.
 - Discounts and refunds need `retail.manage`. Closing another person's shift needs it too.
+- A shift opens on the last count, or says why not. A closed count or an open opening is put right
+  only through `correctCount` / `correctOpening` (`retail.correct`), which log every change.
 - Money rules live in `pos-money.ts` (and its mirror `toSypMinor` in the app). No floats.
 
 ## Main Services
 
 ```
-openShift  currentShift  getShift  listShifts  closeShift
+openShift  currentShift  getShift  listShifts  closeShift  correctCount  correctOpening
 lookup  sell  refund  exchange  getSale  listSales
 ```
 

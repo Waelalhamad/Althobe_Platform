@@ -67,6 +67,8 @@ stock endpoints arriving in Phase 3 will require it.
 | `GET` | `/inventory/balances?locationId=&q=` | `inventory.view` |
 | `POST` | `/inventory/recode` — `{ fromVariantId, toVariantId, locationId, quantity, note? }`: pieces under a wrong code go to the right one with their value (ADR-032); Idempotency-Key | `inventory.adjust.approve` |
 | `POST` | `/inventory/costs` — `{ batchId, reason, locationIds, items: [{ productId \| variantId, unitCost }] }` (USD cents per piece in stock there, ADR-029; at most 100 items, more in further calls with the same `batchId`) → `{ changed, pieces, difference }`; Idempotency-Key | `inventory.adjust.approve` and `inventory.cost.view` |
+| `GET` / `POST` | `/inventory/missing-pieces?locationId=` (waiting ones, then those answered in the last two days) / `{ locationId, description, barcode? }`: a piece the cashier holds and the system does not have (ADR-034) | `inventory.receive` or `retail.sell` / `retail.sell` |
+| `POST` | `/inventory/missing-pieces/:id/answer` — `{ answer }`, once (`MISSING_PIECE_ANSWERED` 409) | `inventory.receive` |
 | `GET` | `/inventory/costs/log` · `/inventory/costs/log/:batchId` (each cost before and after) | `inventory.cost.view` |
 | `GET` | `/inventory/shelves?locationId=` (a location's shelf list, ADR-025) | `inventory.view` |
 | `POST` | `/inventory/shelves/generate` — `{ locationId, aisles, cabinets, shelves, slots? }` (numbers A-1-1…; existing codes kept) · `/inventory/shelves` — `{ locationId, code, label? }` (`SHELF_TAKEN` 409) | `admin.locations.write` |
@@ -141,11 +143,13 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 
 | Method | Path | Permission |
 | --- | --- | --- |
-| `GET` | `/retail/shifts/current?locationId=` (the open shift, or null) | `retail.sell` |
-| `GET` | `/retail/shifts/last-count?locationId=` (what the drawer held when the last shift closed, or null) | `retail.sell` |
-| `GET` / `POST` | `/retail/shifts?locationId=` / `{ locationId, opening: { SYP?, USD?, TRY? } }` | `retail.sell` |
-| `GET` | `/retail/shifts/:id` (drawer per currency: opening, takings, change, refunds, expected, counted) | `retail.sell` |
-| `POST` | `/retail/shifts/:id/close` — `{ counted: { SYP?, USD?, TRY? }, note? }`: every currency the drawer should hold is counted (`COUNT_MISSING`), and more than 10 $ off needs the `note` (`COUNT_UNEXPLAINED`, ADR-032) (another person's: `retail.manage`) | `retail.sell` |
+| `GET` | `/retail/shifts/current?locationId=` (the open shift, or null) | `retail.sell` or `retail.correct` |
+| `GET` | `/retail/shifts/last-count?locationId=` (what the drawer held when the last shift closed, as corrected since, or null) | `retail.sell` or `retail.correct` |
+| `GET` / `POST` | `/retail/shifts?locationId=` / `{ locationId, opening: { SYP?, USD?, TRY? }, note? }`: an opening other than the last count needs the `note` (`OPENING_UNEXPLAINED`, ADR-034) | `retail.sell` (reading: or `retail.correct`) |
+| `GET` | `/retail/shifts/:id` (drawer per currency: opening, takings, change, refunds, expected, counted; `openingNote`, `corrections`) | `retail.sell` or `retail.correct` |
+| `POST` | `/retail/shifts/:id/close` — `{ counted: { SYP?, USD?, TRY? }, note? }`: every currency the drawer should hold is counted (`COUNT_MISSING`), and more than 10 $ off, or 0 where there should be money, needs the `note` (`COUNT_UNEXPLAINED`, ADR-032, ADR-034) (another person's: `retail.manage`) | `retail.sell` |
+| `POST` | `/retail/shifts/:id/correct-count` — `{ counted: { SYP?, USD?, TRY? }, reason }`: the right count of a closed shift (`SHIFT_NOT_CLOSED` 409); posts one entry per currency changed (ADR-034) | `retail.correct` |
+| `POST` | `/retail/shifts/:id/correct-opening` — `{ opening: { SYP?, USD?, TRY? }, reason }`: the right opening of an open shift; nothing to post. Both: a currency left out stays, and the same amounts again are `NOTHING_TO_CORRECT` | `retail.correct` |
 | `GET` | `/retail/lookup?barcode=&locationId=` (the piece, its SYP price or null, available) | `retail.sell` |
 | `POST` | `/retail/sales` — `{ shiftId, lines: [{ variantId, quantity }], discount?, payments: [{ currency, amount }] }` | `retail.sell` (discount: `retail.manage`) |
 | `GET` | `/retail/sales?shiftId=`, `?receipt=2026/15`, or `?barcode=&locationId=` (a piece's last 20 sales there) · `/retail/sales/:id` | `retail.sell` |

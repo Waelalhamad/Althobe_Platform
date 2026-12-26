@@ -15,7 +15,7 @@ import { getRouteApi, Link } from '@tanstack/react-router';
 import { toSVG } from 'bwip-js/browser';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { api, type Variant } from '../api';
-import { normalizeDigits } from '../format';
+import { errorText, normalizeDigits } from '../format';
 import { PAGES } from '../help';
 import {
   balancesQuery,
@@ -132,6 +132,7 @@ export function LabelsPage() {
         : (stock.data ?? [])
             .filter((r) => r.balance.quantity > 0)
             .map((r) => ({ variant: r.variant, copies: r.balance.quantity }));
+  const failed = [receipt, stock, ...catalogue].find((q) => q.isError);
   const loading = receipt.isLoading || stock.isLoading || catalogue.some((q) => q.isLoading);
 
   // ── Narrowing it ───────────────────────────────────────────────────────────────────────────
@@ -394,6 +395,13 @@ export function LabelsPage() {
           <div className="mt-4">
             {loading ? (
               <p className="p-6 text-center text-ink-muted">جارٍ التحميل…</p>
+            ) : failed ? (
+              <Alert>
+                {errorText(failed.error)}{' '}
+                <Button variant="secondary" onClick={() => void failed.refetch()}>
+                  جرّب مرة تانية
+                </Button>
+              </Alert>
             ) : (
               <EmptyState title={rows.length ? 'اختار تصنيف من فوق' : 'ما في قطع هون'}>
                 {source === 'catalogue'

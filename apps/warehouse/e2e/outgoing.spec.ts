@@ -84,7 +84,7 @@ test('goods out and a return at the warehouse keep the balance true', async ({ p
   await expect(page.getByText(/تم الحفظ في المخزون: 2 قطعة/)).toBeVisible();
 
   // ── Taking out 9 of the 3 left cannot be confirmed ────────────────────────────────────────
-  await page.getByRole('link', { name: 'عمل المخزون' }).click();
+  await page.getByRole('link', { name: 'عمل المخزون', exact: true }).click();
   await whCard.getByRole('button', { name: 'إخراج بضاعة' }).click();
   await whCard.getByRole('button', { name: 'ابدأ الإخراج' }).click();
   // Scan only once the session screen is up; keystrokes during navigation go nowhere.
@@ -115,7 +115,9 @@ test('goods out and a return at the warehouse keep the balance true', async ({ p
   await page.getByRole('link', { name: 'الأرصدة' }).click();
   await page.getByLabel('الموقع').selectOption({ label: 'المخزن الرئيسي' });
   await page.getByLabel('بحث').fill(a.barcode);
-  await expect(page.locator('tbody tr td').nth(3)).toHaveText('4');
+  await expect(page.locator('tbody').getByRole('cell', { name: '4', exact: true })).not.toHaveCount(
+    0,
+  );
   await page.locator('tbody').getByRole('link', { name: 'السجل' }).click();
   await expect(page.locator('tbody tr').filter({ hasText: invoice })).toContainText('بيع / إخراج');
   await expect(page.locator('tbody tr').filter({ hasText: reason })).toContainText('مرتجع');

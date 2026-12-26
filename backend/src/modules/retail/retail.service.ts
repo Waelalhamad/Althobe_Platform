@@ -6,6 +6,7 @@ import { uuidv7 } from '../../shared/ids.js';
 import { withIdempotency } from '../../shared/idempotency.js';
 import { rateToMicros, toBaseAmount } from '../../shared/money.js';
 import {
+  assertAnyPermission,
   assertPermission,
   PERMISSIONS,
   type ActorContext,
@@ -39,15 +40,20 @@ import {
   OfflineRateError,
   NoRetailPriceError,
   NotAStoreError,
+  NothingToCorrectError,
   NotRefundableError,
+  OpeningUnexplainedError,
   PaymentTooLowError,
   RateNotSetError,
   RefundTooLargeError,
   ShiftAlreadyOpenError,
+  ShiftNotClosedError,
   ShiftNotOpenError,
 } from './retail.errors.js';
 import {
   closeShiftSchema,
+  correctCountSchema,
+  correctOpeningSchema,
   exchangeSchema,
   openShiftSchema,
   refundSchema,
@@ -93,8 +99,22 @@ export interface ShiftView {
   closedAt: Date | null;
   /** Why it was closed far from what it should hold (ADR-032). */
   closeNote: string | null;
+  /** Why it was opened with other money than the last count (ADR-034). */
+  openingNote: string | null;
   journalEntryId: string | null;
   cash: ShiftCashView[];
+  /** What was put right afterwards, newest first (ADR-034). */
+  corrections: {
+    id: string;
+    kind: 'COUNT' | 'OPENING';
+    currency: DrawerCurrency;
+    before: bigint;
+    after: bigint;
+    reason: string;
+    journalEntryId: string | null;
+    createdBy: { id: string; nameAr: string };
+    createdAt: Date;
+  }[];
   salesCount: number;
   refundsCount: number;
   /** SYP minor units. */
@@ -276,6 +296,10 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         openedBy: { select: { id: true, nameAr: true } },
         closedBy: { select: { id: true, nameAr: true } },
         sales: { select: { kind: true, total: true, change: true, payments: true } },
+        corrections: {
+          include: { createdBy: { select: { id: true, nameAr: true } } },
+          orderBy: { createdAt: 'desc' },
+        },
       },
     });
     if (!shift) throw new NotFoundError('shift', id);
@@ -309,13 +333,100 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       closedBy: shift.closedBy,
       closedAt: shift.closedAt,
       closeNote: shift.closeNote,
+      openingNote: shift.openingNote,
       journalEntryId: shift.journalEntryId,
       cash,
+      corrections: shift.corrections.map((c) => ({
+        id: c.id,
+        kind: c.kind as ShiftView['corrections'][number]['kind'],
+        currency: c.currency as DrawerCurrency,
+        before: c.beforeAmount,
+        after: c.afterAmount,
+        reason: c.reason,
+        journalEntryId: c.journalEntryId,
+        createdBy: c.createdBy,
+        createdAt: c.createdAt,
+      })),
       salesCount: of('SALE').length,
       refundsCount: of('REFUND').length,
       salesTotal: of('SALE').reduce((s, x) => s + x.total, 0n),
       refundsTotal: of('REFUND').reduce((s, x) => s + x.total, 0n),
     };
+  }
+
+  /** What the store's last closed shift counted (as corrected since), or null before the first. */
+  async function lastCountOf(q: Queryable, locationId: string) {
+    const last = await q.posShift.findFirst({
+      where: { locationId, status: 'CLOSED' },
+      orderBy: { closedAt: 'desc' },
+      include: { cash: true },
+    });
+    if (!last) return null;
+    return {
+      closedAt: last.closedAt,
+      counted: Object.fromEntries(last.cash.map((c) => [c.currency, c.counted ?? 0n])),
+    };
+  }
+
+  /**
+   * ADR-034: writes the amounts that change, one correction per currency, and returns them. The
+   * caller has locked the shift and checked that this kind can be corrected on it.
+   */
+  async function correctCash(
+    tx: Tx,
+    shift: { id: string; entryId: string | null; openedAt: Date },
+    kind: 'COUNT' | 'OPENING',
+    right: Partial<Record<DrawerCurrency, bigint | undefined>>,
+    reason: string,
+    userId: string,
+  ) {
+    const rows = await tx.posShiftCash.findMany({ where: { shiftId: shift.id } });
+    const changes = DRAWER_CURRENCIES.flatMap((currency) => {
+      const row = rows.find((r) => r.currency === currency);
+      const before = (kind === 'COUNT' ? row?.counted : row?.opening) ?? 0n;
+      const after = right[currency];
+      return after === undefined || after === before ? [] : [{ currency, before, after }];
+    });
+    if (!changes.length) throw new NothingToCorrectError(shift.id);
+    for (const c of changes) {
+      const id = uuidv7();
+      // An opening is money already in the store box: only a count moves the books.
+      const journalEntryId =
+        kind === 'COUNT'
+          ? await deps.accounting.postShiftCorrection(tx, {
+              correctionId: id,
+              createdById: userId,
+              memo: `تصحيح المعدود — وردية ${shift.openedAt.toISOString().slice(0, 10)} — ${reason}`,
+              currency: c.currency,
+              amount: c.after - c.before,
+              shiftEntryId: shift.entryId,
+            })
+          : null;
+      await tx.posShiftCorrection.create({
+        data: {
+          id,
+          shiftId: shift.id,
+          kind,
+          currency: c.currency,
+          beforeAmount: c.before,
+          afterAmount: c.after,
+          reason,
+          journalEntryId,
+          createdById: userId,
+        },
+      });
+      await tx.posShiftCash.update({
+        where: { shiftId_currency: { shiftId: shift.id, currency: c.currency } },
+        data: kind === 'COUNT' ? { counted: c.after } : { opening: c.after },
+      });
+    }
+    await writeAudit(tx, {
+      actorId: userId,
+      action: kind === 'COUNT' ? 'retail.shift.correct_count' : 'retail.shift.correct_opening',
+      entityType: 'pos_shift',
+      entityId: shift.id,
+      after: { changes, reason },
+    });
   }
 
   async function saleViews(q: Queryable, rows: SaleRow[]): Promise<SaleView[]> {
@@ -783,10 +894,20 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           select: { id: true },
         });
         if (open) throw new ShiftAlreadyOpenError(open.id);
+        // ADR-034: the money left in the drawer is what the last shift counted. A shift once
+        // opened on 0 after a wrong count, and every number after it was wrong.
+        const last = await lastCountOf(tx, location.id);
+        const changed = DRAWER_CURRENCIES.map((currency) => ({
+          currency,
+          lastCount: last?.counted[currency] ?? 0n,
+          opening: data.opening[currency] ?? 0n,
+        })).filter((c) => c.opening !== c.lastCount);
+        if (last && changed.length && !data.note) throw new OpeningUnexplainedError(changed);
         const shift = await tx.posShift.create({
           data: {
             locationId: location.id,
             openedById: ctx.userId,
+            openingNote: last && changed.length ? data.note! : null,
             cash: {
               create: DRAWER_CURRENCIES.map((currency) => ({
                 currency,
@@ -800,7 +921,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           action: 'retail.shift.open',
           entityType: 'pos_shift',
           entityId: shift.id,
-          after: { locationId: location.id, opening: data.opening },
+          after: { locationId: location.id, opening: data.opening, note: data.note ?? null },
         });
         return shiftView(tx, shift.id);
       });
@@ -808,7 +929,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
 
     /** The open shift of a store, or null: the POS screen starts from here. */
     async currentShift(locationId: string, ctx: ActorContext): Promise<ShiftView | null> {
-      assertPermission(ctx, PERMISSIONS.retail.sell);
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
       const open = await db.posShift.findFirst({
         where: { locationId, status: 'OPEN' },
         select: { id: true },
@@ -821,26 +942,17 @@ export function createRetailService(db: Db, deps: RetailDeps) {
      * starts from it, so opening is one tap when nothing was taken out overnight.
      */
     async lastCount(locationId: string, ctx: ActorContext) {
-      assertPermission(ctx, PERMISSIONS.retail.sell);
-      const last = await db.posShift.findFirst({
-        where: { locationId, status: 'CLOSED' },
-        orderBy: { closedAt: 'desc' },
-        include: { cash: true },
-      });
-      if (!last) return null;
-      return {
-        closedAt: last.closedAt,
-        counted: Object.fromEntries(last.cash.map((c) => [c.currency, c.counted ?? 0n])),
-      };
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
+      return lastCountOf(db, locationId);
     },
 
     async getShift(id: string, ctx: ActorContext): Promise<ShiftView> {
-      assertPermission(ctx, PERMISSIONS.retail.sell);
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
       return shiftView(db, id);
     },
 
     async listShifts(input: unknown, ctx: ActorContext): Promise<ShiftView[]> {
-      assertPermission(ctx, PERMISSIONS.retail.sell);
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
       const { locationId } = parse(shiftsQuerySchema, input);
       const rows = await db.posShift.findMany({
         where: { locationId },
@@ -1154,6 +1266,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         const far = before.cash.filter((c) => {
           const off = (data.counted[c.currency] ?? 0n) - c.expected;
           if (off === 0n) return false;
+          // ADR-034: an empty drawer that should hold money is asked about, however little it is.
+          if (!data.counted[c.currency]) return true;
           const base = toBaseAmount(
             off < 0n ? -off : off,
             c.currency,
@@ -1219,8 +1333,52 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       });
     },
 
+    /**
+     * تصحيح المعدود (ADR-034): the count of a closed shift was typed wrong. The shift shows the
+     * right count, and an entry of its own takes the difference out of over/short.
+     */
+    async correctCount(id: string, input: unknown, ctx: ActorContext): Promise<ShiftView> {
+      assertPermission(ctx, PERMISSIONS.retail.correct);
+      const data = parse(correctCountSchema, input);
+      return inTransaction(db, async (tx) => {
+        const shift = await lockShift(tx, id);
+        if (shift.status !== 'CLOSED') throw new ShiftNotClosedError(id);
+        const { journalEntryId } = await tx.posShift.findUniqueOrThrow({
+          where: { id },
+          select: { journalEntryId: true },
+        });
+        await correctCash(
+          tx,
+          { id, entryId: journalEntryId, openedAt: shift.opened_at },
+          'COUNT',
+          data.counted,
+          data.reason,
+          ctx.userId,
+        );
+        return shiftView(tx, id);
+      });
+    },
+
+    /** تعديل المبلغ الافتتاحي (ADR-034), while the shift is open; nothing to post. */
+    async correctOpening(id: string, input: unknown, ctx: ActorContext): Promise<ShiftView> {
+      assertPermission(ctx, PERMISSIONS.retail.correct);
+      const data = parse(correctOpeningSchema, input);
+      return inTransaction(db, async (tx) => {
+        const shift = await openShiftOf(tx, id);
+        await correctCash(
+          tx,
+          { id, entryId: null, openedAt: shift.opened_at },
+          'OPENING',
+          data.opening,
+          data.reason,
+          ctx.userId,
+        );
+        return shiftView(tx, id);
+      });
+    },
+
     async getSale(id: string, ctx: ActorContext): Promise<SaleView> {
-      assertPermission(ctx, PERMISSIONS.retail.sell);
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
       return saleView(db, id);
     },
 
@@ -1229,7 +1387,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
      * sales of a piece at a store, when it is brought back without its receipt (ADR-032).
      */
     async listSales(input: unknown, ctx: ActorContext): Promise<SaleView[]> {
-      assertPermission(ctx, PERMISSIONS.retail.sell);
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
       const data = parse(salesQuerySchema, input);
       let where: Prisma.PosSaleWhereInput;
       if (data.receipt) {

@@ -72,11 +72,14 @@ export function FindPiece({
   start = START,
   onPick,
   onClose,
+  onMissing,
 }: {
   locationId: string;
   start?: Trail;
   onPick: (piece: Piece, trail: Trail) => void;
   onClose: () => void;
+  /** «مش موجودة بالسيستم» (ADR-034): tell the stock team instead of picking another piece. */
+  onMissing?: () => void;
 }) {
   const pieces = useStorePieces(locationId);
   const { data: shelves } = useQuery(placementsQuery(locationId));
@@ -186,8 +189,13 @@ export function FindPiece({
         <div className="rounded-2xl border-2 border-dashed border-mauve bg-white p-8 text-center">
           <p className="text-xl font-bold">ما في هيك قطعة بالمحل حسب السيستم.</p>
           <p className="mt-1 text-ink-muted">
-            شيل خيار من فوق وجرّب. وإذا القطعة بإيدك ومو طالعة، نادِ المدير ليصلّح المخزون.
+            شيل خيار من فوق وجرّب. وإذا القطعة بإيدك ومو طالعة، خبّر المخزون ليدخّلها.
           </p>
+          {onMissing && (
+            <Button size="lg" className="mt-4" onClick={onMissing}>
+              قطعة مش موجودة بالسيستم
+            </Button>
+          )}
         </div>
       ) : question ? (
         <Ask

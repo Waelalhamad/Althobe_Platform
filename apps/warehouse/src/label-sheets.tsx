@@ -1,4 +1,5 @@
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import { captureElement, png, printWithAgent } from './print';
 
 // What every label page shares (docs/barcode.md): the roll or sheet chosen on this computer, and
@@ -76,7 +77,10 @@ export async function sendLabels<T extends { id: string }>(
   });
 }
 
-/** What the browser prints: one label per page of the roll, or 24 to an A4 sheet. */
+/**
+ * What the browser prints: one label per page of the roll, or 24 to an A4 sheet. Drawn only while
+ * printing: a thousand hidden barcodes froze the page on a slow laptop, each time one was changed.
+ */
 export function LabelSheets<T>({
   items,
   settings,
@@ -86,9 +90,21 @@ export function LabelSheets<T>({
   settings: Settings;
   render: (item: T) => ReactElement;
 }) {
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    // The browser takes the page as it is when `beforeprint` returns, so it is drawn at once.
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, []);
   const a4 = settings.format === 'a4';
   const size = labelSizeOf(settings);
-  const pages = chunk(items, a4 ? 24 : 1);
+  const pages = printing ? chunk(items, a4 ? 24 : 1) : [];
   const pageRule = a4 ? 'A4' : `${size.w}mm ${size.h}mm`;
   return (
     <>

@@ -16,6 +16,7 @@ import {
   productsQuery,
 } from '../queries';
 import { labelsPrinted, setupSteps, type SetupStep } from '../setup';
+import { MissingPiecesCard } from './MissingPieces';
 
 type StartInput = {
   kind: SessionKind;
@@ -68,6 +69,8 @@ export function StockHomePage() {
           onOpening={(locationId) => start.mutate({ kind: 'OPENING', locationId })}
         />
       )}
+
+      {can(user, 'inventory.receive') && <MissingPiecesCard nameOf={locationName} />}
 
       <h2 className="mb-3 text-lg font-bold">عمل اليوم في كل موقع</h2>
 

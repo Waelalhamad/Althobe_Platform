@@ -63,6 +63,7 @@ accounting.post        (implemented: vouchers, reversals)
 accounting.close       (implemented: close a month, edit the chart)
 retail.sell            (implemented, ADR-014: sell, open and close one's own shift)
 retail.manage          (implemented: discounts, refunds, closing another person's shift)
+retail.correct         (implemented, ADR-034: put a closed shift's count or an open one's opening right; read shifts. Owner, accountant)
 employees.read         (implemented, ADR-015: names and jobs, no pay)
 payroll.manage         (implemented: salaries, advances, pay sheets, paying)
 Four eyes (ADR-017) give way only when no other active person holds the approving permission:
@@ -90,11 +91,11 @@ Starting roles:
 | Role | Arabic | Shape |
 | --- | --- | --- |
 | `owner` | مدير عام | everything |
-| `manager` | مدير | everything except `admin.*` and `payroll.*`; sets prices (`prices.write`) |
+| `manager` | مدير | everything except `admin.*`, `payroll.*` and `retail.correct`; sets prices (`prices.write`) |
 | `inventory_manager` | مدير مخزون | all `inventory.*`, including adjust, stocktake apply, and cost |
 | `warehouse_keeper` | أمين مستودع | view, receive, issue, return, transfer, damage, stocktake count; no adjust, no apply, no cost |
 | `store_staff` | موظف متجر | view stock, record sales (`inventory.issue`) and returns (`inventory.return`) until the POS exists; no cost |
-| `accountant` | محاسب | accounting, invoicing, payroll (`payroll.manage`), suppliers and customers (`parties.*`), `inventory.view`, `inventory.cost.view` |
+| `accountant` | محاسب | accounting, invoicing, payroll (`payroll.manage`), suppliers and customers (`parties.*`), correcting a drawer (`retail.correct`), `inventory.view`, `inventory.cost.view` |
 | `wholesale_customer` | زبون جملة | own orders, own invoices, own prices, nothing else |
 
 The full inventory permission table, with what each allows, is in `docs/inventory.md`.
