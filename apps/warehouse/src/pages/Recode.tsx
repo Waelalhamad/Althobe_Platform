@@ -17,6 +17,7 @@ import { api, type Variant } from '../api';
 import { errorText, formatQuantity, variantName } from '../format';
 import { PAGES } from '../help';
 import { balancesQuery, myLocationsQuery } from '../queries';
+import { useWorking } from '../update';
 import { useNoResult } from '../usage';
 
 const route = getRouteApi('/app/recode');
@@ -39,6 +40,8 @@ export function RecodePage() {
   const [note, setNote] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [last, setLast] = useState<Variant | null>(null);
+
+  useWorking(picked !== null || to !== null);
 
   const quantityAt = (id: string) => rows.find((r) => r.variant.id === id)?.balance.quantity ?? 0;
   const from = picked ?? rows.find((r) => r.variant.id === variantId)?.variant ?? null;

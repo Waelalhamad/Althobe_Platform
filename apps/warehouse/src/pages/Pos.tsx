@@ -56,6 +56,7 @@ import {
   shopRateQuery,
   placementsQuery,
 } from '../queries';
+import { useWorking } from '../update';
 import { useNoResult } from '../usage';
 import { NewMemberForm } from './Members';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
@@ -356,6 +357,9 @@ function Register({
     (DRAWER.some((c) => paid[c] > 0n) || onAccount > 0n) &&
     // Change comes from cash; nothing is given back out of what goes on account.
     -remaining <= (paidSyp ?? 0n);
+
+  // A reload would lose the bill: the «new release» notice waits for the customer to leave.
+  useWorking(cart.length > 0 || done !== null);
 
   const reset = () => {
     setCart([]);

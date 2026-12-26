@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError } from './api';
 import { createAppRouter } from './router';
+import { UpdateNotice, watchForUpdates } from './update';
 import { forgetUsage, startUsage, trackPage } from './usage';
 import './styles.css';
 
@@ -38,11 +39,16 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => undefined);
 }
 
+// Says when a newer release is there. This file is in the built entry script, so its own address
+// is the release this page runs.
+if (import.meta.env.PROD) watchForUpdates(new URL(import.meta.url).pathname);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <RouterProvider router={router} />
+        <UpdateNotice />
       </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,

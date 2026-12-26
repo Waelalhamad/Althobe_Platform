@@ -61,6 +61,10 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**A new release says so (2026-12-26):** a page left open notices within minutes that a newer build is
+served (`/api/v1/mode` → `release`) and shows «في تحديث جديد للسيستم» in a corner. It never reloads by
+itself, waits while a bill or an exchange is on the screen, and «بعدين» hides it for half an hour.
+
 **Exchange, wrong codes, closing the drawer (2026-12-26, ADR-032):** «نقطة البيع ← ↩ إرجاع أو استبدال»:
 the sale is found by its number or by scanning the piece; what came back is swapped in one step
 (the difference shown, one paper) or paid back; damaged pieces are written off. «بدّل الكود» (stock

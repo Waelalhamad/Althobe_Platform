@@ -15,6 +15,7 @@ import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
 import { errorText, formatMoney, toMinorUnits } from '../format';
 import { PAGES } from '../help';
 import { can, meQuery } from '../queries';
+import { useWorking } from '../update';
 import { currentShiftQuery, SearchPanel, useStore } from './Pos';
 
 const route = getRouteApi('/app/pos/return');
@@ -186,6 +187,7 @@ function Return({
   const [items, setItems] = useState<Item[]>([]);
   const [given, setGiven] = useState('');
   const [key] = useState(() => crypto.randomUUID());
+  useWorking(left.length > 0);
 
   const manager = can(user, 'retail.manage');
   const days = daysSince(sale.createdAt);

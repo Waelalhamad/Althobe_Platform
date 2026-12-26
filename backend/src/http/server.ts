@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fastifyCookie from '@fastify/cookie';
 import fastifyRateLimit from '@fastify/rate-limit';
@@ -123,12 +123,21 @@ export async function buildServer(options: ServerOptions) {
       .send({ error: { code: 'INTERNAL', message: 'Unexpected server error' } });
   });
 
+  // Which build of the warehouse app is served: its entry script, whose name changes with its
+  // content. A page left open compares it with its own, and offers to reload.
+  const index = options.staticDir ? join(options.staticDir, 'index.html') : null;
+  const release =
+    index && existsSync(index)
+      ? (/<script[^>]+src="(\/assets\/[^"]+\.js)"/.exec(readFileSync(index, 'utf8'))?.[1] ?? null)
+      : null;
+
   app.get('/api/v1/mode', () => ({
     data: {
       practice: options.practice ?? false,
       photos: options.services.photos.enabled,
       careersUrl: options.careersUrl ?? '/jobs/',
       storeUrl: options.storeUrl ?? '/shop/',
+      release,
     },
   }));
 

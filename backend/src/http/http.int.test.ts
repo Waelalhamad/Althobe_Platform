@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestContext, stock, USD, type World } from '../../test/helpers.js';
@@ -89,6 +92,26 @@ describe('health', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json<Body<never>>().error?.code).toBe('UNAVAILABLE');
     await broken.close();
+  });
+});
+
+describe('mode', () => {
+  it('says which build of the app is served, and null when none is', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althobe-app-'));
+    writeFileSync(
+      join(dir, 'index.html'),
+      '<script type="module" crossorigin src="/assets/index-4f2a.js"></script>',
+    );
+    const built = await buildServer({
+      services: t.services,
+      secureCookies: false,
+      staticDir: dir,
+    });
+    const releaseOf = async (server: FastifyInstance) =>
+      dataOf<{ release: string | null }>(await server.inject('/api/v1/mode')).release;
+    expect(await releaseOf(built)).toBe('/assets/index-4f2a.js');
+    expect(await releaseOf(app)).toBeNull();
+    await built.close();
   });
 });
 
