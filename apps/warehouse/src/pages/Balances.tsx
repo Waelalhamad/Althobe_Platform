@@ -446,9 +446,18 @@ function BalanceRow({
               السجل
             </Link>
             {canAdjust && !adjusting && (
-              <Button variant="ghost" onClick={() => setAdjusting(true)}>
-                تعديل
-              </Button>
+              <>
+                <Link
+                  to="/recode"
+                  search={{ locationId, variantId: v.id }}
+                  className="rounded-lg px-2 py-1 text-sm whitespace-nowrap text-ink-muted hover:bg-blush"
+                >
+                  بدّل الكود
+                </Link>
+                <Button variant="ghost" onClick={() => setAdjusting(true)}>
+                  تعديل
+                </Button>
+              </>
             )}
           </div>
         </td>
@@ -526,7 +535,8 @@ function AdjustForm({
       <p className="text-sm text-ink-muted">
         لعدّ البضاعة استخدم «الجرد». غلطة بالاستلام بتنصلّح من صفحة الاستلام نفسه («تصحيح
         الاستلام»)، مش من هون. الزيادة، أو أكتر من 3 قطع أو 50 $، بتستنى موافقة شخص تاني — إلا إذا
-        ما في غيرك بيقدر يوافق، فبتمشي فوراً.
+        ما في غيرك بيقدر يوافق، فبتمشي فوراً. إذا القطعة ملصقها غلط، استعمل «بدّل الكود»: ما بينحسب
+        فيها نقص.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <div className="w-32">

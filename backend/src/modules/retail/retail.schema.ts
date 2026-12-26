@@ -14,7 +14,11 @@ const cashCount = z
   .default({});
 
 export const openShiftSchema = z.object({ locationId: id, opening: cashCount });
-export const closeShiftSchema = z.object({ counted: cashCount });
+export const closeShiftSchema = z.object({
+  counted: cashCount,
+  /** Why the count is far from what the drawer should hold (ADR-032). */
+  note: z.string().trim().min(3).max(300).optional(),
+});
 
 export const saleSchema = z
   .object({
@@ -76,13 +80,42 @@ export const saleSchema = z
   });
 export type SaleInput = z.input<typeof saleSchema>;
 
+const returnedLines = z
+  .array(
+    z
+      .object({
+        lineNo: z.number().int().min(1),
+        quantity: z.number().int().min(1),
+        /** How many of them came back damaged: they are written off, not put back on the shelf. */
+        damaged: z.number().int().min(0).default(0),
+      })
+      .refine((l) => l.damaged <= l.quantity, {
+        path: ['damaged'],
+        message: 'More damaged than came back',
+      }),
+  )
+  .min(1);
+
 export const refundSchema = z.object({
   shiftId: id,
-  lines: z
-    .array(z.object({ lineNo: z.number().int().min(1), quantity: z.number().int().min(1) }))
-    .min(1),
+  lines: returnedLines,
   reason: z.string().trim().min(1).max(300),
 });
+
+/** استبدال (ADR-032): pieces come back and others leave, in one step. */
+export const exchangeSchema = z.object({
+  shiftId: id,
+  lines: returnedLines,
+  reason: z.string().trim().min(1).max(300),
+  /** What the customer takes instead, at today's price. */
+  items: z
+    .array(z.object({ variantId: id, quantity: z.number().int().min(1).max(999) }))
+    .min(1)
+    .max(200),
+  /** What the customer hands over for the difference, SYP minor units; more than it gives change. */
+  paid: minorAmountSchema.default(0n),
+});
+export type ExchangeInput = z.input<typeof exchangeSchema>;
 export type RefundInput = z.input<typeof refundSchema>;
 
 export const salesQuerySchema = z.object({
@@ -92,6 +125,9 @@ export const salesQuerySchema = z.object({
     .string()
     .regex(/^(\d{4}\/)?\d{1,7}$/)
     .optional(),
+  /** A piece brought back without its receipt: the sales of it at this store, newest first. */
+  barcode: z.string().trim().min(1).max(64).optional(),
+  locationId: id.optional(),
 });
 
 export const shiftsQuerySchema = z.object({ locationId: id });

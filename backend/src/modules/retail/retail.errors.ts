@@ -69,3 +69,26 @@ export class OfflineRateError extends DomainError {
     });
   }
 }
+
+/** ADR-032: closing asks for a count of every currency the drawer should hold. */
+export class CountMissingError extends DomainError {
+  constructor(currencies: string[]) {
+    super('COUNT_MISSING', 'Count every currency the drawer should hold', { currencies });
+  }
+}
+
+/** ADR-032: the count is far from what the drawer should hold, and nobody said why. */
+export class CountUnexplainedError extends DomainError {
+  constructor(differences: { currency: string; expected: bigint; counted: bigint }[]) {
+    super('COUNT_UNEXPLAINED', 'The count is far from what the drawer should hold: say why', {
+      differences,
+    });
+  }
+}
+
+/** ADR-032: past the days a cashier may exchange within; a manager still may. */
+export class ExchangePeriodOverError extends DomainError {
+  constructor(saleId: string, days: number) {
+    super('EXCHANGE_PERIOD_OVER', 'Too long since the sale for an exchange', { saleId, days });
+  }
+}

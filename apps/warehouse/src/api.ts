@@ -412,6 +412,8 @@ export interface Shift {
   openedAt: string;
   closedBy: { id: string; nameAr: string } | null;
   closedAt: string | null;
+  /** Why it was closed far from what it should hold (ADR-032). */
+  closeNote: string | null;
   journalEntryId: string | null;
   cash: ShiftCash[];
   salesCount: number;
@@ -464,6 +466,18 @@ export interface PosSale {
   createdAt: string;
   /** ADR-026, on the till only: a sale kept while offline has this number until it is sent. */
   offlineNo?: string;
+  /**
+   * An exchange (ADR-032): on the new sale, the pieces that came back for it; on their refund, the
+   * new sale. `cash`: SYP into the drawer for that half; below zero, out of it.
+   */
+  exchange?: {
+    id: string;
+    receiptYear: number;
+    receiptNo: number;
+    total: string;
+    cash: string;
+    lines: { variant: PosSaleLine['variant']; quantity: number; netTotal: string }[];
+  } | null;
   lines: PosSaleLine[];
   payments: { currency: DrawerCurrency; amount: string; rate: string; base: string }[];
 }
@@ -523,6 +537,13 @@ export interface PosLookup {
   /** SYP minor units, or null: no retail price yet. */
   price: string | null;
   available: number | null;
+}
+
+/** A line of a sale brought back; `damaged` of them are written off, not sold again. */
+export interface ReturnedLine {
+  lineNo: number;
+  quantity: number;
+  damaged: number;
 }
 
 export type CashCount = Partial<Record<DrawerCurrency, string>>;
@@ -791,6 +812,8 @@ export interface Movement {
   note: string | null;
   createdById: string;
   createdAt: string;
+  /** ADJUSTMENT: its fixed reason; WRONG_CODE is half of «بدّل الكود» (ADR-032). */
+  reasonCode: string | null;
   /** «تراجع»: the movement this one undoes. */
   reversesId: string | null;
 }
@@ -1635,6 +1658,17 @@ export const api = {
     ),
   summary: async () => get<SummaryRow[]>('/inventory/summary'),
   /** Applies a small take-away at once; anything else waits for approval (F-03). */
+  /** «بدّل الكود» (ADR-032): pieces counted under a wrong code go to the right one, value and all. */
+  recode: async (
+    input: {
+      fromVariantId: string;
+      toVariantId: string;
+      locationId: string;
+      quantity: number;
+      note?: string;
+    },
+    idempotencyKey: string,
+  ) => request<unknown>('POST', '/inventory/recode', input, { 'idempotency-key': idempotencyKey }),
   adjust: async (
     input: {
       variantId: string;
@@ -1727,12 +1761,18 @@ export const api = {
   shift: async (id: string) => get<Shift>(`/retail/shifts/${id}`),
   openShift: async (locationId: string, opening: CashCount) =>
     post<Shift>('/retail/shifts', { locationId, opening }),
-  closeShift: async (id: string, counted: CashCount) =>
-    post<Shift>(`/retail/shifts/${id}/close`, { counted }),
+  /** ADR-032: `note` says why, when the count is far from what the drawer should hold. */
+  closeShift: async (id: string, counted: CashCount, note?: string) =>
+    post<Shift>(`/retail/shifts/${id}/close`, { counted, ...(note ? { note } : {}) }),
   posLookup: async (barcode: string, locationId: string) =>
     get<PosLookup>(`/retail/lookup?${query({ barcode, locationId })}`),
-  posSales: async (params: { shiftId?: string; receipt?: string }) =>
-    get<PosSale[]>(`/retail/sales?${query(params)}`),
+  /** A shift's receipts, one by its number, or the last sales of a piece at a store. */
+  posSales: async (params: {
+    shiftId?: string;
+    receipt?: string;
+    barcode?: string;
+    locationId?: string;
+  }) => get<PosSale[]>(`/retail/sales?${query(params)}`),
   posSale: async (id: string) => get<PosSale>(`/retail/sales/${id}`),
   sell: async (
     input: {
@@ -1788,10 +1828,25 @@ export const api = {
     post<Member>(`/members/${id}/points`, input),
   refund: async (
     saleId: string,
-    input: { shiftId: string; lines: { lineNo: number; quantity: number }[]; reason: string },
+    input: { shiftId: string; lines: ReturnedLine[]; reason: string },
     idempotencyKey: string,
   ) =>
     request<PosSale>('POST', `/retail/sales/${saleId}/refund`, input, {
+      'idempotency-key': idempotencyKey,
+    }),
+  /** استبدال (ADR-032): pieces back and others out in one step; answers with the new sale. */
+  exchange: async (
+    saleId: string,
+    input: {
+      shiftId: string;
+      lines: ReturnedLine[];
+      reason: string;
+      items: { variantId: string; quantity: number }[];
+      paid: string;
+    },
+    idempotencyKey: string,
+  ) =>
+    request<PosSale>('POST', `/retail/sales/${saleId}/exchange`, input, {
       'idempotency-key': idempotencyKey,
     }),
 

@@ -11,11 +11,12 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
-import { api, type Shift } from '../api';
+import { api, ApiError, type Shift } from '../api';
 import { CURRENCY_NAME, errorText, formatMoney } from '../format';
 import { PAGES } from '../help';
 import { useTill } from '../offline';
-import { CashInputs, EMPTY_COUNTS, parseCounts, useStore } from './Pos';
+import { ratesQuery } from '../queries';
+import { EMPTY_COUNTS, parseCounts, useStore } from './Pos';
 
 /** الورديات: every shift of the store, newest first, and a receipt by its number. */
 export function PosShiftsPage() {
@@ -146,6 +147,11 @@ export function PosShiftPage() {
       </p>
 
       <Drawer shift={shift} />
+      {shift.closeNote && (
+        <p className="mb-4">
+          <b>سبب الفرق:</b> {shift.closeNote}
+        </p>
+      )}
       {shift.status === 'OPEN' && <CloseShift shift={shift} />}
       {shift.journalEntryId && (
         <p className="mb-4">
@@ -179,6 +185,7 @@ export function PosShiftPage() {
                       className="font-medium text-brand"
                     >
                       {s.kind === 'SALE' ? 'فاتورة' : 'مرتجع'} {s.receiptYear}/{s.receiptNo}
+                      {s.exchange && ' (استبدال)'}
                     </Link>
                   </td>
                   <td className="p-2 text-sm">
@@ -248,29 +255,104 @@ function Drawer({ shift }: { shift: Shift }) {
   );
 }
 
+/** A drawer further off than this (USD cents) is closed only with a reason: the server's rule. */
+const EXPLAIN_ABOVE = 1_000;
+
+/**
+ * إغلاق الوردية (ADR-032): what the drawer should hold beside what is counted, for every currency
+ * that has any. Nothing typed is not zero, and a count far off asks why, before the books take it.
+ */
 function CloseShift({ shift }: { shift: Shift }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const { data: rates = [] } = useQuery(ratesQuery);
   const [texts, setTexts] = useState(EMPTY_COUNTS);
+  const [note, setNote] = useState('');
   const counts = parseCounts(texts);
   // ADR-026: sales kept on this till while offline belong to this drawer: they reach the server
   // first, or the drawer would be counted without them.
   const kept = useTill().outbox.filter((s) => s.shiftId === shift.id).length;
+  const drawer = shift.cash.map((c) => {
+    const counted = counts?.[c.currency];
+    const difference = counted === undefined ? null : BigInt(counted) - BigInt(c.expected);
+    const rate =
+      c.currency === 'USD' ? 1 : Number(rates.find((r) => r.currency === c.currency)?.rate);
+    return {
+      ...c,
+      missing: counted === undefined && c.expected !== '0',
+      difference,
+      // No rate known here: the server decides.
+      far: difference !== null && Math.abs(Number(difference)) / rate > EXPLAIN_ABOVE,
+    };
+  });
+  const missing = drawer.some((c) => c.missing);
   const close = useMutation({
-    mutationFn: async () => api.closeShift(shift.id, counts!),
+    mutationFn: async () => api.closeShift(shift.id, counts!, note.trim() || undefined),
     onSuccess: async () => {
       toast('أُغلقت الوردية وسُجّلت في الدفاتر');
       await queryClient.invalidateQueries({ queryKey: ['pos'] });
       void queryClient.invalidateQueries({ queryKey: ['books'] });
     },
   });
+  const far =
+    drawer.some((c) => c.far) ||
+    (close.error instanceof ApiError && close.error.code === 'COUNT_UNEXPLAINED');
   return (
     <Card className="mb-4 print:hidden">
       <h2 className="mb-2 text-lg font-bold">إغلاق الوردية</h2>
       <p className="mb-3 text-ink-muted">
-        عُدّ الدرج الآن واكتب ما فيه بكل عملة. الفرق عن «المفروض» يُسجَّل عجزاً أو زيادة.
+        عُدّ الدرج هلأ واكتب يلي فيه فعلاً، ولو كان 0. الفرق بينكتب بالدفاتر عجز أو زيادة.
       </p>
-      <CashInputs texts={texts} onChange={setTexts} />
+      <div className="flex flex-col gap-3">
+        {drawer.map((c) => (
+          <div
+            key={c.currency}
+            className="grid items-center gap-x-4 gap-y-1 rounded-xl border border-stone p-3 sm:grid-cols-[1fr_12rem_1fr]"
+          >
+            <div>
+              <div className="font-bold">{CURRENCY_NAME[c.currency]}</div>
+              <div className="tabular text-ink-muted">
+                المفروض: <b className="text-ink">{formatMoney(c.expected, c.currency)}</b>
+              </div>
+            </div>
+            <Input
+              dir="ltr"
+              inputMode="decimal"
+              value={texts[c.currency]}
+              placeholder={c.expected === '0' ? '0' : 'اكتب المعدود'}
+              aria-label={`المعدود — ${CURRENCY_NAME[c.currency]}`}
+              onChange={(e) => setTexts({ ...texts, [c.currency]: e.target.value })}
+              className="min-h-14 text-xl"
+            />
+            <div className="tabular text-lg font-bold">
+              {c.difference === null ? null : c.difference === 0n ? (
+                <span className="text-ok">✓ مطابق</span>
+              ) : c.difference < 0n ? (
+                <span className="text-bad">
+                  ناقص {formatMoney((-c.difference).toString(), c.currency)}
+                </span>
+              ) : (
+                <span className="text-warn">
+                  زايد {formatMoney(c.difference.toString(), c.currency)}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {far && (
+        <div className="mt-3 rounded-xl bg-warn-soft p-3">
+          <p className="mb-2 font-bold text-warn">
+            الفرق كبير. عدّ الدرج مرة تانية. وإذا الرقم صح، اكتب السبب:
+          </p>
+          <Input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="مثال: انسحب مبلغ من الدرج لدفع مورد"
+            aria-label="سبب الفرق"
+          />
+        </div>
+      )}
       {close.isError && (
         <div className="mt-2">
           <Alert>{errorText(close.error)}</Alert>
@@ -284,13 +366,18 @@ function CloseShift({ shift }: { shift: Shift }) {
           </Alert>
         </div>
       )}
-      <div className="mt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-3">
         <ConfirmButton
           onConfirm={() => close.mutate()}
-          disabled={!counts || close.isPending || kept > 0}
+          disabled={
+            !counts || missing || (far && note.trim().length < 3) || close.isPending || kept > 0
+          }
         >
           إغلاق الوردية
         </ConfirmButton>
+        {missing && (
+          <span className="text-ink-muted">اكتب المعدود لكل عملة المفروض يكون منها بالدرج.</span>
+        )}
       </div>
     </Card>
   );

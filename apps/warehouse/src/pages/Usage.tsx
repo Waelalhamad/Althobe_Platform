@@ -59,6 +59,8 @@ const PAGE_NAME: Record<string, string> = {
   '/finance/payroll/$runId': 'كشف رواتب',
   '/finance/employees/$employeeId': 'صفحة موظف',
   '/pos': 'نقطة البيع',
+  '/pos/return': 'إرجاع أو استبدال',
+  '/recode': 'بدّل الكود',
   '/pos/receipts/$saleId': 'فاتورة',
   '/pos/shifts': 'الورديات والفواتير',
   '/pos/shifts/$shiftId': 'وردية',
@@ -91,7 +93,7 @@ function advice(s: UsageSuggestion): { title: string; text: string } {
     case 'CORRECTIONS':
       return {
         title: `${n} تصحيح «فرق جرد» بالإيد`,
-        text: 'كل تصحيح بينحسب خسارة أو ربح. إذا السبب كود غلط، بدنا طريقة تبدّل الكود بدون فرق.',
+        text: 'كل تصحيح بينحسب خسارة أو ربح. إذا السبب كود غلط، استعملوا «بدّل الكود» من «عمل المخزون».',
       };
     case 'TYPED':
       return {

@@ -82,5 +82,7 @@ export const ADJUSTMENT_REASONS = [
   'SAMPLE',
   'INTERNAL_USE',
   'GIFT',
+  // ADR-032: half of «بدّل الكود»; never chosen on an adjustment.
+  'WRONG_CODE',
 ] as const;
 export type AdjustmentReason = (typeof ADJUSTMENT_REASONS)[number];

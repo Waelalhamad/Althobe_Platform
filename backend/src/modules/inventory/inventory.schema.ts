@@ -70,6 +70,24 @@ export const adjustStockSchema = z
     if (a.reasonCode === 'GIFT') {
       ctx.addIssue({ code: 'custom', path: ['reasonCode'], message: 'A gift is given as a gift' });
     }
+    // Moving a piece to its right code takes two items (recodeStock).
+    if (a.reasonCode === 'WRONG_CODE') {
+      ctx.addIssue({ code: 'custom', path: ['reasonCode'], message: 'A wrong code is recoded' });
+    }
+  });
+
+/** «بدّل الكود» (ADR-032): pieces counted under a wrong code, moved to the right one. */
+export const recodeStockSchema = z
+  .object({
+    fromVariantId: z.uuid(),
+    toVariantId: z.uuid(),
+    locationId: z.uuid(),
+    quantity,
+    note,
+  })
+  .refine((r) => r.fromVariantId !== r.toVariantId, {
+    message: 'The two codes must differ',
+    path: ['toVariantId'],
   });
 
 export const decideAdjustmentSchema = z.object({ note: note });
@@ -146,6 +164,7 @@ export type ReceiveStockInput = z.input<typeof receiveStockSchema>;
 export type IssueStockInput = z.input<typeof issueStockSchema>;
 export type TransferStockInput = z.input<typeof transferStockSchema>;
 export type AdjustStockInput = z.input<typeof adjustStockSchema>;
+export type RecodeStockInput = z.input<typeof recodeStockSchema>;
 export type CorrectReceiptInput = z.input<typeof correctReceiptSchema>;
 export type DamageStockInput = z.input<typeof damageStockSchema>;
 export type ReserveStockInput = z.input<typeof reserveStockSchema>;

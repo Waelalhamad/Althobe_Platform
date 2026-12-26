@@ -131,7 +131,7 @@ own side first. Sorting removes the cycle.
 | `RETURN` | + | Customer return accepted back into saleable stock |
 | `TRANSFER_OUT` | − | Transfer, source side |
 | `TRANSFER_IN` | + | Transfer, destination side |
-| `ADJUSTMENT` | ± | A manual correction that is **not** a count; requires a reason |
+| `ADJUSTMENT` | ± | A manual correction that is **not** a count; requires a reason. «بدّل الكود» (`WRONG_CODE`, ADR-032) is a pair of them: out of the wrong code and into the right one, with the same value |
 | `DAMAGE` | − | Written off as damaged or unsaleable |
 | `STOCKTAKE` | ± | The posted difference of an applied stocktake |
 

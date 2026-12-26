@@ -65,6 +65,7 @@ stock endpoints arriving in Phase 3 will require it.
 | `DELETE` | `/option-groups/:id` · `/option-values/:id` — only while unused (`OPTION_IN_USE` names the categories); SIZE is `OPTION_BUILT_IN` | `products.write` |
 | `GET` | `/barcodes/:code` | `inventory.view` |
 | `GET` | `/inventory/balances?locationId=&q=` | `inventory.view` |
+| `POST` | `/inventory/recode` — `{ fromVariantId, toVariantId, locationId, quantity, note? }`: pieces under a wrong code go to the right one with their value (ADR-032); Idempotency-Key | `inventory.adjust.approve` |
 | `POST` | `/inventory/costs` — `{ batchId, reason, locationIds, items: [{ productId \| variantId, unitCost }] }` (USD cents per piece in stock there, ADR-029; at most 100 items, more in further calls with the same `batchId`) → `{ changed, pieces, difference }`; Idempotency-Key | `inventory.adjust.approve` and `inventory.cost.view` |
 | `GET` | `/inventory/costs/log` · `/inventory/costs/log/:batchId` (each cost before and after) | `inventory.cost.view` |
 | `GET` | `/inventory/shelves?locationId=` (a location's shelf list, ADR-025) | `inventory.view` |
@@ -144,12 +145,13 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 | `GET` | `/retail/shifts/last-count?locationId=` (what the drawer held when the last shift closed, or null) | `retail.sell` |
 | `GET` / `POST` | `/retail/shifts?locationId=` / `{ locationId, opening: { SYP?, USD?, TRY? } }` | `retail.sell` |
 | `GET` | `/retail/shifts/:id` (drawer per currency: opening, takings, change, refunds, expected, counted) | `retail.sell` |
-| `POST` | `/retail/shifts/:id/close` — `{ counted: { SYP?, USD?, TRY? } }` (another person's: `retail.manage`) | `retail.sell` |
+| `POST` | `/retail/shifts/:id/close` — `{ counted: { SYP?, USD?, TRY? }, note? }`: every currency the drawer should hold is counted (`COUNT_MISSING`), and more than 10 $ off needs the `note` (`COUNT_UNEXPLAINED`, ADR-032) (another person's: `retail.manage`) | `retail.sell` |
 | `GET` | `/retail/lookup?barcode=&locationId=` (the piece, its SYP price or null, available) | `retail.sell` |
 | `POST` | `/retail/sales` — `{ shiftId, lines: [{ variantId, quantity }], discount?, payments: [{ currency, amount }] }` | `retail.sell` (discount: `retail.manage`) |
-| `GET` | `/retail/sales?shiftId=` or `?receipt=2026/15` · `/retail/sales/:id` | `retail.sell` |
+| `GET` | `/retail/sales?shiftId=`, `?receipt=2026/15`, or `?barcode=&locationId=` (a piece's last 20 sales there) · `/retail/sales/:id` | `retail.sell` |
 | `GET` | `/retail/offline-pack?locationId=` — what the till keeps to sell without internet (ADR-026) | `retail.sell` |
-| `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity }], reason }` | `retail.manage` |
+| `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason }` (`damaged` of them are written off) | `retail.manage` |
+| `POST` | `/retail/sales/:id/exchange` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, items: [{ variantId, quantity }], paid? }` (SYP for the difference) → the new sale, its other half in `exchange` (ADR-032); Idempotency-Key | `retail.sell`; over 7 days (`EXCHANGE_PERIOD_OVER`): `retail.manage` |
 
 Errors: `SHIFT_ALREADY_OPEN`, `SHIFT_NOT_OPEN` (409), `LOCATION_NOT_A_STORE`, `NO_RETAIL_PRICE`,
 `PAYMENT_TOO_LOW`, `REFUND_EXCEEDS_SALE`, `NOT_REFUNDABLE`, `RATE_NOT_SET` (422).

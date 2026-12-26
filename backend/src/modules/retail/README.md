@@ -34,7 +34,7 @@ receipts.
 
 ```
 openShift  currentShift  getShift  listShifts  closeShift
-lookup  sell  refund  getSale  listSales
+lookup  sell  refund  exchange  getSale  listSales
 ```
 
 ## Tests

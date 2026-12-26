@@ -474,6 +474,11 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await s.inventory.requestAdjustment(request.body as never, writeContextOf(request)),
     }));
 
+    // «بدّل الكود» (ADR-032): { fromVariantId, toVariantId, locationId, quantity, note? }.
+    priv.post('/inventory/recode', async (request) => ({
+      data: await s.inventory.recodeStock(request.body as never, writeContextOf(request)),
+    }));
+
     // ── «تعديل الكلفة» (ADR-029) ─────────────────────────────────────────────────────────────
     // { batchId, reason, locationIds, items: [{ productId | variantId, unitCost }] }. Requires
     // Idempotency-Key. A long list comes in several calls with one batchId.
@@ -920,6 +925,15 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
 
     priv.get('/retail/sales/:id', async (request: Id) => ({
       data: await pos.getSale(request.params.id, actorOf(request)),
+    }));
+
+    // استبدال (ADR-032): { shiftId, lines, reason, items: [{ variantId, quantity }], paid }.
+    priv.post('/retail/sales/:id/exchange', async (request: Id) => ({
+      data: await s.retail.exchange(
+        request.params.id,
+        request.body as never,
+        writeContextOf(request),
+      ),
     }));
 
     priv.post('/retail/sales/:id/refund', async (request: Id) => ({

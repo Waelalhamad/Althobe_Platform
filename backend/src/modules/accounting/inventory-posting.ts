@@ -137,6 +137,8 @@ function adjustmentAccount(reason: MovementView['reasonCode'], a: InventoryAccou
       return a.misc;
     case 'GIFT':
       return a.gifts;
+    // The two halves of a recode carry the same value both ways: together they come to nothing.
+    case 'WRONG_CODE':
     case 'COUNT_DIFFERENCE':
     case null:
       return a.adjustment;

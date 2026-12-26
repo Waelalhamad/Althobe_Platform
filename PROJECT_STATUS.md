@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 
 Read this first in every session. It is the only file that describes what actually exists.
 If it disagrees with the code, the code wins — and this file gets fixed in the same PR.
@@ -60,6 +60,13 @@ stock, by product or size, typed or pasted from a sheet; their value moves again
 holds, priced in dollars one by one or many at once (one price, or cost + a percentage); the shop's
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
+
+**Exchange, wrong codes, closing the drawer (2026-12-26, ADR-032):** «نقطة البيع ← ↩ إرجاع أو استبدال»:
+the sale is found by its number or by scanning the piece; what came back is swapped in one step
+(the difference shown, one paper) or paid back; damaged pieces are written off. «بدّل الكود» (stock
+home, balances) moves pieces from a wrong code to the right one with their value, no stock
+difference. Closing a shift asks for a count of every currency the drawer should hold, and for a
+reason when it is more than 10 $ off.
 
 **How the platform is used (2026-12-25, ADR-031):** «الإعدادات ← استخدام المنصة» (owner): each week's
 pages, active minutes, error messages, print failures, searches with no result, scan sessions left

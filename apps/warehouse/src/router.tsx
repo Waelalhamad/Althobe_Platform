@@ -49,6 +49,8 @@ import { PrintersPage } from './pages/Printers';
 import { WaybillPage } from './pages/Waybill';
 import { PosShiftPage, PosShiftsPage } from './pages/PosShifts';
 import { ReceiptPage } from './pages/Receipt';
+import { RecodePage } from './pages/Recode';
+import { ReturnPage } from './pages/Return';
 import { OrderPage, OrdersPage } from './pages/Orders';
 import { StoreSettingsPage } from './pages/StoreSettings';
 import { meQuery } from './queries';
@@ -180,6 +182,18 @@ const routes = [
     }),
     component: MovementsPage,
   }),
+  // «بدّل الكود» (ADR-032)
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/recode',
+    validateSearch: (
+      search: Record<string, unknown>,
+    ): { locationId?: string | undefined; variantId?: string | undefined } => ({
+      locationId: optionalString(search.locationId),
+      variantId: optionalString(search.variantId),
+    }),
+    component: RecodePage,
+  }),
   createRoute({ getParentRoute: () => appRoute, path: '/reports', component: ReportsPage }),
   createRoute({ getParentRoute: () => appRoute, path: '/users', component: UsersPage }),
   // How the platform is used (ADR-031), for the owner
@@ -273,6 +287,15 @@ const routes = [
       print: search.print === true || search.print === 'true',
     }),
     component: ReceiptPage,
+  }),
+  // إرجاع أو استبدال (ADR-032): with a sale already chosen, or to be found.
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/pos/return',
+    validateSearch: (search: Record<string, unknown>): { saleId?: string | undefined } => ({
+      saleId: optionalString(search.saleId),
+    }),
+    component: ReturnPage,
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/pos/shifts', component: PosShiftsPage }),
   // كشخة's online orders (ADR-024)

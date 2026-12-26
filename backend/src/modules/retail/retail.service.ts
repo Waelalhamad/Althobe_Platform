@@ -32,6 +32,9 @@ import {
   type Rates,
 } from './pos-money.js';
 import {
+  CountMissingError,
+  CountUnexplainedError,
+  ExchangePeriodOverError,
   NoOpenShiftError,
   OfflineRateError,
   NoRetailPriceError,
@@ -45,11 +48,13 @@ import {
 } from './retail.errors.js';
 import {
   closeShiftSchema,
+  exchangeSchema,
   openShiftSchema,
   refundSchema,
   saleSchema,
   salesQuerySchema,
   shiftsQuerySchema,
+  type ExchangeInput,
   type RefundInput,
   type SaleInput,
 } from './retail.schema.js';
@@ -86,6 +91,8 @@ export interface ShiftView {
   openedAt: Date;
   closedBy: { id: string; nameAr: string } | null;
   closedAt: Date | null;
+  /** Why it was closed far from what it should hold (ADR-032). */
+  closeNote: string | null;
   journalEntryId: string | null;
   cash: ShiftCashView[];
   salesCount: number;
@@ -136,9 +143,35 @@ export interface SaleView {
   note: string | null;
   createdBy: { id: string; nameAr: string };
   createdAt: Date;
+  /**
+   * An exchange (ADR-032): on the new sale, the pieces that came back for it; on their refund, the
+   * new sale. `cash`: what went into the drawer for it, SYP; below zero, what came out.
+   */
+  exchange: {
+    id: string;
+    receiptYear: number;
+    receiptNo: number;
+    total: bigint;
+    cash: bigint;
+    lines: { variant: SaleLineView['variant']; quantity: number; netTotal: bigint }[];
+  } | null;
   lines: SaleLineView[];
   payments: { currency: DrawerCurrency; amount: bigint; rate: string; base: bigint }[];
 }
+
+/** The other half of an exchange (ADR-032), as its receipt prints it. */
+const otherHalf = {
+  id: true,
+  receiptYear: true,
+  receiptNo: true,
+  total: true,
+  change: true,
+  payments: { select: { currency: true, amount: true } },
+  lines: {
+    select: { variantId: true, quantity: true, netTotal: true },
+    orderBy: { lineNo: 'asc' as const },
+  },
+} satisfies Prisma.PosSaleSelect;
 
 const saleInclude = {
   createdBy: { select: { id: true, nameAr: true } },
@@ -152,9 +185,28 @@ const saleInclude = {
       lines: { select: { refundOfLine: true, quantity: true } },
     },
   },
+  exchangeOf: { select: otherHalf },
+  exchangedFor: { select: otherHalf },
 } satisfies Prisma.PosSaleInclude;
 
 type SaleRow = Prisma.PosSaleGetPayload<{ include: typeof saleInclude }>;
+
+type SaleData = ReturnType<typeof saleSchema.parse>;
+type RefundData = ReturnType<typeof refundSchema.parse>;
+
+/** What pieces brought back are worth to the customer: in cash, and off what they owe. */
+interface ReturnCredit {
+  refundId: string;
+  cash: bigint;
+  account: { partyId: string; amount: bigint } | null;
+}
+
+/** The owner's rule (2026-12-26): a cashier exchanges within a week of the sale. */
+const EXCHANGE_DAYS = 7;
+/** A drawer further than this from what it should hold is closed only with a reason: 10 $. */
+const EXPLAIN_ABOVE_BASE = 1_000n;
+
+const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
 /** The store's point of sale (ADR-014): shifts, sales, refunds; posting to stock and the books. */
 export function createRetailService(db: Db, deps: RetailDeps) {
@@ -256,6 +308,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       openedAt: shift.openedAt,
       closedBy: shift.closedBy,
       closedAt: shift.closedAt,
+      closeNote: shift.closeNote,
       journalEntryId: shift.journalEntryId,
       cash,
       salesCount: of('SALE').length,
@@ -267,7 +320,11 @@ export function createRetailService(db: Db, deps: RetailDeps) {
 
   async function saleViews(q: Queryable, rows: SaleRow[]): Promise<SaleView[]> {
     const variants = await deps.catalogue.variantsByIds(q, [
-      ...new Set(rows.flatMap((r) => r.lines.map((l) => l.variantId))),
+      ...new Set(
+        rows.flatMap((r) =>
+          [r, r.exchangeOf, r.exchangedFor].flatMap((x) => x?.lines.map((l) => l.variantId) ?? []),
+        ),
+      ),
     ]);
     const byId = new Map(variants.map((v) => [v.id, v]));
     const members = new Map(
@@ -277,7 +334,19 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         ])
       ).map((m) => [m.id, m]),
     );
+    const pieceOf = (id: string) => {
+      const v = byId.get(id);
+      return {
+        id,
+        sku: v?.sku ?? '',
+        barcode: v?.barcode ?? '',
+        title: v?.title ?? '',
+        size: v?.size ?? null,
+        productName: v?.product.nameAr ?? '',
+      };
+    };
     return rows.map((r) => {
+      const other = r.exchangeOf ?? r.exchangedFor;
       const member = r.memberId ? members.get(r.memberId) : undefined;
       const refunded = new Map<number, number>();
       for (const refund of r.refunds) {
@@ -312,18 +381,26 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         note: r.note,
         createdBy: r.createdBy,
         createdAt: r.createdAt,
+        exchange: other
+          ? {
+              id: other.id,
+              receiptYear: other.receiptYear,
+              receiptNo: other.receiptNo,
+              total: other.total,
+              cash: other.payments
+                .filter((p) => p.currency === 'SYP')
+                .reduce((sum, p) => sum + p.amount, -other.change),
+              lines: other.lines.map((l) => ({
+                variant: pieceOf(l.variantId),
+                quantity: l.quantity,
+                netTotal: l.netTotal,
+              })),
+            }
+          : null,
         lines: r.lines.map((l) => {
-          const v = byId.get(l.variantId);
           return {
             lineNo: l.lineNo,
-            variant: {
-              id: l.variantId,
-              sku: v?.sku ?? '',
-              barcode: v?.barcode ?? '',
-              title: v?.title ?? '',
-              size: v?.size ?? null,
-              productName: v?.product.nameAr ?? '',
-            },
+            variant: pieceOf(l.variantId),
             quantity: l.quantity,
             unitPrice: l.unitPrice,
             netTotal: l.netTotal,
@@ -348,6 +425,350 @@ export function createRetailService(db: Db, deps: RetailDeps) {
   }
 
   const year = () => new Date().getUTCFullYear();
+
+  /**
+   * One sale inside the caller's transaction; returns its id. `credit`: pieces brought back in
+   * the same step pay for it (ADR-032).
+   */
+  async function sellInTx(
+    tx: Tx,
+    data: SaleData,
+    ctx: { userId: string },
+    credit?: ReturnCredit,
+  ): Promise<string> {
+    const discount = data.discount ?? 0n;
+    const offline = data.offline;
+    const shift = await openShiftOf(tx, data.shiftId);
+
+    const quantities = new Map<string, number>();
+    for (const l of data.lines) {
+      quantities.set(l.variantId, (quantities.get(l.variantId) ?? 0) + l.quantity);
+    }
+    const ids = [...quantities.keys()];
+    const variants = await deps.catalogue.variantsByIds(tx, ids);
+    const byId = new Map(variants.map((v) => [v.id, v]));
+    for (const vid of ids) if (!byId.has(vid)) throw new NotFoundError('variant', vid);
+    // Offline, the customer paid the price the till showed; online, today's price
+    // (ADR-027: the dollar price in pounds, unless a pound price was typed).
+    const offlinePrice = new Map(offline?.prices.map((p) => [p.variantId, p.unitPrice]));
+    const todayRates = await ownerRates();
+    // ADR-028: priced at the shop's rate; the books still use the owner's.
+    const shop = await deps.rates.shopRate();
+    const priceOf = (vid: string) =>
+      offline
+        ? offlinePrice.get(vid)
+        : (shopSypPrice(byId.get(vid)!.prices, shop.rate) ?? undefined);
+    const unpriced = ids.filter((vid) => !priceOf(vid));
+    if (unpriced.length) throw new NoRetailPriceError(unpriced);
+
+    const prices = ids.map((vid) => priceOf(vid)!);
+    const lineTotals = ids.map((vid, i) => prices[i]! * BigInt(quantities.get(vid)!));
+    const subtotal = lineTotals.reduce((s, t) => s + t, 0n);
+    if (discount >= subtotal) {
+      throw new ValidationError([
+        { path: 'discount', message: 'The discount must be less than the total' },
+      ]);
+    }
+    const total = subtotal - discount;
+
+    const rates = offline ? tillRates(todayRates, offline.rates) : todayRates;
+    const sypRate = requireRate(rates, 'SYP');
+    // Brought back on account: what is taken instead goes on it too, as far as it went.
+    const account = credit
+      ? credit.account && {
+          partyId: credit.account.partyId,
+          amount: least(credit.account.amount, total),
+        }
+      : data.account;
+    const onAccount = account?.amount ?? 0n;
+    if (onAccount > total) {
+      throw new ValidationError([{ path: 'account', message: 'More on account than the total' }]);
+    }
+    const customer = account ? await deps.parties.customerForSale(tx, account.partyId) : null;
+    const totalBase = toBaseAmount(total, 'SYP', sypRate);
+    const points: SalePoints | null = data.member
+      ? await deps.loyalty.salePoints(tx, {
+          memberId: data.member.memberId,
+          spend: data.member.spend,
+          total,
+          totalBase,
+          toSyp: (usdCents) => toSyp(usdCents, 'USD', rates),
+        })
+      : null;
+    const pointsSyp = points?.spentSyp ?? 0n;
+    if (onAccount + pointsSyp > total) {
+      throw new ValidationError([
+        { path: 'account', message: 'More on account than is left after the points' },
+      ]);
+    }
+    const paid = new Map<DrawerCurrency, bigint>();
+    for (const p of data.payments) paid.set(p.currency, (paid.get(p.currency) ?? 0n) + p.amount);
+    // Change comes back from cash only; what goes on account or is paid with points is
+    // not paid now.
+    const cashDue = total - onAccount - pointsSyp;
+    // The pieces brought back pay first, as far as they go; the drawer gave their whole
+    // value on the refund, so what is left of it stays with the customer.
+    const fromReturn = credit ? least(credit.cash, cashDue) : 0n;
+    if (fromReturn > 0n) paid.set('SYP', (paid.get('SYP') ?? 0n) + fromReturn);
+    let paidSyp = 0n;
+    for (const [currency, amount] of paid) {
+      requireRate(rates, currency);
+      paidSyp += toSyp(amount, currency, rates);
+    }
+    if (paidSyp < cashDue) throw new PaymentTooLowError(cashDue, paidSyp);
+
+    const saleId = uuidv7();
+    const movements = await deps.inventory.postRetailMovements(
+      tx,
+      {
+        kind: 'SALE',
+        locationId: shift.location_id,
+        saleId,
+        lines: ids.map((vid) => ({ variantId: vid, quantity: quantities.get(vid)! })),
+        note: data.note ?? null,
+      },
+      ctx,
+    );
+    const costOf = new Map(movements.map((m) => [m.variantId, m.unitCostBaseAmount ?? 0n]));
+    const nets = netTotals(lineTotals, discount);
+    const receiptNo = await nextReceipt(tx, 'SALE', year());
+    const onAccountBase = toBaseAmount(onAccount, 'SYP', sypRate);
+    await tx.posSale.create({
+      data: {
+        id: saleId,
+        kind: 'SALE',
+        receiptYear: year(),
+        receiptNo,
+        shiftId: shift.id,
+        locationId: shift.location_id,
+        subtotal,
+        discount,
+        total,
+        totalBase,
+        change: paidSyp - cashDue,
+        sypRate,
+        partyId: customer?.id ?? null,
+        onAccount,
+        onAccountBase,
+        memberId: points?.memberId ?? null,
+        pointsSpent: points?.spent ?? 0,
+        pointsSyp,
+        pointsBase: points?.spentBase ?? 0n,
+        pointsEarned: points?.earned ?? 0,
+        note: data.note ?? null,
+        clientRef: data.clientRef ?? null,
+        exchangeOfId: credit?.refundId ?? null,
+        offline: Boolean(offline),
+        // When it was sold, not when the till got through: within its shift, never ahead.
+        ...(offline
+          ? {
+              createdAt: new Date(
+                Math.min(Date.now(), Math.max(shift.opened_at.getTime(), offline.soldAt.getTime())),
+              ),
+            }
+          : {}),
+        createdById: ctx.userId,
+        lines: {
+          create: ids.map((vid, i) => ({
+            lineNo: i + 1,
+            variantId: vid,
+            quantity: quantities.get(vid)!,
+            unitPrice: prices[i]!,
+            netTotal: nets[i]!,
+            unitCostBase: costOf.get(vid) ?? 0n,
+          })),
+        },
+        payments: {
+          create: [...paid].map(([currency, amount]) => ({
+            currency,
+            amount,
+            rate: rates[currency]!,
+            base: currency === 'USD' ? amount : toBaseAmount(amount, currency, rates[currency]!),
+          })),
+        },
+      },
+    });
+    if (customer) {
+      await deps.parties.recordPosSale(tx, {
+        saleId,
+        partyId: customer.id,
+        amount: onAccount,
+        base: onAccountBase,
+        receipt: `${year()}/${receiptNo}`,
+        createdById: ctx.userId,
+      });
+    }
+    if (points) await deps.loyalty.recordSale(tx, saleId, points, ctx.userId);
+    return saleId;
+  }
+
+  /** Pieces of one sale come back, inside the caller's transaction; what they are worth now. */
+  async function refundInTx(
+    tx: Tx,
+    saleId: string,
+    data: RefundData,
+    ctx: { userId: string },
+  ): Promise<ReturnCredit> {
+    const shift = await openShiftOf(tx, data.shiftId);
+    const original = await tx.posSale.findUnique({
+      where: { id: saleId },
+      include: saleInclude,
+    });
+    if (!original) throw new NotFoundError('sale', saleId);
+    if (original.kind !== 'SALE') throw new NotRefundableError(saleId);
+    if (original.locationId !== shift.location_id) throw new NotRefundableError(saleId);
+
+    const [view] = await saleViews(tx, [original]);
+    const wanted = new Map<number, { quantity: number; damaged: number }>();
+    for (const l of data.lines) {
+      const w = wanted.get(l.lineNo) ?? { quantity: 0, damaged: 0 };
+      wanted.set(l.lineNo, {
+        quantity: w.quantity + l.quantity,
+        damaged: w.damaged + l.damaged,
+      });
+    }
+
+    const lines = [...wanted].map(([lineNo, { quantity, damaged }]) => {
+      const line = view!.lines.find((l) => l.lineNo === lineNo);
+      if (!line) throw new NotFoundError('sale_line', String(lineNo));
+      const remaining = line.quantity - line.refunded;
+      if (quantity > remaining) throw new RefundTooLargeError(lineNo, remaining);
+      const row = original.lines.find((l) => l.lineNo === lineNo)!;
+      return {
+        row,
+        quantity,
+        damaged,
+        value: refundValue(line.netTotal, line.quantity, line.refunded, quantity),
+      };
+    });
+    const subtotal = lines.reduce((s, l) => s + l.row.unitPrice * BigInt(l.quantity), 0n);
+    const total = lines.reduce((s, l) => s + l.value, 0n);
+    if (total <= 0n) {
+      throw new ValidationError([{ path: 'lines', message: 'Nothing to give back' }]);
+    }
+
+    const sypRate = requireRate(await ownerRates(), 'SYP');
+    const totalBase = toBaseAmount(total, 'SYP', sypRate);
+    // ADR-021: points spent on the returned part come back as points, not cash, and the
+    // points it earned are taken back.
+    const points: RefundPoints | null = original.memberId
+      ? await deps.loyalty.refundPoints(tx, {
+          saleId: original.id,
+          memberId: original.memberId,
+          total: original.total,
+          before: original.refunds.reduce((s, r) => s + r.total, 0n),
+          now: total,
+          spentSyp: original.pointsSyp,
+        })
+      : null;
+    const pointsBack = points?.returnedSyp ?? 0n;
+    // A sale on account is refunded onto the account first, as far as it went on it;
+    // only the rest leaves the drawer.
+    const due = total - pointsBack;
+    const accountLeft = original.onAccount - original.refunds.reduce((s, r) => s + r.onAccount, 0n);
+    const toAccount = accountLeft > 0n ? (due < accountLeft ? due : accountLeft) : 0n;
+    const cashBack = due - toAccount;
+    const toAccountBase = toBaseAmount(toAccount, 'SYP', sypRate);
+    const refundId = uuidv7();
+    const receiptNo = await nextReceipt(tx, 'REFUND', year());
+    await deps.inventory.postRetailMovements(
+      tx,
+      {
+        kind: 'REFUND',
+        locationId: shift.location_id,
+        saleId: refundId,
+        lines: lines.map((l) => ({
+          variantId: l.row.variantId,
+          quantity: l.quantity,
+          unitCostBase: l.row.unitCostBase,
+        })),
+        note: data.reason,
+      },
+      ctx,
+    );
+    const damaged = lines.filter((l) => l.damaged > 0);
+    if (damaged.length) {
+      await deps.inventory.writeOffReturned(
+        tx,
+        {
+          locationId: shift.location_id,
+          refundId,
+          lines: damaged.map((l) => ({
+            variantId: l.row.variantId,
+            quantity: l.damaged,
+          })),
+          reason: `رجعت تالفة من فاتورة ${original.receiptYear}/${original.receiptNo} — ${data.reason}`,
+        },
+        ctx,
+      );
+    }
+    await tx.posSale.create({
+      data: {
+        id: refundId,
+        kind: 'REFUND',
+        receiptYear: year(),
+        receiptNo,
+        shiftId: shift.id,
+        locationId: shift.location_id,
+        refundOfId: original.id,
+        subtotal,
+        discount: subtotal - total,
+        total,
+        totalBase,
+        sypRate,
+        partyId: toAccount > 0n ? original.partyId : null,
+        onAccount: toAccount,
+        onAccountBase: toAccountBase,
+        memberId: original.memberId,
+        pointsSpent: points?.returned ?? 0,
+        pointsSyp: pointsBack,
+        pointsBase: points?.returnedBase ?? 0n,
+        pointsEarned: points?.reversed ?? 0,
+        note: data.reason,
+        createdById: ctx.userId,
+        lines: {
+          create: lines.map((l, i) => ({
+            lineNo: i + 1,
+            variantId: l.row.variantId,
+            quantity: l.quantity,
+            unitPrice: l.row.unitPrice,
+            netTotal: l.value,
+            refundOfLine: l.row.lineNo,
+            unitCostBase: l.row.unitCostBase,
+          })),
+        },
+        payments: {
+          create:
+            cashBack > 0n
+              ? [
+                  {
+                    currency: 'SYP',
+                    amount: -cashBack,
+                    rate: sypRate,
+                    base: -toBaseAmount(cashBack, 'SYP', sypRate),
+                  },
+                ]
+              : [],
+        },
+      },
+    });
+    if (toAccount > 0n) {
+      await deps.parties.recordPosRefund(tx, {
+        refundId,
+        partyId: original.partyId!,
+        amount: toAccount,
+        returnsBase: toAccountBase,
+        receipt: `${year()}/${receiptNo}`,
+        createdById: ctx.userId,
+      });
+    }
+    if (points) await deps.loyalty.recordRefund(tx, refundId, points, ctx.userId);
+    return {
+      refundId,
+      cash: cashBack,
+      account: toAccount > 0n ? { partyId: original.partyId!, amount: toAccount } : null,
+    };
+  }
 
   return {
     async openShift(input: unknown, ctx: ActorContext): Promise<ShiftView> {
@@ -535,7 +956,6 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       // ADR-014: the cashier gives no discount; a manager does.
       if (discount > 0n) assertPermission(ctx, PERMISSIONS.retail.manage);
 
-      const offline = data.offline;
       return inTransaction(db, async (tx) => {
         // ADR-026: this sale already went through (its answer was lost, or the till sent it again
         // after an outage): the same receipt, not a second sale.
@@ -549,169 +969,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         return withIdempotency(
           tx,
           { key: ctx.idempotencyKey, operation: 'retail.sale', request: data },
-          async () => {
-            const shift = await openShiftOf(tx, data.shiftId);
-
-            const quantities = new Map<string, number>();
-            for (const l of data.lines) {
-              quantities.set(l.variantId, (quantities.get(l.variantId) ?? 0) + l.quantity);
-            }
-            const ids = [...quantities.keys()];
-            const variants = await deps.catalogue.variantsByIds(tx, ids);
-            const byId = new Map(variants.map((v) => [v.id, v]));
-            for (const vid of ids) if (!byId.has(vid)) throw new NotFoundError('variant', vid);
-            // Offline, the customer paid the price the till showed; online, today's price
-            // (ADR-027: the dollar price in pounds, unless a pound price was typed).
-            const offlinePrice = new Map(offline?.prices.map((p) => [p.variantId, p.unitPrice]));
-            const todayRates = await ownerRates();
-            // ADR-028: priced at the shop's rate; the books still use the owner's.
-            const shop = await deps.rates.shopRate();
-            const priceOf = (vid: string) =>
-              offline
-                ? offlinePrice.get(vid)
-                : (shopSypPrice(byId.get(vid)!.prices, shop.rate) ?? undefined);
-            const unpriced = ids.filter((vid) => !priceOf(vid));
-            if (unpriced.length) throw new NoRetailPriceError(unpriced);
-
-            const prices = ids.map((vid) => priceOf(vid)!);
-            const lineTotals = ids.map((vid, i) => prices[i]! * BigInt(quantities.get(vid)!));
-            const subtotal = lineTotals.reduce((s, t) => s + t, 0n);
-            if (discount >= subtotal) {
-              throw new ValidationError([
-                { path: 'discount', message: 'The discount must be less than the total' },
-              ]);
-            }
-            const total = subtotal - discount;
-
-            const rates = offline ? tillRates(todayRates, offline.rates) : todayRates;
-            const sypRate = requireRate(rates, 'SYP');
-            const onAccount = data.account?.amount ?? 0n;
-            if (onAccount > total) {
-              throw new ValidationError([
-                { path: 'account', message: 'More on account than the total' },
-              ]);
-            }
-            const customer = data.account
-              ? await deps.parties.customerForSale(tx, data.account.partyId)
-              : null;
-            const totalBase = toBaseAmount(total, 'SYP', sypRate);
-            const points: SalePoints | null = data.member
-              ? await deps.loyalty.salePoints(tx, {
-                  memberId: data.member.memberId,
-                  spend: data.member.spend,
-                  total,
-                  totalBase,
-                  toSyp: (usdCents) => toSyp(usdCents, 'USD', rates),
-                })
-              : null;
-            const pointsSyp = points?.spentSyp ?? 0n;
-            if (onAccount + pointsSyp > total) {
-              throw new ValidationError([
-                { path: 'account', message: 'More on account than is left after the points' },
-              ]);
-            }
-            const paid = new Map<DrawerCurrency, bigint>();
-            for (const p of data.payments)
-              paid.set(p.currency, (paid.get(p.currency) ?? 0n) + p.amount);
-            let paidSyp = 0n;
-            for (const [currency, amount] of paid) {
-              requireRate(rates, currency);
-              paidSyp += toSyp(amount, currency, rates);
-            }
-            // Change comes back from cash only; what goes on account or is paid with points is
-            // not paid now.
-            const cashDue = total - onAccount - pointsSyp;
-            if (paidSyp < cashDue) throw new PaymentTooLowError(cashDue, paidSyp);
-
-            const saleId = uuidv7();
-            const movements = await deps.inventory.postRetailMovements(
-              tx,
-              {
-                kind: 'SALE',
-                locationId: shift.location_id,
-                saleId,
-                lines: ids.map((vid) => ({ variantId: vid, quantity: quantities.get(vid)! })),
-                note: data.note ?? null,
-              },
-              ctx,
-            );
-            const costOf = new Map(movements.map((m) => [m.variantId, m.unitCostBaseAmount ?? 0n]));
-            const nets = netTotals(lineTotals, discount);
-            const receiptNo = await nextReceipt(tx, 'SALE', year());
-            const onAccountBase = toBaseAmount(onAccount, 'SYP', sypRate);
-            await tx.posSale.create({
-              data: {
-                id: saleId,
-                kind: 'SALE',
-                receiptYear: year(),
-                receiptNo,
-                shiftId: shift.id,
-                locationId: shift.location_id,
-                subtotal,
-                discount,
-                total,
-                totalBase,
-                change: paidSyp - cashDue,
-                sypRate,
-                partyId: customer?.id ?? null,
-                onAccount,
-                onAccountBase,
-                memberId: points?.memberId ?? null,
-                pointsSpent: points?.spent ?? 0,
-                pointsSyp,
-                pointsBase: points?.spentBase ?? 0n,
-                pointsEarned: points?.earned ?? 0,
-                note: data.note ?? null,
-                clientRef: data.clientRef ?? null,
-                offline: Boolean(offline),
-                // When it was sold, not when the till got through: within its shift, never ahead.
-                ...(offline
-                  ? {
-                      createdAt: new Date(
-                        Math.min(
-                          Date.now(),
-                          Math.max(shift.opened_at.getTime(), offline.soldAt.getTime()),
-                        ),
-                      ),
-                    }
-                  : {}),
-                createdById: ctx.userId,
-                lines: {
-                  create: ids.map((vid, i) => ({
-                    lineNo: i + 1,
-                    variantId: vid,
-                    quantity: quantities.get(vid)!,
-                    unitPrice: prices[i]!,
-                    netTotal: nets[i]!,
-                    unitCostBase: costOf.get(vid) ?? 0n,
-                  })),
-                },
-                payments: {
-                  create: [...paid].map(([currency, amount]) => ({
-                    currency,
-                    amount,
-                    rate: rates[currency]!,
-                    base:
-                      currency === 'USD'
-                        ? amount
-                        : toBaseAmount(amount, currency, rates[currency]!),
-                  })),
-                },
-              },
-            });
-            if (customer) {
-              await deps.parties.recordPosSale(tx, {
-                saleId,
-                partyId: customer.id,
-                amount: onAccount,
-                base: onAccountBase,
-                receipt: `${year()}/${receiptNo}`,
-                createdById: ctx.userId,
-              });
-            }
-            if (points) await deps.loyalty.recordSale(tx, saleId, points, ctx.userId);
-            return saleView(tx, saleId);
-          },
+          async () => saleView(tx, await sellInTx(tx, data, ctx)),
         );
       });
     },
@@ -795,141 +1053,52 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         withIdempotency(
           tx,
           { key: ctx.idempotencyKey, operation: 'retail.refund', request: { saleId, ...data } },
+          async () => saleView(tx, (await refundInTx(tx, saleId, data, ctx)).refundId),
+        ),
+      );
+    },
+
+    /**
+     * استبدال (ADR-032): pieces of a sale come back and others leave, as one step: the refund and
+     * the new sale are saved together or not at all. The customer pays the difference, or gets it
+     * back. A cashier does it within EXCHANGE_DAYS of the sale; after that, a manager.
+     */
+    async exchange(saleId: string, input: ExchangeInput, ctx: WriteContext): Promise<SaleView> {
+      assertPermission(ctx, PERMISSIONS.retail.sell);
+      const data = parse(exchangeSchema, input);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          { key: ctx.idempotencyKey, operation: 'retail.exchange', request: { saleId, ...data } },
           async () => {
-            const shift = await openShiftOf(tx, data.shiftId);
             const original = await tx.posSale.findUnique({
               where: { id: saleId },
-              include: saleInclude,
+              select: { createdAt: true, memberId: true },
             });
             if (!original) throw new NotFoundError('sale', saleId);
-            if (original.kind !== 'SALE') throw new NotRefundableError(saleId);
-            if (original.locationId !== shift.location_id) throw new NotRefundableError(saleId);
-
-            const [view] = await saleViews(tx, [original]);
-            const wanted = new Map<number, number>();
-            for (const l of data.lines)
-              wanted.set(l.lineNo, (wanted.get(l.lineNo) ?? 0) + l.quantity);
-
-            const lines = [...wanted].map(([lineNo, quantity]) => {
-              const line = view!.lines.find((l) => l.lineNo === lineNo);
-              if (!line) throw new NotFoundError('sale_line', String(lineNo));
-              const remaining = line.quantity - line.refunded;
-              if (quantity > remaining) throw new RefundTooLargeError(lineNo, remaining);
-              const row = original.lines.find((l) => l.lineNo === lineNo)!;
-              return {
-                row,
-                quantity,
-                value: refundValue(line.netTotal, line.quantity, line.refunded, quantity),
-              };
-            });
-            const subtotal = lines.reduce((s, l) => s + l.row.unitPrice * BigInt(l.quantity), 0n);
-            const total = lines.reduce((s, l) => s + l.value, 0n);
-            if (total <= 0n) {
-              throw new ValidationError([{ path: 'lines', message: 'Nothing to give back' }]);
+            const age = Date.now() - original.createdAt.getTime();
+            if (
+              age > EXCHANGE_DAYS * 86_400_000 &&
+              !ctx.permissions.has(PERMISSIONS.retail.manage)
+            ) {
+              throw new ExchangePeriodOverError(saleId, EXCHANGE_DAYS);
             }
-
-            const sypRate = requireRate(await ownerRates(), 'SYP');
-            const totalBase = toBaseAmount(total, 'SYP', sypRate);
-            // ADR-021: points spent on the returned part come back as points, not cash, and the
-            // points it earned are taken back.
-            const points: RefundPoints | null = original.memberId
-              ? await deps.loyalty.refundPoints(tx, {
-                  saleId: original.id,
-                  memberId: original.memberId,
-                  total: original.total,
-                  before: original.refunds.reduce((s, r) => s + r.total, 0n),
-                  now: total,
-                  spentSyp: original.pointsSyp,
-                })
-              : null;
-            const pointsBack = points?.returnedSyp ?? 0n;
-            // A sale on account is refunded onto the account first, as far as it went on it;
-            // only the rest leaves the drawer.
-            const due = total - pointsBack;
-            const accountLeft =
-              original.onAccount - original.refunds.reduce((s, r) => s + r.onAccount, 0n);
-            const toAccount = accountLeft > 0n ? (due < accountLeft ? due : accountLeft) : 0n;
-            const cashBack = due - toAccount;
-            const toAccountBase = toBaseAmount(toAccount, 'SYP', sypRate);
-            const refundId = uuidv7();
-            const receiptNo = await nextReceipt(tx, 'REFUND', year());
-            await deps.inventory.postRetailMovements(
+            const credit = await refundInTx(tx, saleId, data, ctx);
+            const [member] = original.memberId
+              ? await deps.loyalty.membersByIds(tx, [original.memberId])
+              : [];
+            const newId = await sellInTx(
               tx,
               {
-                kind: 'REFUND',
-                locationId: shift.location_id,
-                saleId: refundId,
-                lines: lines.map((l) => ({
-                  variantId: l.row.variantId,
-                  quantity: l.quantity,
-                  unitCostBase: l.row.unitCostBase,
-                })),
-                note: data.reason,
+                shiftId: data.shiftId,
+                lines: data.items,
+                payments: data.paid > 0n ? [{ currency: 'SYP', amount: data.paid }] : [],
+                ...(member?.isActive ? { member: { memberId: member.id, spend: 0 } } : {}),
               },
               ctx,
+              credit,
             );
-            await tx.posSale.create({
-              data: {
-                id: refundId,
-                kind: 'REFUND',
-                receiptYear: year(),
-                receiptNo,
-                shiftId: shift.id,
-                locationId: shift.location_id,
-                refundOfId: original.id,
-                subtotal,
-                discount: subtotal - total,
-                total,
-                totalBase,
-                sypRate,
-                partyId: toAccount > 0n ? original.partyId : null,
-                onAccount: toAccount,
-                onAccountBase: toAccountBase,
-                memberId: original.memberId,
-                pointsSpent: points?.returned ?? 0,
-                pointsSyp: pointsBack,
-                pointsBase: points?.returnedBase ?? 0n,
-                pointsEarned: points?.reversed ?? 0,
-                note: data.reason,
-                createdById: ctx.userId,
-                lines: {
-                  create: lines.map((l, i) => ({
-                    lineNo: i + 1,
-                    variantId: l.row.variantId,
-                    quantity: l.quantity,
-                    unitPrice: l.row.unitPrice,
-                    netTotal: l.value,
-                    refundOfLine: l.row.lineNo,
-                    unitCostBase: l.row.unitCostBase,
-                  })),
-                },
-                payments: {
-                  create:
-                    cashBack > 0n
-                      ? [
-                          {
-                            currency: 'SYP',
-                            amount: -cashBack,
-                            rate: sypRate,
-                            base: -toBaseAmount(cashBack, 'SYP', sypRate),
-                          },
-                        ]
-                      : [],
-                },
-              },
-            });
-            if (toAccount > 0n) {
-              await deps.parties.recordPosRefund(tx, {
-                refundId,
-                partyId: original.partyId!,
-                amount: toAccount,
-                returnsBase: toAccountBase,
-                receipt: `${year()}/${receiptNo}`,
-                createdById: ctx.userId,
-              });
-            }
-            if (points) await deps.loyalty.recordRefund(tx, refundId, points, ctx.userId);
-            return saleView(tx, refundId);
+            return saleView(tx, newId);
           },
         ),
       );
@@ -961,6 +1130,30 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             .filter((s) => s.kind === kind)
             .reduce((s, x) => s + x.totalBase - x.onAccountBase, 0n);
         const rates = await ownerRates();
+        // ADR-032: a drawer closed with nothing typed once wrote 846 $ short in the books.
+        const uncounted = before.cash.filter(
+          (c) => c.expected !== 0n && data.counted[c.currency] === undefined,
+        );
+        if (uncounted.length) throw new CountMissingError(uncounted.map((c) => c.currency));
+        const far = before.cash.filter((c) => {
+          const off = (data.counted[c.currency] ?? 0n) - c.expected;
+          if (off === 0n) return false;
+          const base = toBaseAmount(
+            off < 0n ? -off : off,
+            c.currency,
+            requireRate(rates, c.currency),
+          );
+          return base > EXPLAIN_ABOVE_BASE;
+        });
+        if (far.length && !data.note) {
+          throw new CountUnexplainedError(
+            far.map((c) => ({
+              currency: c.currency,
+              expected: c.expected,
+              counted: data.counted[c.currency] ?? 0n,
+            })),
+          );
+        }
         const cash = before.cash.map((c) => {
           const counted = data.counted[c.currency] ?? 0n;
           const net = c.takings - c.change - c.refunds;
@@ -976,7 +1169,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         const journalEntryId = await deps.accounting.postRetailShift(tx, {
           shiftId: id,
           createdById: ctx.userId,
-          memo: `وردية المتجر — ${before.salesCount} فاتورة، ${before.refundsCount} مرتجع`,
+          memo: `وردية المتجر — ${before.salesCount} فاتورة، ${before.refundsCount} مرتجع${data.note ? ` — ${data.note}` : ''}`,
           cash,
           salesBase: cashPart('SALE'),
           refundsBase: cashPart('REFUND'),
@@ -991,14 +1184,20 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         }
         await tx.posShift.update({
           where: { id },
-          data: { status: 'CLOSED', closedById: ctx.userId, closedAt: new Date(), journalEntryId },
+          data: {
+            status: 'CLOSED',
+            closedById: ctx.userId,
+            closedAt: new Date(),
+            closeNote: data.note ?? null,
+            journalEntryId,
+          },
         });
         await writeAudit(tx, {
           actorId: ctx.userId,
           action: 'retail.shift.close',
           entityType: 'pos_shift',
           entityId: id,
-          after: { counted: data.counted, journalEntryId },
+          after: { counted: data.counted, note: data.note ?? null, journalEntryId },
         });
         return shiftView(tx, id);
       });
@@ -1009,7 +1208,10 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       return saleView(db, id);
     },
 
-    /** A shift's receipts, or one receipt by its number ("2026/7", or "7" for this year). */
+    /**
+     * A shift's receipts; one receipt by its number ("2026/7", or "7" for this year); or the last
+     * sales of a piece at a store, when it is brought back without its receipt (ADR-032).
+     */
     async listSales(input: unknown, ctx: ActorContext): Promise<SaleView[]> {
       assertPermission(ctx, PERMISSIONS.retail.sell);
       const data = parse(salesQuerySchema, input);
@@ -1021,14 +1223,23 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         where = { kind: 'SALE', receiptYear: y, receiptNo: n };
       } else if (data.shiftId) {
         where = { shiftId: data.shiftId };
+      } else if (data.barcode && data.locationId) {
+        const piece = await deps.catalogue.lookupBarcode(db, data.barcode);
+        where = {
+          kind: 'SALE',
+          locationId: data.locationId,
+          lines: { some: { variantId: piece.id } },
+        };
       } else {
-        throw new ValidationError([{ path: 'shiftId', message: 'Give a shift or a receipt' }]);
+        throw new ValidationError([
+          { path: 'shiftId', message: 'Give a shift, a receipt, or a piece and its store' },
+        ]);
       }
       const rows = await db.posSale.findMany({
         where,
         include: saleInclude,
         orderBy: { createdAt: 'desc' },
-        take: 500,
+        take: data.barcode ? 20 : 500,
       });
       return saleViews(db, rows);
     },

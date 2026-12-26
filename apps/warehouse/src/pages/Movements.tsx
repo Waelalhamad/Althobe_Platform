@@ -189,6 +189,8 @@ function UndoButton({ row }: { row: HistoryRow }) {
   const undoable =
     ((m.referenceType === 'MANUAL' && (m.type === 'ADJUSTMENT' || m.type === 'DAMAGE')) ||
       m.type === 'GIFT') &&
+    // Undone by swapping the codes back, not by one half of the pair.
+    m.reasonCode !== 'WRONG_CODE' &&
     !m.reversesId &&
     !row.undoneById;
   if (!undoable) return null;

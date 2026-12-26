@@ -477,6 +477,12 @@ function StartActions({
         {SESSION_KIND.DAMAGE}
       </Button>
     ),
+    // A bag marked with one code and holding another piece (ADR-032).
+    can(user, 'inventory.adjust.approve') && pieces > 0 && (
+      <Link key="recode" to="/recode" search={{ locationId: location.id }}>
+        <Button variant="ghost">🔁 بدّل الكود</Button>
+      </Link>
+    ),
     // Only the owner gives gifts (F-06); who received it is asked before confirming.
     can(user, 'admin.gifts') && (
       <Button

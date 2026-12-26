@@ -927,6 +927,8 @@ model PosShift {
   openedAt       DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
   closedById     String?   @map("closed_by") @db.Uuid
   closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  // ADR-032: why the drawer was far from what it should hold.
+  closeNote      String?   @map("close_note")
   journalEntryId String?   @map("journal_entry_id") @db.Uuid
 
   location     Location       @relation(fields: [locationId], references: [id])
@@ -986,6 +988,10 @@ model PosSale {
   location  Location      @relation(fields: [locationId], references: [id])
   refundOf  PosSale?      @relation("PosRefund", fields: [refundOfId], references: [id])
   refunds   PosSale[]     @relation("PosRefund")
+  // ADR-032: a sale given in place of pieces brought back: the refund receipt it replaces.
+  exchangeOfId String?  @unique(map: "uq_pos_sales_exchange_of_id") @map("exchange_of_id") @db.Uuid
+  exchangeOf   PosSale? @relation("PosExchange", fields: [exchangeOfId], references: [id])
+  exchangedFor PosSale? @relation("PosExchange")
   createdBy User          @relation(fields: [createdById], references: [id])
   lines     PosSaleLine[]
   payments  PosPayment[]

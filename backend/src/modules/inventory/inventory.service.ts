@@ -41,6 +41,7 @@ import {
   listBalancesSchema,
   movementsQuerySchema,
   receiveStockSchema,
+  recodeStockSchema,
   releaseStockSchema,
   reserveStockSchema,
   transferStockSchema,
@@ -52,6 +53,7 @@ import {
   type ListBalancesInput,
   type MovementsQuery,
   type ReceiveStockInput,
+  type RecodeStockInput,
   type ReleaseStockInput,
   type ReserveStockInput,
   type TransferStockInput,
@@ -73,6 +75,7 @@ const ADJUSTMENT_LABEL: Record<AdjustmentReason, string> = {
   SAMPLE: 'عينة تسويق',
   INTERNAL_USE: 'استهلاك داخلي',
   GIFT: 'هدية / إكرامية',
+  WRONG_CODE: 'تبديل كود',
 };
 
 export type { BalanceView, LedgerResult, MovementView } from './inventory.types.js';
@@ -465,6 +468,8 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
         if (!original) throw new NotFoundError('movement', id);
         if (original.reversesId) throw new MovementNotUndoableError(id, 'IS_UNDO');
         if (original.reversedBy) throw new MovementNotUndoableError(id, 'ALREADY_UNDONE');
+        // Half of a pair: undone by recoding the pieces back, never one side alone.
+        if (original.reasonCode === 'WRONG_CODE') throw new MovementNotUndoableError(id, 'KIND');
         const manual =
           original.referenceType === 'MANUAL' &&
           (original.type === 'ADJUSTMENT' || original.type === 'DAMAGE');
@@ -487,6 +492,44 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
           ],
           ctx,
           { action: 'inventory.undo', entityType: 'movement', entityId: original.id },
+        );
+      });
+    },
+
+    /**
+     * «بدّل الكود» (ADR-032): pieces that were counted under a wrong code (a bag marked 56 with a
+     * 64 inside) go to the right one, where they are. The value goes with them unchanged, so there is
+     * neither a stock difference nor a loss, and the supplier's bill is not touched.
+     */
+    async recodeStock(input: RecodeStockInput, ctx: WriteContext): Promise<LedgerResult> {
+      assertPermission(ctx, PERMISSIONS.inventory.adjustApprove);
+      const data = parse(recodeStockSchema, input);
+      return write(ctx, 'inventory.recode', data, async (tx) => {
+        const variants = await deps.catalogue.variantsByIds(tx, [
+          data.fromVariantId,
+          data.toVariantId,
+        ]);
+        const nameOf = (id: string) => variants.find((v) => v.id === id)?.sku ?? '';
+        const pairId = randomUUID();
+        const shared = {
+          locationId: data.locationId,
+          type: 'ADJUSTMENT' as const,
+          referenceType: 'MANUAL' as const,
+          referenceId: pairId,
+          transferId: pairId,
+          reasonCode: 'WRONG_CODE' as const,
+          reason: `${ADJUSTMENT_LABEL.WRONG_CODE} من ${nameOf(data.fromVariantId)} إلى ${nameOf(data.toVariantId)}`,
+          note: data.note ?? null,
+        };
+        return applyMovements(
+          tx,
+          deps,
+          [
+            { ...shared, variantId: data.fromVariantId, quantity: -data.quantity },
+            { ...shared, variantId: data.toVariantId, quantity: data.quantity, pairedWith: 0 },
+          ],
+          ctx,
+          { action: 'inventory.recode', entityType: 'variant', entityId: data.toVariantId },
         );
       });
     },
@@ -653,6 +696,37 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
         },
       );
       return result.movements;
+    },
+
+    /**
+     * Trusted call for retail (ADR-032): pieces a customer brought back damaged. They came back by
+     * `postRetailMovements`, in the same transaction, and leave here as damage, never to be sold.
+     */
+    async writeOffReturned(
+      tx: Tx,
+      input: {
+        locationId: string;
+        refundId: string;
+        lines: { variantId: string; quantity: number }[];
+        reason: string;
+      },
+      ctx: { userId: string },
+    ): Promise<void> {
+      await applyMovements(
+        tx,
+        deps,
+        input.lines.map((l) => ({
+          variantId: l.variantId,
+          locationId: input.locationId,
+          type: 'DAMAGE' as const,
+          quantity: -l.quantity,
+          referenceType: 'MANUAL' as const,
+          referenceId: input.refundId,
+          reason: input.reason,
+        })),
+        { userId: ctx.userId },
+        { action: 'retail.refund.damage', entityType: 'pos_sale', entityId: input.refundId },
+      );
     },
 
     /**

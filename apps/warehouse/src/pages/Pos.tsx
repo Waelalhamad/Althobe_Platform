@@ -568,6 +568,9 @@ function Register({
             {store.nameAr} · وردية {openedBy}
           </span>
           <div className="ms-auto flex flex-wrap gap-2">
+            <Link to="/pos/return">
+              <Button variant="secondary">↩ إرجاع أو استبدال</Button>
+            </Link>
             <Button variant="ghost" onClick={() => setCalculating(true)}>
               🧮 حاسبة $ ↔ ل.س
             </Button>
@@ -1401,7 +1404,7 @@ function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClo
 }
 
 /** بحث بالاسم: when a label is missing or the scanner will not read it. */
-function SearchPanel({
+export function SearchPanel({
   locationId,
   onPick,
   onClose,
