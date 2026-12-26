@@ -284,6 +284,11 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
     }));
 
     // ── Product photos (ADR-010) ─────────────────────────────────────────────────────────────
+    // Files already sent from a folder (ADR-033): [{ productId, sourceName }].
+    priv.get('/products/photo-files', async (request) => ({
+      data: await s.photos.sentFiles(actorOf(request)),
+    }));
+
     priv.get('/products/:id/photos', async (request: Params<{ id: string }>) => ({
       data: await s.photos.listPhotos(request.params.id, actorOf(request)),
     }));

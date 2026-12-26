@@ -78,7 +78,7 @@ test('scan a member card, earn points, then spend them on the next bill', async 
   await scan(member.code);
   await expect(page.getByText('زبون العضوية')).toBeVisible({ timeout: 60_000 });
   await page
-    .getByRole('button', { name: /كاش ليرة — المبلغ كامل/ })
+    .getByRole('button', { name: /دفع المبلغ كامل/ })
     .first()
     .click();
   await expect(page.getByText(/تم البيع — فاتورة/)).toBeVisible({ timeout: 60_000 });

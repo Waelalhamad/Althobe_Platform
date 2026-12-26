@@ -319,6 +319,13 @@ describe('selling without internet (ADR-026)', () => {
       ]),
     );
     expect(pack.variants).toHaveLength(2);
+    // ADR-033: what each piece looks like, every value written once.
+    const looks = pack.variants
+      .find((v) => v.id === w.x.id)!
+      .options.map((i) => [pack.values[i]!.key ?? pack.values[i]!.group, pack.values[i]!.value]);
+    expect(Object.fromEntries(looks)).toMatchObject({ SIZE: '54' });
+    expect(looks).toHaveLength(w.x.options.length);
+    expect(new Set(pack.values.map((v) => `${v.group}:${v.value}`)).size).toBe(pack.values.length);
     await expect(pos.offlinePack(w.store.id, actorWith(w.owner, []))).rejects.toMatchObject({
       code: 'PERMISSION_DENIED',
     });

@@ -2,8 +2,9 @@
 // pieces, prices and rates) is kept on this computer; a sale is kept here first and sent, in
 // order, as soon as the server answers again. The server's clientRef makes a sale sent twice one
 // receipt, so nothing is lost and nothing is counted twice.
-import { useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { api, ApiError, type OfflinePack, type PosSale, type Variant } from './api';
+import type { Piece } from './find-piece';
 
 // ─── A tiny key–value store in IndexedDB (localStorage is too small for the store's pieces) ───
 
@@ -91,6 +92,8 @@ interface TillState {
   reachable: boolean;
   outbox: KeptSale[];
   packAt: string | null;
+  /** Counts every change of the kept copy, a sale taking pieces off it too. */
+  packVersion: number;
   syncing: boolean;
 }
 
@@ -98,6 +101,7 @@ let state: TillState = {
   reachable: navigator.onLine,
   outbox: [],
   packAt: null,
+  packVersion: 0,
   syncing: false,
 };
 const listeners = new Set<() => void>();
@@ -158,21 +162,63 @@ export async function refreshPack(locationId: string): Promise<void> {
     pack = fresh;
     await idbSet(`pack:${locationId}`, fresh);
     setReachable(true);
-    update({ packAt: fresh.at });
+    update({ packAt: fresh.at, packVersion: state.packVersion + 1 });
   } catch (error) {
     if (isNetworkError(error)) setReachable(false);
     const kept = await currentPack(locationId);
-    if (kept && state.packAt !== kept.at) update({ packAt: kept.at });
+    if (kept && state.packAt !== kept.at) {
+      update({ packAt: kept.at, packVersion: state.packVersion + 1 });
+    }
   }
 }
 
+/** What a sale just took off the shelf, until the next full copy says the same. */
+export function takeFromPack(lines: { variantId: string; quantity: number }[]) {
+  if (!pack) return;
+  const taken = new Map(lines.map((l) => [l.variantId, l.quantity]));
+  pack = {
+    ...pack,
+    variants: pack.variants
+      .map((v) => ({ ...v, available: v.available - (taken.get(v.id) ?? 0) }))
+      .filter((v) => v.available > 0),
+  };
+  update({ packVersion: state.packVersion + 1 });
+}
+
 /**
- * The price the till charges for a piece at the store (SYP minor units; ADR-027: worked out on
- * the server), null when it has none, undefined when the piece is not at the store.
+ * Every piece at the store as it can be recognised (ADR-033): from the kept copy, so it is instant
+ * and works without internet. Null until the first copy is here.
  */
-export function keptPrice(variantId: string): string | null | undefined {
-  const v = pack?.variants.find((x) => x.id === variantId);
-  return v ? v.price : undefined;
+export function useStorePieces(locationId: string): Piece[] | null {
+  const { packVersion, outbox } = useTill();
+  useEffect(() => {
+    // A copy kept by an older release has no looks: ask for a new one.
+    void currentPack(locationId).then(async (kept) => {
+      if (kept?.values) update({ packVersion: state.packVersion + 1 });
+      else await refreshPack(locationId);
+    });
+  }, [locationId]);
+  return useMemo(() => {
+    if (!pack?.values) return null;
+    const values = pack.values;
+    return pack.variants
+      .map((v) => ({
+        id: v.id,
+        sku: v.sku,
+        barcode: v.barcode,
+        codes: v.codes,
+        kind: v.productName,
+        title: v.title,
+        size: v.size,
+        productId: v.productId,
+        photoId: v.photoId,
+        price: v.price,
+        available: v.available - keptQuantity(v.id),
+        options: (v.options ?? []).flatMap((i) => values[i] ?? []),
+      }))
+      .filter((p) => p.available > 0);
+    // `packVersion` stands for `pack`, which React cannot watch; `outbox` for what waits to be sent.
+  }, [packVersion, outbox]);
 }
 
 /** Rates as the till last knew them (USD per unit, as the server gives them). */
@@ -240,20 +286,6 @@ export async function offlineLookup(locationId: string, barcode: string) {
   };
 }
 
-/** The name search without internet: every word must appear in the piece's name or details. */
-export async function offlineSearch(locationId: string, q: string): Promise<Variant[]> {
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const kept = await currentPack(locationId);
-  if (!kept || words.length === 0) return [];
-  return kept.variants
-    .filter((v) => {
-      const text = `${v.productName} ${v.title} ${v.sku}`.toLowerCase();
-      return words.every((w) => text.includes(w));
-    })
-    .slice(0, 24)
-    .map(asVariant);
-}
-
 // ─── Keeping and sending sales ────────────────────────────────────────────────────────────────
 
 /** The next number printed on a receipt made without internet: م-1, م-2… on this computer. */
@@ -282,6 +314,7 @@ export async function syncOutbox(): Promise<void> {
         sent++;
         setReachable(true);
         await saveOutbox(state.outbox.filter((s) => s.ref !== kept.ref));
+        takeFromPack(kept.input.lines);
       } catch (error) {
         if (isNetworkError(error)) {
           setReachable(false);

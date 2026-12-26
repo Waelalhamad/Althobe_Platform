@@ -887,10 +887,24 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       )) {
         codes.set(b.variantId, [...(codes.get(b.variantId) ?? []), b.barcode]);
       }
+      // ADR-033: a piece without its barcode is found by what it looks like, with no internet too.
+      // Thousands of pieces share some 200 option values, so each is written once and pointed at.
+      const values: { group: string; key: string | null; value: string }[] = [];
+      const indexOf = new Map<string, number>();
+      const valueIndex = (o: VariantView['options'][number]) => {
+        let at = indexOf.get(o.valueId);
+        if (at === undefined) {
+          at = values.push({ group: o.group, key: o.groupKey, value: o.value }) - 1;
+          indexOf.set(o.valueId, at);
+        }
+        return at;
+      };
+      const pieces = variants.map((v) => ({ v, options: v.options.map(valueIndex) }));
       return {
         at: new Date().toISOString(),
         rates,
-        variants: variants.map((v) => ({
+        values,
+        variants: pieces.map(({ v, options }) => ({
           id: v.id,
           sku: v.sku,
           barcode: v.barcode,
@@ -902,6 +916,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           photoId: v.photoId,
           price: shopSypPrice(v.prices, shop.rate),
           available: free.get(v.id)!,
+          /** Positions in `values`: its colour, size, cut, zip… */
+          options,
         })),
       };
     },

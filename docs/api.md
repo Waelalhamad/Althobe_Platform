@@ -149,7 +149,7 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 | `GET` | `/retail/lookup?barcode=&locationId=` (the piece, its SYP price or null, available) | `retail.sell` |
 | `POST` | `/retail/sales` — `{ shiftId, lines: [{ variantId, quantity }], discount?, payments: [{ currency, amount }] }` | `retail.sell` (discount: `retail.manage`) |
 | `GET` | `/retail/sales?shiftId=`, `?receipt=2026/15`, or `?barcode=&locationId=` (a piece's last 20 sales there) · `/retail/sales/:id` | `retail.sell` |
-| `GET` | `/retail/offline-pack?locationId=` — what the till keeps to sell without internet (ADR-026) | `retail.sell` |
+| `GET` | `/retail/offline-pack?locationId=` — what the till keeps to sell without internet (ADR-026) and to find a piece by its look: `values`, and each piece's `options` as positions in it (ADR-033) | `retail.sell` |
 | `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason }` (`damaged` of them are written off) | `retail.manage` |
 | `POST` | `/retail/sales/:id/exchange` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, items: [{ variantId, quantity }], paid? }` (SYP for the difference) → the new sale, its other half in `exchange` (ADR-032); Idempotency-Key | `retail.sell`; over 7 days (`EXCHANGE_PERIOD_OVER`): `retail.manage` |
 
@@ -221,6 +221,7 @@ All **require `Idempotency-Key`**.
 | `POST` | `/inventory/adjustment-requests/:id/approve` · `/reject` — `{ note? }` (not by the asker) | `inventory.adjust.approve` |
 | `POST` | `/usage/events` — `{ deviceId, events: [{ kind, page, code?, action?, durationMs?, agoMs }] }`, at most 100; only names the app made are accepted (ADR-031) | authenticated |
 | `GET` | `/usage/report?week=` — a week (Saturday) beside the one before it, and three suggestions | `admin.usage` |
+| `GET` | `/products/photo-files` — files already sent from a folder; `POST /products/:id/photos` takes `sourceName`, and the same file twice is one photo (ADR-033) | `products.write` |
 | `GET` | `/gift-recipients` · `/gifts?from=&to=&recipientId=&kind=&locationId=` · `/gifts/:sessionId` (ADR-019) | `admin.gifts` or `accounting.view` |
 | `POST` | `/gifts/:sessionId` — `{ recipientId \| recipient: { name, kind, phone? }, occasion, reference? }` confirms a `GIFT` scan session | `admin.gifts` |
 | `POST` | `/gifts/:sessionId/photo` — `{ image }` (base64) · `GET` the same path redirects to the photo | `admin.gifts` |

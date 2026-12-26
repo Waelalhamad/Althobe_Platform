@@ -566,7 +566,11 @@ export interface OfflinePack {
     /** SYP minor units; null: no retail price yet (offline the till says so, as online). */
     price: string | null;
     available: number;
+    /** Positions in `values`; absent in a copy kept by an older release. */
+    options?: number[];
   }[];
+  /** What pieces look like (ADR-033), each option value written once. */
+  values?: { group: string; key: string | null; value: string }[];
 }
 
 /** One account of the chart (دليل الحسابات). */
@@ -1369,8 +1373,10 @@ export const api = {
   photos: async (productId: string) => get<Photo[]>(`/products/${productId}/photos`),
   uploadPhoto: async (
     productId: string,
-    photo: { image: string; thumb: string; width: number; height: number },
+    photo: { image: string; thumb: string; width: number; height: number; sourceName?: string },
   ) => post<Photo>(`/products/${productId}/photos`, photo),
+  /** Files already sent from a folder (ADR-033). */
+  photoFiles: async () => get<{ productId: string; sourceName: string }[]>('/products/photo-files'),
   updatePhoto: async (id: string, patch: { move: Move | 'first' }) =>
     request<Photo>('PATCH', `/photos/${id}`, patch),
   deletePhoto: async (id: string) => request<{ ok: true }>('DELETE', `/photos/${id}`),

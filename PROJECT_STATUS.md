@@ -61,6 +61,11 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**A simpler till, and pieces found without a barcode (2026-12-26, ADR-033):** tap the kind, the
+colour, the size and what the front looks like; it works without internet, puts the piece on the bill
+and prints it a new label. The till shows the bill and one green button; the rest is under «المزيد».
+«الإعدادات ← صور المنتجات» sends a whole folder of photos to their products by code.
+
 **A new release says so (2026-12-26):** a page left open notices within minutes that a newer build is
 served (`/api/v1/mode` → `release`) and shows «في تحديث جديد للسيستم» in a corner. It never reloads by
 itself, waits while a bill or an exchange is on the screen, and «بعدين» hides it for half an hour.

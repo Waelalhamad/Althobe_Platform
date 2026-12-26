@@ -94,6 +94,7 @@ test('sells without internet and sends the sale when it is back', async ({ page,
     await page.keyboard.press('Enter');
   }
   await expect(page.getByText('بالمتجر 1 بس')).toBeVisible();
+  await page.getByRole('button', { name: /المزيد/ }).click();
   await page.getByRole('button', { name: 'إلغاء الفاتورة' }).click();
 
   // ── The internet is back: the sale goes by itself ───────────────────────────────────────────

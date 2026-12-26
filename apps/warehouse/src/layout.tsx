@@ -139,6 +139,7 @@ const SHARED = [
   '/account',
   '/users',
   '/usage',
+  '/photos',
   '/settings',
   '/options',
   '/locations',

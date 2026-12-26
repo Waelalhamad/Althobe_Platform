@@ -80,6 +80,7 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: /^20 \$$/ })).toHaveCount(0);
   await page.getByRole('button', { name: /^2,500 ل\.س$/ }).click();
+  await page.screenshot({ path: 'e2e/screenshots/pay.png' });
   // 2,500 ل.س for 2,440: 60 back.
   await expect(page.getByText('الباقي للزبون')).toBeVisible();
   await expect(page.getByText('60 ل.س').first()).toBeVisible();
@@ -93,5 +94,6 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
     .toBe(1);
   await page.getByRole('button', { name: /زبون جديد/ }).click();
   await expect(page.getByText('امسح أول قطعة')).toBeVisible();
+  await page.getByRole('button', { name: /المزيد/ }).click();
   await expect(page.getByRole('link', { name: 'آخر فاتورة' })).toBeVisible();
 });

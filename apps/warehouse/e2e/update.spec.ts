@@ -63,8 +63,9 @@ test('offers a new release without getting in the way', async ({ page }) => {
   if (await start.isVisible()) await start.click();
   await page.getByLabel('الباركود').fill(piece!.barcode);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'إلغاء الفاتورة' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'احذف' })).toBeVisible();
   await expect(notice).toBeHidden();
+  await page.getByRole('button', { name: /المزيد/ }).click();
   await page.getByRole('button', { name: 'إلغاء الفاتورة' }).click();
   await expect(notice).toBeVisible();
 

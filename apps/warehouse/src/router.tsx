@@ -42,6 +42,7 @@ import { ShipmentsPage } from './pages/Shipments';
 import { PartiesPage, PartyPage } from './pages/Parties';
 import { EmployeePage, PayrollPage, PayrollRunPage } from './pages/Payroll';
 import { LoyaltySettingsPage, MemberPage, MembersPage } from './pages/Members';
+import { PhotoImportPage } from './pages/PhotoImport';
 import { PosPage } from './pages/Pos';
 import { CostsPage } from './pages/Costs';
 import { PricingPage } from './pages/Pricing';
@@ -112,6 +113,8 @@ const routes = [
     component: MemberPage,
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/products', component: CategoriesPage }),
+  // A folder of photos at once (ADR-033)
+  createRoute({ getParentRoute: () => appRoute, path: '/photos', component: PhotoImportPage }),
   createRoute({
     getParentRoute: () => appRoute,
     path: '/categories/$categoryId',

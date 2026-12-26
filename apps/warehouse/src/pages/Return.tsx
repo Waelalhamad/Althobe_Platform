@@ -16,7 +16,8 @@ import { errorText, formatMoney, toMinorUnits } from '../format';
 import { PAGES } from '../help';
 import { can, meQuery } from '../queries';
 import { useWorking } from '../update';
-import { currentShiftQuery, SearchPanel, useStore } from './Pos';
+import { FindPiece } from './FindPiece';
+import { currentShiftQuery, useStore } from './Pos';
 
 const route = getRouteApi('/app/pos/return');
 
@@ -585,7 +586,7 @@ function TakeItems({
           className="whitespace-nowrap"
           onClick={() => setSearching(true)}
         >
-          🔍 بحث
+          الباركود رايح؟
         </Button>
       </form>
       {problem && <p className="mt-2 font-bold text-bad">{problem}</p>}
@@ -611,11 +612,11 @@ function TakeItems({
         </div>
       ))}
       {searching && (
-        <SearchPanel
+        <FindPiece
           locationId={locationId}
-          onPick={(barcode) => {
+          onPick={(piece) => {
             setSearching(false);
-            lookup.mutate(barcode);
+            lookup.mutate(piece.barcode);
           }}
           onClose={() => setSearching(false)}
         />

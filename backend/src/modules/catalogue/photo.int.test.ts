@@ -62,6 +62,34 @@ describe('product photos', () => {
     );
   });
 
+  it('a file sent from a folder is added once, and again only after its photo was deleted', async () => {
+    const send = async (sourceName: string) =>
+      photos.uploadPhoto(
+        {
+          productId: w.x.product.id,
+          image: b64(JPEG),
+          thumb: b64(WEBP),
+          width: 900,
+          height: 1600,
+          sourceName,
+        },
+        w.owner,
+      );
+    const first = await send('X-main.jpg');
+    expect((await send('X-main.jpg')).id).toBe(first.id);
+    await send('X-main-2.jpg');
+    expect(t.storage.objects.size).toBe(4);
+    expect((await photos.sentFiles(w.owner)).map((f) => f.sourceName).sort()).toEqual([
+      'X-main-2.jpg',
+      'X-main.jpg',
+    ]);
+    await photos.deletePhoto(first.id, w.owner);
+    expect((await send('X-main.jpg')).id).not.toBe(first.id);
+    await expect(photos.sentFiles(as('store_staff'))).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+  });
+
   it('every size of a product shows the product’s main photo', async () => {
     const byId = async (id: string) => (await t.services.catalogue.getVariant(id, w.owner)).photoId;
     expect(await byId(w.x.id)).toBeNull();

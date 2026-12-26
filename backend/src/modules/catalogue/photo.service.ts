@@ -30,6 +30,8 @@ export const uploadPhotoSchema = z.object({
   thumb: base64(MAX_THUMB_BYTES),
   width: z.number().int().min(1).max(10_000),
   height: z.number().int().min(1).max(10_000),
+  /** The file's name, when a folder is sent at once: the same file is never added twice. */
+  sourceName: z.string().trim().min(1).max(200).optional(),
 });
 
 /** `first` makes it the product's main photo. */
@@ -108,6 +110,16 @@ export function createPhotoService(db: Db, storage: PhotoStorage | null) {
       return rows.map(toView);
     },
 
+    /** Which files were already sent (ADR-033), so a folder sent again skips them. */
+    async sentFiles(ctx: ActorContext): Promise<{ productId: string; sourceName: string }[]> {
+      assertPermission(ctx, PERMISSIONS.products.write);
+      const rows = await db.productPhoto.findMany({
+        where: { deletedAt: null, sourceName: { not: null } },
+        select: { productId: true, sourceName: true },
+      });
+      return rows.map((r) => ({ productId: r.productId, sourceName: r.sourceName! }));
+    },
+
     async uploadPhoto(input: UploadPhotoInput, ctx: ActorContext): Promise<PhotoView> {
       assertPermission(ctx, PERMISSIONS.products.write);
       const data = parse(uploadPhotoSchema, input);
@@ -130,6 +142,13 @@ export function createPhotoService(db: Db, storage: PhotoStorage | null) {
         select: { id: true },
       });
       if (!product) throw new NotFoundError('product', data.productId);
+      if (data.sourceName) {
+        const sent = await db.productPhoto.findFirst({
+          where: { productId: data.productId, sourceName: data.sourceName, deletedAt: null },
+          select: photoSelect,
+        });
+        if (sent) return toView(sent);
+      }
 
       // Keys are made here, from ids — never from anything the client sent.
       const id = randomUUID();
@@ -158,6 +177,7 @@ export function createPhotoService(db: Db, storage: PhotoStorage | null) {
               width: data.width,
               height: data.height,
               sortOrder: (last._max.sortOrder ?? 0) + 10,
+              sourceName: data.sourceName ?? null,
               createdById: ctx.userId,
             },
             select: photoSelect,

@@ -11,6 +11,7 @@ type To =
   | '/rates'
   | '/users'
   | '/usage'
+  | '/photos'
   | '/finance/accounts'
   | '/settings/loyalty'
   | '/settings/printers'
@@ -23,6 +24,12 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     to: '/options',
     title: 'الخيارات',
     hint: 'القصّات والأقمشة والألوان والمقاسات',
+    anyOf: ['products.write'],
+  },
+  {
+    to: '/photos',
+    title: 'صور المنتجات',
+    hint: 'مجلد صور كامل، كل صورة بتروح لمنتجها',
     anyOf: ['products.write'],
   },
   {

@@ -24,7 +24,8 @@ import {
 } from '../format';
 import { PAGES } from '../help';
 import { balancesQuery, can, meQuery, myLocationsQuery, productsQuery } from '../queries';
-import { bySize, useVariantFilters } from '../stock-filters';
+import { bySize } from '../size-order';
+import { useVariantFilters } from '../stock-filters';
 
 // «تعديل الكلفة» (ADR-029): the real cost of pieces already in stock, typed product by product or
 // pasted from a sheet. Only their value moves; the difference is equity, not profit.

@@ -508,6 +508,9 @@ model ProductPhoto {
   width       Int
   height      Int
   sortOrder   Int       @default(0) @map("sort_order")
+  // The file it came from, when a folder of photos is sent at once (ADR-033). Unique per product
+  // among photos not deleted: a partial index, in the migration.
+  sourceName  String?   @map("source_name")
   createdById String    @map("created_by") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)

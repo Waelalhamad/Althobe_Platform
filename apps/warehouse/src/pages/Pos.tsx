@@ -14,6 +14,7 @@ import {
   type Party,
   type PosLookup,
   type PosSale,
+  type Variant,
 } from '../api';
 import {
   CURRENCY_NAME,
@@ -32,19 +33,20 @@ import {
   dropKept,
   isNetworkError,
   keepSale,
-  keptPrice,
   markOffline,
   nextOfflineNo,
   offlineLookup,
-  offlineSearch,
   onSynced,
   retryKept,
   startTill,
+  takeFromPack,
+  useStorePieces,
   syncOutbox,
   useTill,
   withLocalCopy,
 } from '../offline';
 import { PhotoThumb } from '../photo';
+import { agentErrorText } from '../print-agent';
 import {
   can,
   locationsQuery,
@@ -54,10 +56,10 @@ import {
   partiesQuery,
   ratesQuery,
   shopRateQuery,
-  placementsQuery,
 } from '../queries';
 import { useWorking } from '../update';
 import { useNoResult } from '../usage';
+import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 
@@ -257,7 +259,11 @@ function Register({
   const [lastAdded, setLastAdded] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [stage, setStage] = useState<'cart' | 'pay'>('cart');
-  const [searching, setSearching] = useState(false);
+  // «لاقي القطعة» (ADR-033): open at this step; and the piece it just put on the bill.
+  const [finding, setFinding] = useState<Trail | null>(null);
+  const [found, setFound] = useState<{ variant: Variant; trail: Trail } | null>(null);
+  const [readyToScan, setReadyToScan] = useState(true);
+  const [more, setMore] = useState(false);
   const [paid, setPaid] = useState(NOTHING);
   const [account, setAccount] = useState<{ party: Party; amount: bigint } | null>(null);
   const [discountText, setDiscount] = useState('');
@@ -281,26 +287,27 @@ function Register({
 
   const lookup = useMutation({
     // ADR-026: with no internet, the piece is found in the copy kept on this computer.
-    mutationFn: async (barcode: string) =>
+    mutationFn: async ({ barcode }: { barcode: string; trail?: Trail }) =>
       api.posLookup(barcode, store.id).catch(async (error: unknown) => {
         if (!isNetworkError(error)) throw error;
         markOffline();
         return offlineLookup(store.id, barcode);
       }),
-    onSuccess: (found) => {
-      if (found.price === null) {
+    onSuccess: (piece, { trail }) => {
+      if (piece.price === null) {
         sound.bad();
         setScanError(
-          `«${found.variant.product.nameAr} ${found.variant.title}» ما إلها سعر — اطلب من المدير يحط سعرها`,
+          `«${piece.variant.product.nameAr} ${piece.variant.title}» ما إلها سعر — اطلب من المدير يحط سعرها`,
         );
         return;
       }
       sound.ok();
       setScanError(null);
-      setLastAdded(found.variant.id);
+      setFound(trail ? { variant: piece.variant, trail } : null);
+      setLastAdded(piece.variant.id);
       setCart((lines) => {
-        const at = lines.findIndex((l) => l.lookup.variant.id === found.variant.id);
-        if (at === -1) return [...lines, { lookup: found, quantity: 1 }];
+        const at = lines.findIndex((l) => l.lookup.variant.id === piece.variant.id);
+        if (at === -1) return [...lines, { lookup: piece, quantity: 1 }];
         return lines.map((l, i) => (i === at ? { ...l, quantity: l.quantity + 1 } : l));
       });
     },
@@ -345,7 +352,8 @@ function Register({
   const pointsSyp = spend > 0 ? (sypOfPoints(spend) ?? 0n) : 0n;
   const remaining =
     total !== null && paidSyp !== null ? total - paidSyp - onAccount - pointsSyp : null;
-  const pieces = cart.reduce((s, l) => s + l.quantity, 0);
+  const soldPieces = cart.reduce((s, l) => s + l.quantity, 0);
+  const pieces = useStorePieces(store.id);
   const overStock = cart.some(
     (l) => l.lookup.available !== null && l.quantity > l.lookup.available,
   );
@@ -371,6 +379,8 @@ function Register({
     setSpendOn(false);
     setScanError(null);
     setLastAdded(null);
+    setFound(null);
+    setMore(false);
     setKey(crypto.randomUUID());
     focusScan();
   };
@@ -474,7 +484,11 @@ function Register({
     onSuccess: (sale) => {
       sound.ok();
       setDone(sale);
-      if (!sale.offlineNo) setLastSaleId(sale.id);
+      if (!sale.offlineNo) {
+        setLastSaleId(sale.id);
+        // Kept sales are counted off by themselves until they are sent.
+        takeFromPack(sale.lines.map((l) => ({ variantId: l.variant.id, quantity: l.quantity })));
+      }
       reset();
       void queryClient.invalidateQueries({ queryKey: ['pos'] });
     },
@@ -521,14 +535,14 @@ function Register({
       }
       if (e.key === 'F2') {
         e.preventDefault();
-        setSearching(true);
+        setFinding(START);
       } else if (e.key === 'F4') {
         e.preventDefault();
         payExactSyp();
       } else if (e.key === 'Escape') {
         if (calculating) setCalculating(false);
         else if (choosingMember) setChoosingMember(false);
-        else if (searching) setSearching(false);
+        else if (finding) setFinding(null);
         else if (stage === 'pay') setStage('cart');
         focusScan();
       } else if (e.key === 'Enter' && stage === 'pay') {
@@ -545,7 +559,7 @@ function Register({
     const barcode = code.trim();
     setCode('');
     if (barcode && isMemberCode(barcode)) memberScan.mutate(barcode);
-    else if (barcode) lookup.mutate(barcode);
+    else if (barcode) lookup.mutate({ barcode });
     else if (canPay) setStage('pay');
     focusScan();
   };
@@ -566,76 +580,85 @@ function Register({
         </div>
       )}
       <div className="print:hidden">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-bold">نقطة البيع</h1>
-          <span className="text-sm text-ink-muted">
-            {store.nameAr} · وردية {openedBy}
-          </span>
-          <div className="ms-auto flex flex-wrap gap-2">
-            <Link to="/pos/return">
-              <Button variant="secondary">↩ إرجاع أو استبدال</Button>
-            </Link>
-            <Button variant="ghost" onClick={() => setCalculating(true)}>
-              🧮 حاسبة $ ↔ ل.س
-            </Button>
-            {lastSaleId && (
-              <Link
-                to="/pos/receipts/$saleId"
-                params={{ saleId: lastSaleId }}
-                search={{ print: false }}
-              >
-                <Button variant="ghost">آخر فاتورة</Button>
-              </Link>
-            )}
-            <Link to="/pos/shifts/$shiftId" params={{ shiftId }}>
-              <Button variant="secondary">فواتير الوردية · إغلاق الوردية</Button>
-            </Link>
-          </div>
-        </div>
-
         <TillBanner manager={manager} />
 
         {stage === 'cart' ? (
-          <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
-            <div className="flex flex-col gap-3">
-              <form onSubmit={scan} className="flex gap-2">
+          <div className="grid gap-5 lg:grid-cols-[1fr_25rem]">
+            <div className="flex flex-col gap-4">
+              {/* The scanner types into this box; it says plainly when it would not. */}
+              <form onSubmit={scan} className="relative">
                 <Input
                   ref={scanRef}
                   autoFocus
                   dir="ltr"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
+                  onFocus={() => setReadyToScan(true)}
                   onBlur={() => {
+                    setReadyToScan(false);
                     // Back to the scanner after a tap on empty space.
                     setTimeout(() => {
                       if (document.activeElement === document.body) scanRef.current?.focus();
                     }, 200);
                   }}
-                  placeholder="امسح الباركود…"
-                  className="min-h-16 text-2xl"
+                  className={`min-h-20 border-4 text-center text-3xl font-bold ${readyToScan ? 'border-ok bg-ok-soft focus:border-ok' : 'border-stone'}`}
                   aria-label="الباركود"
                 />
-                <Button
-                  size="lg"
-                  variant="secondary"
-                  className="whitespace-nowrap"
-                  onClick={() => setSearching(true)}
-                >
-                  🔍 بحث <Kbd>F2</Kbd>
-                </Button>
+                {code === '' && (
+                  <span
+                    aria-hidden
+                    className={`pointer-events-none absolute inset-0 flex items-center justify-center text-2xl font-bold ${readyToScan ? 'text-ok' : 'text-ink-muted'}`}
+                  >
+                    {readyToScan ? 'جاهز — امسح القطعة' : 'اكبس هون لتمسح'}
+                  </span>
+                )}
               </form>
               {scanError && (
-                <div className="rounded-xl bg-bad-soft px-4 py-3 text-lg font-bold text-bad">
+                <div
+                  role="alert"
+                  className="rounded-2xl bg-bad-soft px-4 py-3 text-lg font-bold text-bad"
+                >
                   {scanError}
                 </div>
               )}
+              {found && (
+                <FoundNotice
+                  variant={found.variant}
+                  onWrong={() => {
+                    // One piece off the bill, and back to the last step to choose again.
+                    const line = cart.find((l) => l.lookup.variant.id === found.variant.id);
+                    if (line) setQuantity(found.variant.id, line.quantity - 1);
+                    const answers = Object.entries(found.trail.answers).slice(0, -1);
+                    setFinding({ ...found.trail, answers: Object.fromEntries(answers) });
+                    setFound(null);
+                  }}
+                  onClose={() => {
+                    setFound(null);
+                    focusScan();
+                  }}
+                />
+              )}
+              <div>
+                <h2 className="mb-3 text-xl font-bold">الباركود رايح؟ شو نوع القطعة؟</h2>
+                {pieces === null ? (
+                  <p className="text-ink-muted">جارٍ تحميل بضاعة المحل…</p>
+                ) : (
+                  <KindTiles pieces={pieces} onPick={(kind) => setFinding({ ...START, kind })} />
+                )}
+              </div>
+            </div>
+
+            {/* The bill: what is on it, what it comes to, and one button. */}
+            <Card
+              className={`flex flex-col gap-3 self-start lg:sticky lg:top-4 ${cart.length > 0 ? 'order-first lg:order-none' : ''}`}
+            >
               {cart.length === 0 ? (
-                <div className="flex min-h-60 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-mauve bg-white p-8 text-center">
-                  <div className="text-xl font-bold">امسح أول قطعة</div>
-                  <div className="text-ink-muted">أو اضغط «بحث» واكتب اسمها أو مقاسها</div>
+                <div className="flex min-h-40 flex-col items-center justify-center gap-1 text-center">
+                  <div className="text-xl font-bold">الفاتورة فاضية</div>
+                  <div className="text-ink-muted">امسح أول قطعة</div>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2">
+                <div className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto">
                   {cart.map((l) => (
                     <CartRow
                       key={l.lookup.variant.id}
@@ -646,62 +669,107 @@ function Register({
                   ))}
                 </div>
               )}
-            </div>
-
-            <Card className="flex flex-col gap-3 self-start lg:sticky lg:top-4">
-              <div className="text-ink-muted">{pieces} قطعة · المطلوب</div>
-              <div className="tabular text-5xl font-bold">
-                {total === null ? '—' : formatMoney(total.toString(), 'SYP')}
+              {member && (
+                <MemberBox
+                  member={member}
+                  maxSpend={maxSpend}
+                  spendOn={spendOn}
+                  pointsSyp={pointsSyp}
+                  minRedeem={loyalty?.enabled ? loyalty.minRedeem : null}
+                  onToggleSpend={() => setSpendOn((s) => !s)}
+                  onChoose={() => setChoosingMember(true)}
+                  onClear={() => {
+                    setMember(null);
+                    setSpendOn(false);
+                    focusScan();
+                  }}
+                />
+              )}
+              <div className="border-t border-stone pt-3 text-center">
+                <div className="tabular text-ink-muted">
+                  المطلوب{cart.length > 0 && ` · ${soldPieces} قطعة`}
+                </div>
+                <div className="tabular text-5xl font-bold">
+                  {total === null
+                    ? '—'
+                    : formatMoney((total - pointsSyp - onAccount).toString(), 'SYP')}
+                </div>
+                {discount !== null && discount !== '0' && (
+                  <div className="tabular text-sm text-ink-muted">
+                    بعد خصم {formatMoney(discount, 'SYP')}
+                  </div>
+                )}
               </div>
-              {manager && <DiscountField value={discountText} onChange={setDiscount} />}
-              <MemberBox
-                member={member}
-                maxSpend={maxSpend}
-                spendOn={spendOn}
-                pointsSyp={pointsSyp}
-                minRedeem={loyalty?.enabled ? loyalty.minRedeem : null}
-                onToggleSpend={() => setSpendOn((s) => !s)}
-                onChoose={() => setChoosingMember(true)}
-                onClear={() => {
-                  setMember(null);
-                  setSpendOn(false);
-                  focusScan();
-                }}
-              />
               {overStock && (
                 <p className="font-bold text-bad">في قطعة أكتر من الموجود بالمتجر — عدّل العدد</p>
               )}
-              <Button
-                size="lg"
-                className="min-h-20 text-2xl"
-                disabled={!canPay}
-                onClick={() => setStage('pay')}
+              {sell.isError && <Alert>{errorText(sell.error)}</Alert>}
+              <button
+                type="button"
+                disabled={!canPay || sell.isPending}
+                onClick={payExactSyp}
+                className="min-h-20 rounded-2xl bg-ok px-4 text-2xl font-bold text-white disabled:bg-mauve disabled:opacity-60"
               >
-                ادفع <Kbd light>Enter</Kbd>
-              </Button>
+                {sell.isPending ? 'لحظة…' : '✓ دفع المبلغ كامل'}
+              </button>
               <Button
                 size="lg"
                 variant="secondary"
-                disabled={!canPay || sell.isPending}
-                onClick={payExactSyp}
+                className="min-h-14 text-lg"
+                disabled={!canPay}
+                onClick={() => setStage('pay')}
               >
-                كاش ليرة — المبلغ كامل <Kbd>F4</Kbd>
+                أعطاني مبلغ تاني
               </Button>
-              {cart.length > 0 && (
-                <Button variant="ghost" onClick={reset}>
-                  إلغاء الفاتورة
-                </Button>
+              <div className="grid grid-cols-3 gap-2">
+                <Link to="/pos/return" className="contents">
+                  <SmallAction>↩ إرجاع أو استبدال</SmallAction>
+                </Link>
+                <SmallAction onClick={() => setCalculating(true)}>🧮 حاسبة</SmallAction>
+                <SmallAction pressed={more} onClick={() => setMore((m) => !m)}>
+                  ⋯ المزيد
+                </SmallAction>
+              </div>
+              {more && (
+                <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
+                  {!member && (
+                    <Button variant="secondary" onClick={() => setChoosingMember(true)}>
+                      👤 عضو — امسح الكرت أو دوّر عليه
+                    </Button>
+                  )}
+                  {manager && <DiscountField value={discountText} onChange={setDiscount} />}
+                  {lastSaleId && (
+                    <Link
+                      to="/pos/receipts/$saleId"
+                      params={{ saleId: lastSaleId }}
+                      search={{ print: false }}
+                      className="font-medium text-brand"
+                    >
+                      آخر فاتورة
+                    </Link>
+                  )}
+                  <Link
+                    to="/pos/shifts/$shiftId"
+                    params={{ shiftId }}
+                    className="font-medium text-brand"
+                  >
+                    فواتير الوردية · إغلاق الوردية ({openedBy})
+                  </Link>
+                  {cart.length > 0 && (
+                    <Button variant="ghost" className="text-bad" onClick={reset}>
+                      إلغاء الفاتورة
+                    </Button>
+                  )}
+                </div>
               )}
-              {sell.isError && <Alert>{errorText(sell.error)}</Alert>}
             </Card>
           </div>
         ) : (
           <PayStage
-            total={total ?? 0n}
-            paid={paid}
-            setPaid={setPaid}
+            due={(total ?? 0n) - pointsSyp - onAccount}
+            given={paid.SYP}
+            setGiven={(syp) => setPaid({ ...NOTHING, SYP: syp })}
             shopRate={shopRate}
-            remaining={remaining}
             account={account}
             setAccount={setAccount}
             points={spend > 0 ? { points: spend, syp: pointsSyp } : null}
@@ -710,9 +778,10 @@ function Register({
             error={sell.isError ? errorText(sell.error) : null}
             onBack={() => {
               setStage('cart');
+              setPaid(NOTHING);
+              setAccount(null);
               focusScan();
             }}
-            onExact={payExactSyp}
             onDone={finish}
           />
         )}
@@ -743,16 +812,17 @@ function Register({
         />
       )}
 
-      {searching && (
-        <SearchPanel
+      {finding && (
+        <FindPiece
           locationId={store.id}
-          onPick={(barcode) => {
-            setSearching(false);
-            lookup.mutate(barcode);
+          start={finding}
+          onPick={(piece, trail) => {
+            setFinding(null);
+            lookup.mutate({ barcode: piece.barcode, trail });
             focusScan();
           }}
           onClose={() => {
-            setSearching(false);
+            setFinding(null);
             focusScan();
           }}
         />
@@ -943,7 +1013,7 @@ function Kbd({ children, light }: { children: ReactNode; light?: boolean }) {
   );
 }
 
-/** One piece in the cart: big enough for a finger, with − / + and its line total. */
+/** One piece on the bill: its name short and large, the rest small, − / + for a finger. */
 function CartRow({
   line: l,
   fresh,
@@ -953,40 +1023,119 @@ function CartRow({
   fresh: boolean;
   onQuantity: (q: number) => void;
 }) {
+  const v = l.lookup.variant;
   const short = l.lookup.available !== null && l.quantity > l.lookup.available;
+  const colour = v.options.find((o) => o.groupKey === 'COLOUR')?.value;
+  const round =
+    'flex size-11 items-center justify-center rounded-full border-2 border-stone bg-white text-xl font-bold hover:border-brand active:bg-blush';
   return (
     <div
-      className={`flex flex-wrap items-center gap-3 rounded-xl border-2 bg-white p-3 ${short ? 'border-bad' : fresh ? 'border-ok' : 'border-stone'}`}
+      className={`rounded-xl border-2 p-3 ${short ? 'border-bad' : fresh ? 'border-ok bg-ok-soft' : 'border-stone bg-white'}`}
     >
-      <PhotoThumb id={l.lookup.variant.photoId} size={56} />
-      <div className="min-w-40 flex-1">
-        <div className="text-lg font-bold">{l.lookup.variant.product.nameAr}</div>
-        <div className="text-ink-muted">{l.lookup.variant.title}</div>
-        {short && <div className="font-bold text-bad">بالمتجر {l.lookup.available} بس</div>}
+      <div className="flex items-start gap-3">
+        {v.photoId && <PhotoThumb id={v.photoId} size={56} />}
+        <div className="min-w-0 flex-1">
+          <div className="text-lg font-bold">
+            {[v.product.nameAr, colour, v.size].filter(Boolean).join(' · ')}
+          </div>
+          <div className="text-sm text-ink-muted">{v.title}</div>
+          {short && <div className="font-bold text-bad">بالمتجر {l.lookup.available} بس</div>}
+        </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="mt-2 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className={round}
+            aria-label={l.quantity === 1 ? 'احذف' : 'أنقص'}
+            onClick={() => onQuantity(l.quantity - 1)}
+          >
+            {l.quantity === 1 ? '✕' : '−'}
+          </button>
+          <span className="tabular min-w-6 text-center text-2xl font-bold">{l.quantity}</span>
+          <button
+            type="button"
+            className={round}
+            aria-label="زد"
+            onClick={() => onQuantity(l.quantity + 1)}
+          >
+            +
+          </button>
+        </div>
+        <div className="tabular text-xl font-bold">
+          {formatMoney((BigInt(l.lookup.price!) * BigInt(l.quantity)).toString(), 'SYP')}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SmallAction({
+  children,
+  onClick,
+  pressed,
+}: {
+  children: ReactNode;
+  onClick?: () => void;
+  pressed?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      className={`min-h-14 rounded-xl border-2 px-1 text-sm font-bold hover:border-brand active:bg-blush ${pressed ? 'border-brand bg-blush' : 'border-stone bg-white'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * What «لاقي القطعة» just put on the bill (ADR-033): one look says whether it is the piece in hand,
+ * and a new label means it scans next time.
+ */
+function FoundNotice({
+  variant,
+  onWrong,
+  onClose,
+}: {
+  variant: Variant;
+  onWrong: () => void;
+  onClose: () => void;
+}) {
+  const label = useMutation({
+    mutationFn: async () => (await import('./Labels')).printOneLabel(variant),
+    onSuccess: (printed) => (printed ? sound.ok() : sound.bad()),
+    onError: () => sound.bad(),
+  });
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-ok bg-white p-4"
+    >
+      <div className="min-w-0 flex-1">
+        <div className="text-lg font-bold">✓ نزلت عالفاتورة: {variant.product.nameAr}</div>
+        <div className="text-ink-muted">{variant.title}</div>
+        {label.data === false && (
+          <div className="font-bold text-bad">ما في طابعة ملصقات جاهزة على هالجهاز.</div>
+        )}
+        {label.isError && <div className="font-bold text-bad">{agentErrorText(label.error)}</div>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={onWrong}>
+          مو هي؟ رجّعني
+        </Button>
         <Button
           variant="secondary"
-          size="lg"
-          className="min-w-14 text-2xl"
-          aria-label={l.quantity === 1 ? 'احذف' : 'أنقص'}
-          onClick={() => onQuantity(l.quantity - 1)}
+          disabled={label.isPending || label.data === true}
+          onClick={() => label.mutate()}
         >
-          {l.quantity === 1 ? '🗑' : '−'}
+          {label.data === true ? '✓ انطبع الملصق' : '🖨 اطبع ملصق جديد'}
         </Button>
-        <span className="tabular w-10 text-center text-2xl font-bold">{l.quantity}</span>
-        <Button
-          variant="secondary"
-          size="lg"
-          className="min-w-14 text-2xl"
-          aria-label="زد"
-          onClick={() => onQuantity(l.quantity + 1)}
-        >
-          +
+        <Button variant="ghost" aria-label="إخفاء" onClick={onClose}>
+          ✕
         </Button>
-      </div>
-      <div className="tabular w-32 text-end text-xl font-bold">
-        {formatMoney((BigInt(l.lookup.price!) * BigInt(l.quantity)).toString(), 'SYP')}
       </div>
     </div>
   );
@@ -1014,15 +1163,14 @@ function DiscountField({ value, onChange }: { value: string; onChange: (v: strin
 }
 
 /**
- * الدفع: tap what the customer hands over — the exact pounds, a round amount, banknotes, or a
- * typed amount on the big keypad — and what is left, or the change, shows in large figures.
+ * أعطاني مبلغ تاني: one question, what the customer handed over, and what to give back, large. Pounds
+ * only (ADR-027); the rest can go on a known customer's account.
  */
 function PayStage({
-  total,
-  paid,
-  setPaid,
+  due,
+  given,
+  setGiven,
   shopRate,
-  remaining,
   account,
   setAccount,
   points,
@@ -1030,14 +1178,13 @@ function PayStage({
   busy,
   error,
   onBack,
-  onExact,
   onDone,
 }: {
-  total: bigint;
-  paid: Record<DrawerCurrency, bigint>;
-  setPaid: (p: Record<DrawerCurrency, bigint>) => void;
+  /** What cash has to cover: the total without points and what goes on account. */
+  due: bigint;
+  given: bigint;
+  setGiven: (syp: bigint) => void;
   shopRate: string | null;
-  remaining: bigint | null;
   account: { party: Party; amount: bigint } | null;
   setAccount: (a: { party: Party; amount: bigint } | null) => void;
   /** Points the member spends on this bill, and their worth in SYP. */
@@ -1046,116 +1193,42 @@ function PayStage({
   busy: boolean;
   error: string | null;
   onBack: () => void;
-  onExact: () => void;
   onDone: () => void;
 }) {
-  const currency: DrawerCurrency = 'SYP';
   const [typed, setTyped] = useState('');
   const [choosing, setChoosing] = useState(false);
-  const owed = remaining ?? 0n;
-  const typedMinor = typed ? toMinorUnits(typed, currency) : null;
-  const add = (c: DrawerCurrency, minor: bigint) => setPaid({ ...paid, [c]: paid[c] + minor });
-  const nothingYet = DRAWER.every((c) => paid[c] === 0n) && !account && !points;
+  const type = (text: string) => {
+    setTyped(text);
+    const minor = text ? toMinorUnits(text, 'SYP') : '0';
+    setGiven(minor === null ? 0n : BigInt(minor));
+  };
+  const back = given - due;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button variant="secondary" size="lg" onClick={onBack}>
-            → رجوع للفاتورة <Kbd>Esc</Kbd>
-          </Button>
-          <div className="text-xl">
-            المطلوب{' '}
-            <span className="tabular font-bold">{formatMoney(total.toString(), 'SYP')}</span>
-            {shopRate && (
-              <span className="ms-2 text-base text-ink-muted">
-                (≈ {formatMoney(toUsdCents(total.toString(), 'SYP', shopRate), 'USD')})
-              </span>
-            )}
-          </div>
-        </div>
-
-        <Button
-          size="lg"
-          className="min-h-20 text-2xl"
-          disabled={owed <= 0n || busy}
-          onClick={onExact}
-        >
-          ✓ كاش ليرة — المبلغ كامل <Kbd light>F4</Kbd>
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-4 flex flex-wrap items-center gap-4">
+        <Button variant="secondary" size="lg" onClick={onBack}>
+          → رجوع للفاتورة
         </Button>
-
-        <Card>
-          <div className="mb-2 font-bold">الزبون عطاك ليرة:</div>
-          <div className="grid grid-cols-3 gap-2">
-            {roundUps(paid.SYP + (owed > 0n ? owed : 0n)).map((v) => (
-              <QuickButton key={v.toString()} onClick={() => setPaid({ ...paid, SYP: v })}>
-                {formatMoney(v.toString(), 'SYP')}
-              </QuickButton>
-            ))}
-          </div>
-        </Card>
-
-        {/* ADR-027: the store is paid in Syrian pounds only; the dollar is for reference. */}
-        <Card>
-          <div className="mb-2 font-bold">مبلغ تاني بالليرة:</div>
-          <div
-            className="tabular mb-2 min-h-14 rounded-lg border-2 border-stone bg-white px-4 py-2 text-end text-3xl font-bold"
-            dir="ltr"
-          >
-            {typed || '0'} {CURRENCY_SYMBOL[currency]}
-          </div>
-          <Keypad
-            onKey={(k) =>
-              setTyped((t) => {
-                if (k === '⌫') return t.slice(0, -1);
-                if (k === '.' && t.includes('.')) return t;
-                return (t + k).slice(0, 12);
-              })
-            }
-          />
-          <Button
-            size="lg"
-            className="mt-2 w-full"
-            disabled={!typedMinor || typedMinor === '0'}
-            onClick={() => {
-              add(currency, BigInt(typedMinor!));
-              setTyped('');
-            }}
-          >
-            أضف {typed ? `${typed} ${CURRENCY_SYMBOL[currency]}` : ''}
-          </Button>
-        </Card>
+        <div className="tabular text-2xl">
+          المطلوب <b>{formatMoney(due.toString(), 'SYP')}</b>
+          {shopRate && (
+            <span className="ms-2 text-base text-ink-muted">
+              (≈ {formatMoney(toUsdCents(due.toString(), 'SYP', shopRate), 'USD')})
+            </span>
+          )}
+        </div>
       </div>
 
-      <Card className="flex flex-col gap-3 self-start lg:sticky lg:top-4">
-        <div className="font-bold">المدفوع</div>
-        {DRAWER.filter((c) => paid[c] > 0n).map((c) => (
-          <div key={c} className="flex items-center justify-between gap-2 text-lg">
-            <span className="tabular font-bold">{formatMoney(paid[c].toString(), c)}</span>
-            <button
-              type="button"
-              className="min-h-10 rounded-lg px-3 text-bad"
-              aria-label={`امسح ${CURRENCY_NAME[c]}`}
-              onClick={() => setPaid({ ...paid, [c]: 0n })}
-            >
-              ✕
-            </button>
-          </div>
-        ))}
+      <Card className="flex flex-col gap-4">
         {points && (
-          <div className="text-lg">
-            بالنقاط ({points.points} نقطة):{' '}
-            <span className="tabular font-bold">{formatMoney(points.syp.toString(), 'SYP')}</span>
-          </div>
+          <p className="tabular">
+            بالنقاط ({points.points} نقطة): <b>{formatMoney(points.syp.toString(), 'SYP')}</b>
+          </p>
         )}
         {account && (
-          <div className="flex items-center justify-between gap-2 text-lg">
-            <span>
-              على حساب {account.party.nameAr}:{' '}
-              <span className="tabular font-bold">
-                {formatMoney(account.amount.toString(), 'SYP')}
-              </span>
-            </span>
+          <p className="tabular flex items-center gap-2">
+            على حساب {account.party.nameAr}: <b>{formatMoney(account.amount.toString(), 'SYP')}</b>
             <button
               type="button"
               className="min-h-10 rounded-lg px-3 text-bad"
@@ -1164,56 +1237,86 @@ function PayStage({
             >
               ✕
             </button>
-          </div>
+          </p>
         )}
-        {nothingYet && <div className="text-ink-muted">لسا ما في شي</div>}
-
-        <div
-          className={`rounded-xl px-4 py-4 text-center ${remaining === null ? '' : remaining > 0n ? 'bg-bad-soft text-bad' : 'bg-ok-soft text-ok'}`}
+        {due > 0n && (
+          <>
+            <h2 className="text-2xl font-bold">كم أعطاك الزبون؟</h2>
+            <div className="grid grid-cols-3 gap-3">
+              {roundUps(due).map((v) => (
+                <QuickButton
+                  key={v.toString()}
+                  onClick={() => type(fromMinorUnits(v.toString(), 'SYP'))}
+                >
+                  {formatMoney(v.toString(), 'SYP')}
+                </QuickButton>
+              ))}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-3">
+                <Input
+                  autoFocus
+                  dir="ltr"
+                  inputMode="decimal"
+                  value={typed}
+                  onChange={(e) => type(e.target.value)}
+                  placeholder="أو اكتب المبلغ"
+                  aria-label="المبلغ يلي أعطاه الزبون"
+                  className="min-h-16 text-center text-3xl font-bold"
+                />
+                <div
+                  className={`flex flex-1 flex-col items-center justify-center rounded-2xl p-4 text-center ${
+                    given === 0n
+                      ? 'bg-surface text-ink-muted'
+                      : back < 0n
+                        ? 'bg-bad-soft text-bad'
+                        : 'bg-ok-soft text-ok'
+                  }`}
+                >
+                  <div className="text-lg">{back < 0n ? 'لسا ناقص' : 'الباقي للزبون'}</div>
+                  <div className="tabular text-5xl font-bold">
+                    {formatMoney((back < 0n ? -back : back).toString(), 'SYP')}
+                  </div>
+                </div>
+              </div>
+              <Keypad
+                onKey={(k) =>
+                  type(
+                    k === '⌫'
+                      ? typed.slice(0, -1)
+                      : k === '.' && typed.includes('.')
+                        ? typed
+                        : (typed + k).slice(0, 12),
+                  )
+                }
+              />
+            </div>
+          </>
+        )}
+        {error && <Alert>{error}</Alert>}
+        <button
+          type="button"
+          disabled={!ready || busy}
+          onClick={onDone}
+          className="min-h-20 rounded-2xl bg-ok px-4 text-2xl font-bold text-white disabled:bg-mauve disabled:opacity-60"
         >
-          {remaining === null ? (
-            <span>لا يوجد سعر صرف</span>
-          ) : remaining > 0n ? (
-            <>
-              <div>ينقص</div>
-              <div className="tabular text-4xl font-bold">
-                {formatMoney(remaining.toString(), 'SYP')}
-              </div>
-            </>
-          ) : (
-            <>
-              <div>الباقي للزبون</div>
-              <div className="tabular text-4xl font-bold">
-                {formatMoney((-remaining).toString(), 'SYP')}
-              </div>
-            </>
-          )}
-        </div>
-
-        <Button size="lg" className="min-h-20 text-2xl" disabled={!ready || busy} onClick={onDone}>
-          ✓ تم — اطبع <Kbd light>Enter</Kbd>
-        </Button>
-
+          {busy ? 'لحظة…' : '✓ تم — اطبع الفاتورة'}
+        </button>
         {!account &&
           (choosing ? (
             <CustomerPicker
               onPick={(party) => {
-                setAccount({ party, amount: owed > 0n ? owed : 0n });
+                const cash = given < due ? given : due;
+                setAccount({ party, amount: due - cash });
                 setChoosing(false);
               }}
               onClose={() => setChoosing(false)}
             />
           ) : (
-            <Button
-              variant="secondary"
-              size="lg"
-              disabled={owed <= 0n}
-              onClick={() => setChoosing(true)}
-            >
+            <Button variant="ghost" disabled={given >= due} onClick={() => setChoosing(true)}>
               الباقي على حساب زبون…
             </Button>
           ))}
-        {error && <Alert>{error}</Alert>}
       </Card>
     </div>
   );
@@ -1403,88 +1506,6 @@ function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClo
       <Button variant="ghost" onClick={onClose}>
         إلغاء
       </Button>
-    </div>
-  );
-}
-
-/** بحث بالاسم: when a label is missing or the scanner will not read it. */
-export function SearchPanel({
-  locationId,
-  onPick,
-  onClose,
-}: {
-  locationId: string;
-  onPick: (barcode: string) => void;
-  onClose: () => void;
-}) {
-  // Where each piece is in this store (ADR-025), so it is found on the shelf, not hunted for.
-  const { data: shelves } = useQuery(placementsQuery(locationId));
-  const [q, setQ] = useState('');
-  const term = q.trim();
-  const { data: results = [], isFetching } = useQuery({
-    queryKey: ['pos', 'search', term],
-    queryFn: async () =>
-      api.variants({ q: term }).catch(async (error: unknown) => {
-        if (!isNetworkError(error)) throw error;
-        markOffline();
-        return offlineSearch(locationId, term);
-      }),
-    enabled: term.length >= 2,
-  });
-  const shown = results.filter((v) => v.isActive).slice(0, 24);
-  useNoResult(term.length >= 2 && !isFetching && shown.length === 0);
-  // ADR-027: the price the till charges (the dollar price in pounds) comes from the server, kept
-  // with the store's pieces; a piece not in the store is left to the scan to price.
-  const priceOf = (v: (typeof results)[number]) => keptPrice(v.id);
-  return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-surface p-4 print:hidden">
-      <div className="mb-3 flex gap-2">
-        <Input
-          autoFocus
-          value={q}
-          placeholder="اكتب الاسم أو القماش أو اللون أو المقاس… مثل: قطني أسود 54"
-          onChange={(e) => setQ(e.target.value)}
-          className="min-h-16 text-2xl"
-          aria-label="بحث"
-        />
-        <Button size="lg" variant="secondary" onClick={onClose}>
-          إغلاق <Kbd>Esc</Kbd>
-        </Button>
-      </div>
-      {term.length < 2 && <p className="text-lg text-ink-muted">اكتب حرفين على الأقل.</p>}
-      {term.length >= 2 && !isFetching && shown.length === 0 && (
-        <p className="text-lg text-ink-muted">ما لقيت شي بهالاسم.</p>
-      )}
-      <div className="grid gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-        {shown.map((v) => (
-          <button
-            key={v.id}
-            type="button"
-            onClick={() => onPick(v.barcode)}
-            // Without a price it cannot be sold: shown, so the cashier knows why, but not picked.
-            disabled={priceOf(v) === null}
-            className="flex items-center gap-3 rounded-xl border-2 border-stone bg-white p-3 text-start hover:border-brand disabled:opacity-50"
-          >
-            <PhotoThumb id={v.photoId} size={64} />
-            <div className="flex-1">
-              <div className="text-lg font-bold">{v.product.nameAr}</div>
-              <div className="text-ink-muted">{v.title}</div>
-              {shelves?.get(v.product.id) && (
-                <div className="text-sm font-semibold text-brand">
-                  📍 {shelves.get(v.product.id)?.code}
-                </div>
-              )}
-              <div className="tabular font-bold">
-                {priceOf(v)
-                  ? formatMoney(priceOf(v)!, 'SYP')
-                  : priceOf(v) === null
-                    ? 'بدون سعر'
-                    : 'مو بالمحل'}
-              </div>
-            </div>
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

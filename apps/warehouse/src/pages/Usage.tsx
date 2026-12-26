@@ -23,6 +23,7 @@ const PAGE_NAME: Record<string, string> = {
   '/products/$productId': 'صفحة منتج',
   '/categories/$categoryId': 'صفحة تصنيف',
   '/options': 'الخيارات',
+  '/photos': 'صور المنتجات',
   '/adjustments': 'طلبات التعديل',
   '/gifts': 'الهدايا',
   '/hiring': 'التوظيف',

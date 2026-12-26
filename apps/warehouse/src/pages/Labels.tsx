@@ -42,7 +42,8 @@ import {
 } from '../label-sheets';
 import { agentErrorText } from '../print-agent';
 import { markLabelsPrinted } from '../setup';
-import { bySize, useVariantFilters } from '../stock-filters';
+import { bySize } from '../size-order';
+import { useVariantFilters } from '../stock-filters';
 import { categoryPath, categoryTree } from './Categories';
 
 const route = getRouteApi('/app/labels');
@@ -618,6 +619,18 @@ function PaperSettings({
  * staff look for first; the other options (cut, buttons, fabric, colour, …) are listed under the
  * product name.
  */
+/**
+ * One barcode label straight from the till, for a piece whose own is gone (ADR-033). False when this
+ * computer has no label printer: the browser's print would come out on the receipt roll.
+ */
+export async function printOneLabel(variant: Variant): Promise<boolean> {
+  const settings = loadSettings();
+  const size = settings.thermal;
+  return sendLabels([variant], size, (v) => (
+    <Label variant={v} size={size} border={settings.border} />
+  ));
+}
+
 const Label = memo(function Label({
   variant,
   size,
