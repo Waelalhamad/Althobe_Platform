@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { keyIntoAmount, notesFor, tendersFor } from '../src/change';
 import { api, productWithSizes } from './setup';
 
 // The till in three steps (ADR-014): scan → pay → done, and the screen is empty for the next
@@ -49,8 +50,8 @@ test('scan, sell partly on credit, and the till is ready again', async ({ page }
   };
   const customer = `زبون ${piece!.barcode}`;
   await api(rq, 'POST', '/parties', { kind: 'CUSTOMER', nameAr: customer, currency: 'SYP' });
-  await move('OPENING', 3);
-  await move('TRANSFER', 3);
+  await move('OPENING', 6);
+  await move('TRANSFER', 6);
   await api(rq, 'POST', '/variants/prices', { variantIds: [piece!.id], retailSyp: '122000' });
 
   // ── The shift opens from the last count, in one tap ─────────────────────────────────────────
@@ -115,4 +116,76 @@ test('scan, sell partly on credit, and the till is ready again', async ({ page }
   await expect(page.getByText('امسح أول قطعة')).toBeVisible();
   await page.getByRole('button', { name: /المزيد/ }).click();
   await expect(page.getByRole('link', { name: 'آخر فاتورة' })).toBeVisible();
+
+  // ── What to give back, after the sale (ADR-035) ─────────────────────────────────────────────
+  const scanner = page.getByLabel('الباركود');
+  const scan = async () => {
+    await page.keyboard.type(piece!.barcode, { delay: 5 });
+    await page.keyboard.press('Enter');
+  };
+  const doneBox = page.getByRole('dialog', { name: 'تم البيع' });
+  const pay = page.getByRole('button', { name: '✓ دفع المبلغ كامل' });
+  await scanner.focus();
+  await scan();
+  await expect(pay).toBeEnabled();
+  await pay.click();
+  await expect(doneBox.getByText('أعطاك أكتر؟')).toBeVisible();
+  await doneBox.getByRole('button', { name: '1,500 ل.س' }).click();
+  await expect(doneBox.getByRole('status')).toContainText('رجّعله');
+  await expect(doneBox.getByRole('status')).toContainText('280 ل.س');
+  await page.screenshot({ path: 'e2e/screenshots/change.png' });
+  // An amount on the keyboard, and a stray Enter, stay an amount.
+  await doneBox.getByRole('button', { name: 'مبلغ تاني' }).click();
+  await page.keyboard.type('2000');
+  await page.keyboard.press('Enter');
+  await expect(doneBox.getByRole('status')).toContainText('780 ل.س');
+  await expect(doneBox.getByRole('status')).toContainText('500 + 200 + 50 + 3 × 10');
+  await page.setViewportSize({ width: 1366, height: 650 });
+  await expect(doneBox.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: 'e2e/screenshots/change-typed.png' });
+
+  // The same mistake as on 2026-12-27: a piece scanned while the amount is open. It is the next
+  // customer's piece, whole, and nothing was paid with it.
+  await doneBox.getByRole('button', { name: 'مبلغ تاني' }).click();
+  await scan();
+  await expect(doneBox).toBeHidden();
+  await expect(page.getByText('المطلوب · 1 قطعة')).toBeVisible();
+  await expect(page.getByText('1,220 ل.س').first()).toBeVisible();
+  const [last] = await api<{ total: string; change: string; payments: { amount: string }[] }[]>(
+    rq,
+    'GET',
+    `/retail/sales?barcode=${piece!.barcode}&locationId=${store.id}`,
+  );
+  expect(last).toMatchObject({ total: '122000', change: '0', payments: [{ amount: '122000' }] });
+});
+
+test('change in the notes there are', () => {
+  const lira = (n: number) => BigInt(n) * 100n;
+  const offered = (n: number) => tendersFor(lira(n)).map((v) => Number(v) / 100);
+  expect(offered(4_700)).toEqual([5_000]);
+  expect(offered(5_700)).toEqual([6_000, 10_000]);
+  expect(offered(16_900)).toEqual([17_000, 20_000]);
+  expect(offered(5_000)).toEqual([5_500, 6_000, 10_000]);
+  expect(notesFor(lira(300))).toEqual([
+    { note: 200, count: 1 },
+    { note: 100, count: 1 },
+  ]);
+  expect(notesFor(lira(1_400))!.map((n) => `${n.count}×${n.note}`)).toEqual(['2×500', '2×200']);
+  expect(notesFor(lira(65))!.map((n) => `${n.count}×${n.note}`)).toEqual(['1×25', '4×10']);
+  for (const none of [3, 5, 15]) expect(notesFor(lira(none))).toBeNull();
+});
+
+test('a scan never becomes an amount', () => {
+  const press = (keys: string) => {
+    let typed = '';
+    for (const [i, key] of [...keys].entries()) {
+      const next = keyIntoAmount(typed, key);
+      if ('scan' in next) return { scan: next.scan + keys.slice(i + 1) };
+      typed = next.typed;
+    }
+    return { typed };
+  };
+  expect(press('17000')).toEqual({ typed: '17000' });
+  for (const code of ['2000000024837', '12345678', 'KSH-0042'])
+    expect(press(code)).toEqual({ scan: code });
 });

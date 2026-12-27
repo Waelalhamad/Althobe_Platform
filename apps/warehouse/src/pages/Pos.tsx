@@ -71,6 +71,7 @@ import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
+import { SaleDone } from './SaleDone';
 
 export const DRAWER: DrawerCurrency[] = ['SYP', 'USD', 'TRY'];
 
@@ -519,26 +520,13 @@ function Register({
       () => void printReceipt(done, store.nameAr, `receipt-${done.id}`),
       300,
     );
-    const close = setTimeout(() => setDone(null), 8000);
-    return () => {
-      clearTimeout(print);
-      clearTimeout(close);
-    };
+    return () => clearTimeout(print);
   }, [done]);
 
   // Keys for a PC: F2 search, F4 pays, Esc goes back. Enter never pays: every scan ends with one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (done) {
-        // The next customer's first scan closes the message and still counts in full.
-        setDone(null);
-        if (e.key.length === 1) {
-          e.preventDefault();
-          setCode((c) => c + e.key);
-        }
-        scanRef.current?.focus();
-        return;
-      }
+      if (done) return; // SaleDone has the keys.
       if (e.key === 'F2') {
         e.preventDefault();
         setFinding(START);
@@ -845,39 +833,20 @@ function Register({
       )}
 
       {done && (
-        <button
-          type="button"
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-ok p-6 text-white print:hidden"
-          onClick={() => {
+        <SaleDone
+          key={done.id}
+          sale={done}
+          onClose={() => {
             setDone(null);
             focusScan();
           }}
-        >
-          <div className="text-6xl" aria-hidden>
-            ✓
-          </div>
-          <div className="text-3xl font-bold">
-            تم البيع — فاتورة{' '}
-            {done.offlineNo
-              ? `${done.offlineNo} (بلا نت، بتنبعت لحالها)`
-              : `${done.receiptYear}/${done.receiptNo}`}
-          </div>
-          <div className="tabular text-5xl font-bold">{formatMoney(done.total, 'SYP')}</div>
-          {done.onAccount !== '0' && (
-            <div className="text-2xl">
-              على حساب {done.party?.nameAr}: {formatMoney(done.onAccount, 'SYP')}
-            </div>
-          )}
-          {done.member && (
-            <div className="text-2xl">
-              {done.member.nameAr}: {done.pointsEarned > 0 ? `+${done.pointsEarned} نقطة · ` : ''}
-              رصيده {done.member.points} نقطة
-            </div>
-          )}
-          <div className="mt-4 rounded-xl bg-white px-8 py-4 text-2xl font-bold text-ok">
-            زبون جديد
-          </div>
-        </button>
+          onScan={(text) => {
+            setDone(null);
+            setCode((c) => c + text);
+            // At once: the scan's next key is already on its way.
+            scanRef.current?.focus();
+          }}
+        />
       )}
     </>
   );
