@@ -61,7 +61,7 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
-**Dollars and Sham Cash at the till (2026-12-28, ADR-036):** «💵 دولار» charges the dollar price itself,
+**Dollars and Sham Cash at the till (2026-12-27, ADR-036):** «💵 دولار» charges the dollar price itself,
 with the rest or the change in either currency; «📱 شام كاش» shows the shop's QR code, and the cashier
 confirms once the money is on the shop's phone. The wallet has its own boxes, apart from the drawer.
 Refunds can go back the way they were paid. **Next:** the official API, once there is a commercial

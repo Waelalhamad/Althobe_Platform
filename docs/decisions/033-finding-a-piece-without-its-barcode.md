@@ -17,11 +17,11 @@ none with a photo, and up to 21 thobes share one colour and size.
 - **Taps, not typing:** the kind, then questions about what anyone can see on the piece. Only what the
   store holds is offered.
 - **The questions are chosen, not fixed** (`find-piece.ts`): the fabric first, then the colours it
-  comes in, then the size, as the shop looks for a piece (asked 2026-12-28; the fabric used to be
+  comes in, then the size, as the shop looks for a piece (asked 2026-12-27; the fabric used to be
   last); then whichever leaves the fewest pieces. A question that tells nothing apart is never asked.
   With 6 pieces or fewer it stops and shows them, each named by what makes it different. Zip and
   buttons are one question, «كيف الصدر؟», with drawings.
-- On the store's real stock (28/12) every thobe is reached in about 4 taps, with at most 6 cards at
+- On the store's real stock (27/12) every thobe is reached in about 4 taps, with at most 6 cards at
   the end.
 - When an answer leaves one piece, it goes on the bill by itself. A notice says which, takes it back
   («مو هي؟ رجّعني») and prints a new barcode label for it.

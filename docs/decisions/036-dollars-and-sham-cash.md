@@ -1,7 +1,7 @@
 # ADR-036: Paying in dollars, and by Sham Cash
 
-- Status: **Accepted** · built 2026-12-28
-- Date: 2026-12-28
+- Status: **Accepted** · built 2026-12-27
+- Date: 2026-12-27
 - Changes: ADR-027 (the till took pounds only)
 - Builds on: ADR-014 (the till), ADR-028 (the shop's rate), ADR-033 and ADR-035 (nothing scanned is money)
 

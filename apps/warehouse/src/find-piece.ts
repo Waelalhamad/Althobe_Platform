@@ -100,7 +100,7 @@ export function piecesLeft(pieces: readonly Piece[], answers: Answers): Piece[] 
 
 /**
  * What to ask next about the pieces left, or null when looking at them is quicker. The fabric comes
- * first, as the shop looks for a piece (2026-12-28), then the colours there are in it, then the
+ * first, as the shop looks for a piece (2026-12-27), then the colours there are in it, then the
  * size. After them, whichever question leaves the fewest pieces
  * whatever the answer; one many pieces have nothing written for counts for less.
  */
