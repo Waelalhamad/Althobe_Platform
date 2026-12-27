@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Shift } from '../api';
-import { CURRENCY_NAME, errorText, formatMoney, fromMinorUnits } from '../format';
+import { CURRENCY_NAME, errorText, formatMoney, fromMinorUnits, payWayName } from '../format';
 import { PAGES } from '../help';
 import { useTill } from '../offline';
 import { can, meQuery, ratesQuery } from '../queries';
@@ -149,6 +149,22 @@ export function PosShiftPage() {
       </p>
 
       <Drawer shift={shift} />
+      {shift.wallet.length > 0 && (
+        <Card className="mb-4">
+          <h2 className="text-lg font-bold">📱 شام كاش بهالوردية</h2>
+          {shift.wallet.map((v) => (
+            <div key={v.currency} className="tabular text-2xl font-bold">
+              {formatMoney(v.net, v.currency)}{' '}
+              <span className="text-base font-normal text-ink-muted">
+                ({v.count} {v.count === 1 ? 'حركة' : 'حركات'})
+              </span>
+            </div>
+          ))}
+          <p className="mt-1 text-ink-muted">
+            مو بالدرج، فلا تعدّه معه. قارنه مع الحركات بتطبيق شام كاش على موبايل المحل.
+          </p>
+        </Card>
+      )}
       {shift.openingNote && (
         <p className="mb-4">
           <b>سبب اختلاف المبلغ الافتتاحي:</b> {shift.openingNote}
@@ -203,6 +219,16 @@ export function PosShiftPage() {
                   <td className={`tabular p-2 font-bold ${s.kind === 'REFUND' ? 'text-bad' : ''}`}>
                     {s.kind === 'REFUND' ? '-' : ''}
                     {formatMoney(s.total, 'SYP')}
+                    {s.payments
+                      .filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP')
+                      .map((p) => (
+                        <div
+                          key={`${p.method}-${p.currency}`}
+                          className="text-sm font-normal text-ink-muted"
+                        >
+                          {payWayName(p)}: {formatMoney(p.amount, p.currency)}
+                        </div>
+                      ))}
                   </td>
                   <td className="p-2 text-sm text-ink-muted">{s.createdBy.nameAr}</td>
                 </tr>

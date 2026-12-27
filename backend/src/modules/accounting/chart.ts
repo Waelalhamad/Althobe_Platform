@@ -57,6 +57,23 @@ export const DEFAULT_CHART: AccountDef[] = [
     branch: 'SY',
     role: 'STORE_CASH_TRY',
   },
+  // ADR-036: money customers sent to the shop's wallet, until it is withdrawn.
+  {
+    code: '110107',
+    nameAr: 'محفظة شام كاش — ليرة سورية',
+    kind: 'CASH',
+    currency: 'SYP',
+    branch: 'SY',
+    role: 'SHAM_CASH_SYP',
+  },
+  {
+    code: '110108',
+    nameAr: 'محفظة شام كاش — دولار',
+    kind: 'CASH',
+    currency: 'USD',
+    branch: 'SY',
+    role: 'SHAM_CASH_USD',
+  },
   { code: '1103', nameAr: 'الزبائن (ذمم مدينة)', role: 'RECEIVABLE' },
   { code: '1104', nameAr: 'سلف الموظفين', role: 'EMPLOYEE_ADVANCES' },
   // Shipping companies collect cash on delivery and hand it over later: one account each, under

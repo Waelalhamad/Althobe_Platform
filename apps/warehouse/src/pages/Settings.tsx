@@ -16,6 +16,7 @@ type To =
   | '/settings/loyalty'
   | '/settings/printers'
   | '/settings/store'
+  | '/settings/sham-cash'
   | '/account'
   | '/help';
 
@@ -67,6 +68,12 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
     title: 'العضوية والنقاط',
     hint: 'كم نقطة على كل دولار، وقديش بتسوى النقطة',
     anyOf: ['loyalty.settings'],
+  },
+  {
+    to: '/settings/sham-cash',
+    title: 'شام كاش',
+    hint: 'المحفظة يلي بيدفع عليها الزبون، والـQR تبعها',
+    anyOf: ['admin.wallet.write'],
   },
   {
     to: '/settings/store',

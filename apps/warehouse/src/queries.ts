@@ -120,6 +120,9 @@ export function doesStockWork(user: User | undefined): boolean {
   ].some((p) => can(user, p));
 }
 
+/** The shop's Sham Cash wallet (ADR-036), or null. */
+export const walletQuery = queryOptions({ queryKey: ['pos', 'wallet'], queryFn: api.wallet });
+
 /** Pieces the system does not have (ADR-034), asked again every minute: someone waits for them. */
 export const missingPiecesQuery = (locationId?: string) =>
   queryOptions({

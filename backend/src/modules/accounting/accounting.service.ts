@@ -87,6 +87,8 @@ export interface RetailShiftPosting {
     /** Today's rate, units per 1 USD ("1" for USD). */
     rate: string;
   }[];
+  /** What the Sham Cash wallet took in, net of refunds (ADR-036). Not counted: the app knows it. */
+  wallet?: { currency: 'SYP' | 'USD'; net: bigint; rate: string }[];
   /** USD cents of the sales, valued when rung up. */
   salesBase: bigint;
   refundsBase: bigint;
@@ -423,6 +425,11 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
           const overShort = await accountByRole(tx, 'CASH_OVER_SHORT');
           lines.push(diff, line(overShort, 'USD', -diff.amountBase, '1', { branch }));
         }
+      }
+      for (const w of shift.wallet ?? []) {
+        if (w.net === 0n) continue;
+        const wallet = await accountByRole(tx, `SHAM_CASH_${w.currency}`);
+        lines.push(line(wallet, w.currency, w.net, w.rate, { branch }));
       }
       if (shift.salesBase !== 0n) {
         const sales = await accountByRole(tx, 'RETAIL_SALES_SY');

@@ -1,0 +1,200 @@
+import { expect, test } from '@playwright/test';
+import { dollarsDue, dollarTenders, poundsOwed } from '../src/dollars';
+import { api, productWithSizes } from './setup';
+
+// ADR-036: a bill paid in dollars at its dollar price, and one sent to the shop's Sham Cash wallet,
+// seen on the shift apart from the drawer, and given back the way it was paid. TEST database.
+
+const EMAIL = process.env.E2E_EMAIL ?? 'tester@althobe.local';
+const PASSWORD = process.env.E2E_PASSWORD ?? '';
+const ADDRESS = '0123456789abcdef'.repeat(2);
+
+test('the till counts dollars as the server does', () => {
+  const lira = (n: number) => BigInt(n) * 100n;
+  const usd = (n: number) => BigInt(Math.round(n * 100));
+  const cart = [
+    { priceUsd: '2000', price: '290000', quantity: 1 },
+    { priceUsd: '3000', price: '440000', quantity: 1 },
+  ];
+  expect(dollarsDue(cart, lira(7_300), '144')).toBe(usd(50));
+  expect(dollarsDue(cart, lira(7_156), '144')).toBe(usd(49)); // 144 ل.س off
+  expect(dollarsDue([{ priceUsd: null, price: '144000', quantity: 2 }], lira(2_880), '144')).toBe(
+    usd(20),
+  );
+  // The same cases as pos-money.unit.test.ts.
+  const owed = (paid: number) => poundsOwed(lira(7_300), usd(50), usd(paid), '144');
+  expect([owed(50), owed(0), owed(20), owed(49), owed(100)]).toEqual(
+    [0, 7_300, 4_400, 200, -7_200].map(lira),
+  );
+  expect(poundsOwed(lira(7_300), usd(49.3), usd(50), '144')).toBe(-lira(100));
+  expect(dollarTenders(usd(47))).toEqual([usd(50), usd(100)]);
+  expect(dollarTenders(usd(20))).toEqual([usd(30), usd(50), usd(100)]);
+});
+
+test('pay in dollars, then by Sham Cash, and give each back its own way', async ({ page }) => {
+  test.skip(!PASSWORD, 'Set E2E_PASSWORD (and E2E_EMAIL) for an owner login on the TEST database');
+  test.setTimeout(120_000);
+  const n = Date.now().toString(36).toUpperCase();
+  await page.addInitScript(() => {
+    window.print = () => undefined;
+  });
+  await page.goto('/login');
+  await page.getByLabel('البريد الإلكتروني').fill(EMAIL);
+  await page.getByLabel('كلمة المرور').fill(PASSWORD);
+  await page.getByRole('button', { name: 'تسجيل الدخول' }).click();
+  await expect(page.getByRole('heading', { name: 'اليوم', exact: true })).toBeVisible();
+
+  const rq = page.request;
+  await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '144' });
+  const locations = await api<{ id: string; code: string }[]>(rq, 'GET', '/locations');
+  const wh1 = locations.find((l) => l.code === 'WH1')!;
+  const store = locations.find((l) => l.code === 'STORE')!;
+  const [piece] = await productWithSizes(rq, `PAY-${n}`, `ثوب ${n}`, ['56']);
+  for (const kind of ['OPENING', 'TRANSFER'] as const) {
+    const s = await api<{ id: string }>(rq, 'POST', '/scan-sessions', {
+      kind,
+      locationId: wh1.id,
+      ...(kind === 'TRANSFER' ? { toLocationId: store.id } : {}),
+    });
+    await api(rq, 'POST', `/scan-sessions/${s.id}/scans`, {
+      barcode: piece!.barcode,
+      scanId: crypto.randomUUID(),
+    });
+    await api(rq, 'PATCH', `/scan-sessions/${s.id}/lines/${piece!.id}`, {
+      quantity: 9,
+      ...(kind === 'OPENING' ? { unitCost: { amount: '1000', currency: 'USD' } } : {}),
+    });
+    await api(rq, 'POST', `/scan-sessions/${s.id}/commit`);
+  }
+  // 20 $: 2,880 ل.س, charged as 2,900.
+  await api(rq, 'POST', '/variants/prices', { variantIds: [piece!.id], retailUsd: '2000' });
+
+  // ── The owner sets the wallet: the QR code shows before it is saved ─────────────────────────
+  await page.goto('/settings/sham-cash');
+  await page.getByLabel('عنوان المحفظة').fill(ADDRESS);
+  await page.getByLabel('اسم صاحب الحساب').fill('محل التجربة');
+  await expect(page.getByRole('img', { name: 'رمز شام كاش' })).toBeVisible();
+  await page.getByRole('checkbox').check();
+  const save = page.getByRole('button', { name: /^حفظ$|اضغط مرة أخرى/ });
+  await save.click();
+  await save.click();
+  await expect(page.getByText('انحفظ، والكاشير بيستعمله من هلق')).toBeVisible();
+
+  // ── The till ────────────────────────────────────────────────────────────────────────────────
+  await page.goto('/pos');
+  const start = page.getByRole('button', { name: 'ابدأ البيع' });
+  const scanner = page.getByLabel('الباركود');
+  await expect(start.or(scanner)).toBeVisible();
+  if (await start.isVisible()) await start.click();
+  await expect(scanner).toBeFocused();
+  const scan = async () => {
+    await page.keyboard.type(piece!.barcode, { delay: 5 });
+    await page.keyboard.press('Enter');
+  };
+  const last = async () =>
+    (
+      await api<
+        {
+          id: string;
+          total: string;
+          totalBase: string;
+          change: string;
+          shiftId: string;
+          payments: { method: string; currency: string; amount: string }[];
+        }[]
+      >(rq, 'GET', `/retail/sales?barcode=${piece!.barcode}&locationId=${store.id}`)
+    )[0]!;
+  const doneBox = page.getByRole('dialog', { name: 'تم البيع' });
+  const nextCustomer = async () => {
+    await doneBox.getByRole('button', { name: 'زبون جديد' }).click();
+    await expect(scanner).toBeFocused();
+  };
+
+  // ── In dollars. A piece scanned while the payment is open goes on the bill, not in the money ─
+  await scan();
+  await page.getByRole('button', { name: '💵 دولار' }).click();
+  const dollars = page.getByRole('dialog', { name: 'الدفع بالدولار' });
+  await expect(dollars.getByText('✓ المبلغ كامل، ما في باقي')).toBeVisible();
+  await dollars.getByRole('button', { name: 'مبلغ تاني' }).click();
+  await scan();
+  await expect(dollars).toBeHidden();
+  await expect(page.getByText('المطلوب · 2 قطعة')).toBeVisible();
+
+  // 40 $; the customer has 30, and the rest is in pounds.
+  await page.getByRole('button', { name: '💵 دولار' }).click();
+  await dollars.getByRole('button', { name: 'مبلغ تاني' }).click();
+  await page.keyboard.type('30');
+  await expect(dollars.getByRole('status')).toContainText('وبيكمّل بالليرة');
+  await expect(dollars.getByRole('status')).toContainText('1,480 ل.س');
+  // A 100 $ note: the till asks how the rest was given back.
+  await dollars.getByRole('button', { name: '100 $', exact: true }).click();
+  const confirm = dollars.getByRole('button', { name: /تم الدفع/ });
+  await expect(confirm).toBeDisabled();
+  await dollars.getByRole('button', { name: '60 $', exact: true }).click();
+  await page.screenshot({ path: 'e2e/screenshots/pay-dollars.png' });
+  await confirm.click();
+  await expect(doneBox.getByText('دفع: 40 $')).toBeVisible();
+  const inDollars = await last();
+  expect(inDollars).toMatchObject({
+    total: '580000',
+    totalBase: '4000',
+    change: '0',
+    payments: [{ method: 'CASH', currency: 'USD', amount: '4000' }],
+  });
+  await nextCustomer();
+
+  // ── Sham Cash: part of it sent, the rest in cash ────────────────────────────────────────────
+  await scan();
+  await page.getByRole('button', { name: '📱 شام كاش' }).click();
+  const sham = page.getByRole('dialog', { name: 'الدفع بشام كاش' });
+  await expect(sham.getByText('محل التجربة')).toBeVisible();
+  await expect(sham.getByRole('status')).toContainText('2,900 ل.س');
+  await page.screenshot({ path: 'e2e/screenshots/pay-sham-cash.png' });
+  await sham.getByRole('button', { name: 'بيحوّل قسم، والباقي كاش' }).click();
+  await page.keyboard.type('9000');
+  const arrived = sham.getByRole('button', { name: /وصل المبلغ|اضغط مرة أخرى/ });
+  await expect(arrived).toBeDisabled(); // more than the bill
+  await sham.getByRole('button', { name: 'بيحوّل المبلغ كامل' }).click();
+  await arrived.click();
+  await arrived.click();
+  await expect(doneBox.getByText('شام كاش: 2,900 ل.س')).toBeVisible();
+  await expect(doneBox.getByText('أعطاك أكتر؟')).toBeHidden(); // no notes changed hands
+  const sent = await last();
+  expect(sent.payments).toMatchObject([{ method: 'SHAM_CASH', currency: 'SYP', amount: '290000' }]);
+  await nextCustomer();
+
+  // ── Each goes back its own way ──────────────────────────────────────────────────────────────
+  const refund = async (saleId: string, pick: () => Promise<void>, shows: string) => {
+    await page.goto(`/pos/return?saleId=${saleId}`);
+    await expect(page.getByText('شو رجع؟')).toBeVisible();
+    await pick();
+    await page.getByRole('button', { name: 'القياس', exact: true }).click();
+    await page.getByRole('button', { name: /رجّع المصاري|إرجاع المصاري/ }).click();
+    await expect(page.getByText(shows).first()).toBeVisible();
+    await page.screenshot({ path: 'e2e/screenshots/refund-way.png', fullPage: true });
+    const back = page.getByRole('button', { name: /تأكيد الإرجاع|اضغط مرة أخرى/ });
+    await back.click();
+    await back.click();
+    await expect(page.getByText('إيصال مرتجع')).toBeVisible();
+  };
+  await refund(
+    inDollars.id,
+    async () => page.getByRole('button', { name: /^أكتر:/ }).click(),
+    'رجّعله 20 $',
+  );
+  await expect(page.getByText('رجع كاش دولار')).toBeVisible();
+  await refund(sent.id, async () => Promise.resolve(), 'رجّعله 2,900 ل.س');
+  await expect(page.getByText('رجع شام كاش ليرة')).toBeVisible();
+
+  // ── The shift: dollars in the drawer, the wallet beside it ──────────────────────────────────
+  await page.goto(`/pos/shifts/${sent.shiftId}`);
+  await expect(page.getByRole('heading', { name: /شام كاش بهالوردية/ })).toBeVisible();
+  await page.screenshot({ path: 'e2e/screenshots/shift-ways.png', fullPage: true });
+  const shift = await api<{
+    cash: { currency: string; takings: string; refunds: string }[];
+    wallet: { currency: string; net: string; count: number }[];
+  }>(rq, 'GET', `/retail/shifts/${sent.shiftId}`);
+  const usd = shift.cash.find((c) => c.currency === 'USD')!;
+  expect(BigInt(usd.takings) - BigInt(usd.refunds)).toBeGreaterThanOrEqual(2_000n);
+  expect(shift.wallet.find((v) => v.currency === 'SYP')).toBeDefined();
+});

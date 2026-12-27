@@ -122,3 +122,17 @@ export class NothingToCorrectError extends DomainError {
     super('NOTHING_TO_CORRECT', 'These are the amounts already recorded', { shiftId });
   }
 }
+
+/** ADR-036: this sale was paid in pounds, or in more than one way: pounds go back. */
+export class NotSameWayError extends DomainError {
+  constructor(saleId: string) {
+    super('REFUND_WAY_NOT_POSSIBLE', 'This sale can only be paid back in pounds', { saleId });
+  }
+}
+
+/** ADR-036: no wallet is set, or it is switched off. */
+export class WalletOffError extends DomainError {
+  constructor() {
+    super('WALLET_OFF', 'Sham Cash is not switched on');
+  }
+}

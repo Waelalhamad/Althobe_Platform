@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { netTotals, refundValue, toSyp } from './pos-money.js';
+import { dollarsBack, netTotals, poundsOwed, refundValue, toSyp } from './pos-money.js';
 
 // SYP 122 per dollar, TRY 41 per dollar.
 const rates = { SYP: '122', USD: '1', TRY: '41' };
@@ -32,5 +32,30 @@ describe('POS money (ADR-014)', () => {
     ];
     expect(parts.reduce((s, p) => s + p, 0n)).toBe(100n);
     expect(refundValue(100n, 3, 0, 3)).toBe(100n);
+  });
+});
+
+describe('paying in dollars (ADR-036), at 144 ل.س to the dollar', () => {
+  const lira = (n: number) => BigInt(n) * 100n;
+  const usd = (n: number) => BigInt(Math.round(n * 100));
+  // Pieces of 20 $ and 30 $ are 2,900 and 4,400 ل.س: 7,300 together, which is 50.69 $ at the rate.
+  const owed = (paid: number) => poundsOwed(lira(7_300), usd(50), usd(paid), '144');
+
+  it('the dollar prices settle the bill, though the pounds were rounded up', () => {
+    expect(owed(50)).toBe(0n);
+    expect(owed(0)).toBe(lira(7_300));
+  });
+  it('part in dollars leaves the rest at the shop price of the rest', () => {
+    expect(owed(20)).toBe(lira(4_400)); // 30 $ = 4,320, up to 4,400
+    expect(owed(49)).toBe(lira(200)); // 144 up to 200, less than 7,300 − 7,056
+  });
+  it('more than the bill gives pounds back, in notes there are', () => {
+    expect(owed(100)).toBe(-lira(7_200));
+    expect(poundsOwed(lira(7_300), usd(49.3), usd(50), '144')).toBe(-lira(100)); // 100.80
+  });
+  it('gives part of the dollars back whole, and never more than were paid', () => {
+    expect(dollarsBack(usd(50), 0n, lira(2_900), lira(7_300))).toBe(usd(20));
+    expect(dollarsBack(usd(50), usd(20), lira(4_400), lira(7_300))).toBe(usd(30));
+    expect(dollarsBack(usd(50), usd(45), lira(4_400), lira(7_300))).toBe(usd(5));
   });
 });

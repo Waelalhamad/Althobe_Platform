@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { minorAmountSchema, rateSchema } from '../../shared/money.js';
-import { DRAWER_CURRENCIES } from './pos-money.js';
+import { DRAWER_CURRENCIES, PAY_METHODS } from './pos-money.js';
 
 const id = z.uuid();
 const drawer = z.enum(DRAWER_CURRENCIES);
@@ -42,12 +42,19 @@ export const saleSchema = z
     discount: minorAmountSchema.optional(),
     payments: z
       .array(
-        z.object({
-          currency: drawer,
-          amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
-        }),
+        z
+          .object({
+            /** ADR-036: into the drawer, or into the shop's Sham Cash wallet. */
+            method: z.enum(PAY_METHODS).default('CASH'),
+            currency: drawer,
+            amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
+          })
+          .refine((p) => p.method === 'CASH' || p.currency !== 'TRY', {
+            message: 'The wallet holds pounds and dollars',
+            path: ['currency'],
+          }),
       )
-      .max(3)
+      .max(5)
       .default([]),
     /** على الحساب (ADR-016): SYP minor units the customer owes instead of paying now. */
     account: z
@@ -85,10 +92,15 @@ export const saleSchema = z
     message: 'Pay in cash, on account, or both',
     path: ['payments'],
   })
-  .refine((s) => !s.offline || (s.clientRef && !s.account && !s.member), {
-    message: 'A sale made offline has its clientRef, and is paid in cash with no member',
-    path: ['offline'],
-  });
+  .refine(
+    (s) =>
+      !s.offline ||
+      (s.clientRef && !s.account && !s.member && s.payments.every((p) => p.method === 'CASH')),
+    {
+      message: 'A sale made offline has its clientRef, and is paid in cash with no member',
+      path: ['offline'],
+    },
+  );
 export type SaleInput = z.input<typeof saleSchema>;
 
 const returnedLines = z
@@ -111,6 +123,19 @@ export const refundSchema = z.object({
   shiftId: id,
   lines: returnedLines,
   reason: z.string().trim().min(1).max(300),
+  /** ADR-036: back the way it was paid (dollars, the wallet); otherwise pounds from the drawer. */
+  sameWay: z.boolean().default(false),
+});
+
+/** The shop's Sham Cash wallet (ADR-036), as its QR code says it. */
+export const walletSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[0-9a-f]{32}$/, 'The 32 letters and digits under the QR code'),
+  ownerName: z.string().trim().min(2).max(80),
+  isActive: z.boolean().default(true),
 });
 
 /** استبدال (ADR-032): pieces come back and others leave, in one step. */

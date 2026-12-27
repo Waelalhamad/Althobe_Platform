@@ -931,6 +931,14 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await pos.today(actorOf(request)),
     }));
 
+    // ADR-036: the shop's Sham Cash wallet: read by the till, set by the owner.
+    priv.get('/retail/wallet', async (request) => ({
+      data: await pos.wallet(actorOf(request)),
+    }));
+    priv.put('/retail/wallet', async (request) => ({
+      data: await pos.setWallet(request.body, actorOf(request)),
+    }));
+
     priv.get('/retail/lookup', async (request: Query) => ({
       data: await pos.lookup(
         request.query.barcode ?? '',

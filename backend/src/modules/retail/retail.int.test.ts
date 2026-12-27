@@ -149,7 +149,7 @@ describe('refunds', () => {
     );
     expect(refund).toMatchObject({ kind: 'REFUND', refundOfId: sold.id, total: 122_000n });
     expect(refund.payments).toEqual([
-      { currency: 'SYP', amount: -122_000n, rate: '122', base: -1_000n },
+      { method: 'CASH', currency: 'SYP', amount: -122_000n, rate: '122', base: -1_000n },
     ]);
     expect(await storeQuantity(w.x.id)).toBe(2);
     const [movement] = await t.services.inventory.getMovements(

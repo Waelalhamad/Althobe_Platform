@@ -210,6 +210,7 @@ const SETTINGS_PERMISSIONS = [
   'admin.rates.write',
   'accounting.close',
   'store.publish',
+  'admin.wallet.write',
 ];
 
 export function AppLayout() {

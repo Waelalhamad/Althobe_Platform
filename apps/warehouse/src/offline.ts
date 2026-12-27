@@ -282,6 +282,7 @@ export async function offlineLookup(locationId: string, barcode: string) {
   return {
     variant: asVariant(v),
     price: v.price,
+    priceUsd: null,
     available: Math.max(0, v.available - keptQuantity(v.id)),
   };
 }

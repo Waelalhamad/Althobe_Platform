@@ -393,6 +393,21 @@ export type Branch = 'SY' | 'LY';
 
 export type DrawerCurrency = 'SYP' | 'USD' | 'TRY';
 
+/** How a customer paid: notes in the drawer, or the shop's Sham Cash wallet (ADR-036). */
+export type PayMethod = 'CASH' | 'SHAM_CASH';
+export interface Payment {
+  method: PayMethod;
+  currency: DrawerCurrency;
+  amount: string;
+}
+
+/** The shop's Sham Cash wallet: what its QR code says, and whose it is. */
+export interface Wallet {
+  address: string;
+  ownerName: string;
+  isActive: boolean;
+}
+
 export interface ShiftCash {
   currency: DrawerCurrency;
   opening: string;
@@ -418,6 +433,8 @@ export interface Shift {
   openingNote: string | null;
   journalEntryId: string | null;
   cash: ShiftCash[];
+  /** Into the Sham Cash wallet, less what went back (ADR-036): compared with the app. */
+  wallet: { currency: 'SYP' | 'USD'; net: string; count: number }[];
   /** What was put right afterwards, newest first (ADR-034). */
   corrections: {
     id: string;
@@ -493,7 +510,9 @@ export interface PosSale {
     lines: { variant: PosSaleLine['variant']; quantity: number; netTotal: string }[];
   } | null;
   lines: PosSaleLine[];
-  payments: { currency: DrawerCurrency; amount: string; rate: string; base: string }[];
+  payments: (Payment & { rate: string; base: string })[];
+  /** It can go back the way it was paid (ADR-036); null: pounds from the drawer only. */
+  sameWay: { method: PayMethod; currency: 'SYP' | 'USD' } | null;
 }
 
 /** العضوية (ADR-021). Money as strings: USD cents. */
@@ -550,6 +569,8 @@ export interface PosLookup {
   variant: Variant;
   /** SYP minor units, or null: no retail price yet. */
   price: string | null;
+  /** USD cents to whoever pays in dollars (ADR-036); null: the pounds at the shop's rate. */
+  priceUsd: string | null;
   available: number | null;
 }
 
@@ -1823,6 +1844,8 @@ export const api = {
   /** ADR-032: `note` says why, when the count is far from what the drawer should hold. */
   closeShift: async (id: string, counted: CashCount, note?: string) =>
     post<Shift>(`/retail/shifts/${id}/close`, { counted, ...(note ? { note } : {}) }),
+  wallet: async () => get<Wallet | null>('/retail/wallet'),
+  setWallet: async (wallet: Wallet) => request<Wallet>('PUT', '/retail/wallet', wallet),
   posLookup: async (barcode: string, locationId: string) =>
     get<PosLookup>(`/retail/lookup?${query({ barcode, locationId })}`),
   /** A shift's receipts, one by its number, or the last sales of a piece at a store. */
@@ -1838,7 +1861,7 @@ export const api = {
       shiftId: string;
       lines: { variantId: string; quantity: number }[];
       discount?: string;
-      payments: { currency: DrawerCurrency; amount: string }[];
+      payments: Payment[];
       account?: { partyId: string; amount: string };
       member?: { memberId: string; spend: number };
       /** ADR-026: the till's own id for the sale; sent again, it is the same receipt. */
@@ -1887,7 +1910,8 @@ export const api = {
     post<Member>(`/members/${id}/points`, input),
   refund: async (
     saleId: string,
-    input: { shiftId: string; lines: ReturnedLine[]; reason: string },
+    /** `sameWay` (ADR-036): back in dollars or into the customer's wallet, as it was paid. */
+    input: { shiftId: string; lines: ReturnedLine[]; reason: string; sameWay?: boolean },
     idempotencyKey: string,
   ) =>
     request<PosSale>('POST', `/retail/sales/${saleId}/refund`, input, {

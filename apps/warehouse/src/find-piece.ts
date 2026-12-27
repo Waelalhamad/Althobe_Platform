@@ -32,6 +32,8 @@ export interface Question {
 
 export type Answers = Record<string, string>;
 
+/** Asked in this order, whenever they tell the pieces left apart. */
+const FIRST = ['fabric', 'colour', 'size'];
 /** Few enough to look at one by one. */
 export const FEW = 6;
 /** The answer for a piece that has nothing written for a question (a thobe with no zip or button). */
@@ -72,7 +74,7 @@ function facetOf({ group, key, value }: Piece['options'][number]): Facet {
     return { id: 'sleeve', ask: 'كيف الكم؟', kind: 'words', value, rank: 3 };
   if (key === 'CUT' || group === 'القصة')
     return { id: 'cut', ask: 'شو القصة؟', kind: 'words', value, rank: 5 };
-  // Hardest to tell by eye, so last.
+  // Asked first (nextQuestion), but on a card what the eye catches comes before it.
   if (key === 'FABRIC' || group === 'القماش')
     return { id: 'fabric', ask: 'شو القماش؟', kind: 'words', value, rank: 9 };
   if (group.startsWith('موديل'))
@@ -97,8 +99,9 @@ export function piecesLeft(pieces: readonly Piece[], answers: Answers): Piece[] 
 }
 
 /**
- * What to ask next about the pieces left, or null when looking at them is quicker. The colour and
- * the size come first: everyone knows them. After them, whichever question leaves the fewest pieces
+ * What to ask next about the pieces left, or null when looking at them is quicker. The fabric comes
+ * first, as the shop looks for a piece (2026-12-28), then the colours there are in it, then the
+ * size. After them, whichever question leaves the fewest pieces
  * whatever the answer; one many pieces have nothing written for counts for less.
  */
 export function nextQuestion(
@@ -132,15 +135,8 @@ export function nextQuestion(
   if (open.length === 0) return null;
 
   const best =
-    open.find((o) => o.facet.id === 'colour') ??
-    open.find((o) => o.facet.id === 'size') ??
-    // The fabric only when nothing the eye catches is left to ask.
-    open.sort(
-      (a, b) =>
-        Number(a.facet.id === 'fabric') - Number(b.facet.id === 'fabric') ||
-        a.cost - b.cost ||
-        a.facet.rank - b.facet.rank,
-    )[0]!;
+    FIRST.map((id) => open.find((o) => o.facet.id === id)).find(Boolean) ??
+    open.sort((a, b) => a.cost - b.cost || a.facet.rank - b.facet.rank)[0]!;
   const choices = [...best.counts].sort(([a, n], [b, m]) =>
     // «غير هيك» is always the last way out.
     a === NONE ? 1 : b === NONE ? -1 : best.facet.kind === 'size' ? bySize(a, b) : m - n,

@@ -129,7 +129,10 @@ test('exchange at the till, recode a piece, and close the drawer with a count', 
   await expect(closeButton).toBeDisabled();
   await page.screenshot({ path: 'e2e/screenshots/close-shift.png', fullPage: true });
   await counted.fill(String(expected));
-  await expect(page.getByText('✓ مطابق')).toBeVisible();
+  // Dollars from another sale of the same shift are counted too.
+  const dollars = shift.cash.find((c) => c.currency === 'USD')!.expected;
+  if (dollars !== '0') await page.getByLabel('المعدود — دولار').fill(String(Number(dollars) / 100));
+  await expect(page.getByText('✓ مطابق').first()).toBeVisible();
   await closeButton.click();
   await closeButton.click();
   await expect(page.getByText(/أُغلقت .* بواسطة/)).toBeVisible();

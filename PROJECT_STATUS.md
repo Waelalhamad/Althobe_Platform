@@ -61,6 +61,12 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Dollars and Sham Cash at the till (2026-12-28, ADR-036):** «💵 دولار» charges the dollar price itself,
+with the rest or the change in either currency; «📱 شام كاش» shows the shop's QR code, and the cashier
+confirms once the money is on the shop's phone. The wallet has its own boxes, apart from the drawer.
+Refunds can go back the way they were paid. **Next:** the official API, once there is a commercial
+account.
+
 **Correcting a drawer, and pieces the system does not have (2026-12-26, ADR-034):** a shift opened on
 other money than the last count says why, and closing on 0 is asked about. The owner or the accountant
 puts a wrong count («تصحيح المعدود», with its entry) or opening («تعديل المبلغ الافتتاحي») right on
@@ -70,7 +76,7 @@ only while printing. **Next:** vouchers on the store box (an exchange for dollar
 in what the drawer should hold.
 
 **A simpler till, and pieces found without a barcode (2026-12-26, ADR-033):** tap the kind, the
-colour, the size and what the front looks like; it works without internet, puts the piece on the bill
+fabric, the colour, the size and what the front looks like; it works without internet, puts the piece on the bill
 and prints it a new label. The till shows the bill and one green button; the rest is under «المزيد». What to give
 back is asked after the sale (ADR-035), shown and never saved: barcodes were scanned into the old
 question before it.

@@ -2,6 +2,7 @@
 
 - Status: **Accepted** · built 2026-12-21 · converted at the shop's own rate since ADR-028
 - Date: 2026-12-21
+- Changed by ADR-036: the till takes dollars again, at the dollar price
 - Changes: ADR-012 (Syrian retail was typed by hand in pounds), ADR-014 (the till took SYP, USD
   and TRY)
 

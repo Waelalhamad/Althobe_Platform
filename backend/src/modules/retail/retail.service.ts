@@ -15,6 +15,7 @@ import {
 import { parse } from '../../shared/validation.js';
 import type { AccountingService } from '../accounting/accounting.service.js';
 import {
+  dollarPrice,
   shopSypPrice,
   type CatalogueService,
   type VariantView,
@@ -25,11 +26,15 @@ import type { LocationsService } from '../locations/locations.service.js';
 import type { LoyaltyService, RefundPoints, SalePoints } from '../loyalty/loyalty.service.js';
 import type { PartiesService } from '../parties/parties.service.js';
 import {
+  dollarsBack,
   DRAWER_CURRENCIES,
   netTotals,
+  poundsOwed,
   refundValue,
+  toDollars,
   toSyp,
   type DrawerCurrency,
+  type PayMethod,
   type Rates,
 } from './pos-money.js';
 import {
@@ -42,6 +47,7 @@ import {
   NotAStoreError,
   NothingToCorrectError,
   NotRefundableError,
+  NotSameWayError,
   OpeningUnexplainedError,
   PaymentTooHighError,
   PaymentTooLowError,
@@ -50,6 +56,7 @@ import {
   ShiftAlreadyOpenError,
   ShiftNotClosedError,
   ShiftNotOpenError,
+  WalletOffError,
 } from './retail.errors.js';
 import {
   closeShiftSchema,
@@ -61,6 +68,7 @@ import {
   saleSchema,
   salesQuerySchema,
   shiftsQuerySchema,
+  walletSchema,
   type ExchangeInput,
   type RefundInput,
   type SaleInput,
@@ -104,6 +112,8 @@ export interface ShiftView {
   openingNote: string | null;
   journalEntryId: string | null;
   cash: ShiftCashView[];
+  /** Into the Sham Cash wallet, less what went back out of it (ADR-036): compared with the app. */
+  wallet: { currency: 'SYP' | 'USD'; net: bigint; count: number }[];
   /** What was put right afterwards, newest first (ADR-034). */
   corrections: {
     id: string;
@@ -177,7 +187,18 @@ export interface SaleView {
     lines: { variant: SaleLineView['variant']; quantity: number; netTotal: bigint }[];
   } | null;
   lines: SaleLineView[];
-  payments: { currency: DrawerCurrency; amount: bigint; rate: string; base: bigint }[];
+  payments: {
+    method: PayMethod;
+    currency: DrawerCurrency;
+    amount: bigint;
+    rate: string;
+    base: bigint;
+  }[];
+  /**
+   * A sale paid whole in dollars, or whole into the wallet, can go back the same way (ADR-036);
+   * null: only pounds from the drawer.
+   */
+  sameWay: { method: PayMethod; currency: 'SYP' | 'USD' } | null;
 }
 
 /** The other half of an exchange (ADR-032), as its receipt prints it. */
@@ -203,6 +224,7 @@ const saleInclude = {
     select: {
       total: true,
       onAccount: true,
+      payments: { select: { currency: true, amount: true } },
       lines: { select: { refundOfLine: true, quantity: true } },
     },
   },
@@ -308,7 +330,9 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     if (!shift) throw new NotFoundError('shift', id);
     const cash = DRAWER_CURRENCIES.map((currency): ShiftCashView => {
       const row = shift.cash.find((c) => c.currency === currency);
-      const paid = shift.sales.flatMap((s) => s.payments.filter((p) => p.currency === currency));
+      const paid = shift.sales.flatMap((s) =>
+        s.payments.filter((p) => p.method === 'CASH' && p.currency === currency),
+      );
       const takings = paid.filter((p) => p.amount > 0n).reduce((s, p) => s + p.amount, 0n);
       const refunds = -paid.filter((p) => p.amount < 0n).reduce((s, p) => s + p.amount, 0n);
       const change = currency === 'SYP' ? shift.sales.reduce((s, sale) => s + sale.change, 0n) : 0n;
@@ -326,6 +350,20 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         difference: counted === null ? null : counted - expected,
       };
     });
+    const sent = shift.sales.flatMap((s) => s.payments.filter((p) => p.method === 'SHAM_CASH'));
+    const wallet = (['SYP', 'USD'] as const)
+      .map((currency) => sent.filter((p) => p.currency === currency))
+      .flatMap((own) =>
+        own.length
+          ? [
+              {
+                currency: own[0]!.currency as 'SYP' | 'USD',
+                net: own.reduce((s, p) => s + p.amount, 0n),
+                count: own.length,
+              },
+            ]
+          : [],
+      );
     const of = (kind: string) => shift.sales.filter((s) => s.kind === kind);
     return {
       id: shift.id,
@@ -339,6 +377,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       openingNote: shift.openingNote,
       journalEntryId: shift.journalEntryId,
       cash,
+      wallet,
       corrections: shift.corrections.map((c) => ({
         id: c.id,
         kind: c.kind as ShiftView['corrections'][number]['kind'],
@@ -522,7 +561,9 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             refunded: refunded.get(l.lineNo) ?? 0,
           };
         }),
+        sameWay: sameWayOf(r),
         payments: r.payments.map((p) => ({
+          method: p.method as PayMethod,
           currency: p.currency as DrawerCurrency,
           amount: p.amount,
           rate: p.rate.toString(),
@@ -530,6 +571,27 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         })),
       };
     });
+  }
+
+  /** ADR-036: paid whole in one way that is not pounds in the drawer, with nothing else to it. */
+  function sameWayOf(sale: {
+    kind: string;
+    change: bigint;
+    onAccount: bigint;
+    pointsSyp: bigint;
+    exchangeOf: unknown;
+    payments: { method: string; currency: string }[];
+  }): SaleView['sameWay'] {
+    const [only, more] = sale.payments;
+    if (sale.kind !== 'SALE' || !only || more || sale.exchangeOf) return null;
+    if (sale.change !== 0n || sale.onAccount !== 0n || sale.pointsSyp !== 0n) return null;
+    if (only.currency === 'TRY' || (only.method === 'CASH' && only.currency === 'SYP')) return null;
+    return { method: only.method as PayMethod, currency: only.currency as 'SYP' | 'USD' };
+  }
+
+  async function walletOf(q: Queryable) {
+    const row = await q.shamCashWallet.findUnique({ where: { id: 1 } });
+    return row && { address: row.address, ownerName: row.ownerName, isActive: row.isActive };
   }
 
   async function saleView(q: Queryable, id: string): Promise<SaleView> {
@@ -615,23 +677,50 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         { path: 'account', message: 'More on account than is left after the points' },
       ]);
     }
-    const paid = new Map<DrawerCurrency, bigint>();
-    for (const p of data.payments) paid.set(p.currency, (paid.get(p.currency) ?? 0n) + p.amount);
+    const paid = new Map<string, { method: PayMethod; currency: DrawerCurrency; amount: bigint }>();
+    const pay = (method: PayMethod, currency: DrawerCurrency, amount: bigint) => {
+      const key = `${method}:${currency}`;
+      paid.set(key, { method, currency, amount: (paid.get(key)?.amount ?? 0n) + amount });
+    };
+    for (const p of data.payments) pay(p.method, p.currency, p.amount);
+    if (data.payments.some((p) => p.method === 'SHAM_CASH') && !(await walletOf(tx))?.isActive)
+      throw new WalletOffError();
     // Change comes back from cash only; what goes on account or is paid with points is
     // not paid now.
     const cashDue = total - onAccount - pointsSyp;
     // The pieces brought back pay first, as far as they go; the drawer gave their whole
     // value on the refund, so what is left of it stays with the customer.
     const fromReturn = credit ? least(credit.cash, cashDue) : 0n;
-    if (fromReturn > 0n) paid.set('SYP', (paid.get('SYP') ?? 0n) + fromReturn);
-    let paidSyp = 0n;
-    for (const [currency, amount] of paid) {
+    if (fromReturn > 0n) pay('CASH', 'SYP', fromReturn);
+    let pounds = 0n;
+    let dollars = 0n;
+    for (const { currency, amount } of paid.values()) {
       requireRate(rates, currency);
-      paidSyp += toSyp(amount, currency, rates);
+      if (currency === 'USD') dollars += amount;
+      else pounds += toSyp(amount, currency, rates);
     }
-    if (paidSyp < cashDue) throw new PaymentTooLowError(cashDue, paidSyp);
-    if (toBaseAmount(paidSyp - cashDue, 'SYP', requireRate(rates, 'SYP')) > MOST_CHANGE_BASE)
+    // ADR-036: whoever pays in dollars pays the dollar prices, not the rounded pounds at a rate.
+    const shopRate = (offline ? null : shop.rate) ?? sypRate;
+    const dollarsDue = ids.reduce(
+      (sum, vid, i) => {
+        const usd = offline ? null : dollarPrice(byId.get(vid)!.prices);
+        return (
+          sum + (usd ? usd * BigInt(quantities.get(vid)!) : toDollars(lineTotals[i]!, shopRate))
+        );
+      },
+      -toDollars(subtotal - cashDue, shopRate),
+    );
+    const owed = poundsOwed(cashDue, dollarsDue, dollars, shopRate);
+    const paidSyp = pounds + toSyp(dollars, 'USD', { SYP: shopRate });
+    if (pounds < owed) throw new PaymentTooLowError(cashDue, paidSyp);
+    const change = pounds - owed;
+    if (toBaseAmount(change, 'SYP', sypRate) > MOST_CHANGE_BASE)
       throw new PaymentTooHighError(cashDue, paidSyp);
+    // Paid whole in dollars: that is what it was sold for, to the cent.
+    const soldBase =
+      dollars > 0n && pounds === 0n && change === 0n && onAccount === 0n && pointsSyp === 0n
+        ? dollars
+        : totalBase;
 
     const saleId = uuidv7();
     const movements = await deps.inventory.postRetailMovements(
@@ -660,8 +749,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         subtotal,
         discount,
         total,
-        totalBase,
-        change: paidSyp - cashDue,
+        totalBase: soldBase,
+        change,
         sypRate,
         partyId: customer?.id ?? null,
         onAccount,
@@ -695,7 +784,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           })),
         },
         payments: {
-          create: [...paid].map(([currency, amount]) => ({
+          create: [...paid.values()].map(({ method, currency, amount }) => ({
+            method,
             currency,
             amount,
             rate: rates[currency]!,
@@ -785,6 +875,16 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const toAccount = accountLeft > 0n ? (due < accountLeft ? due : accountLeft) : 0n;
     const cashBack = due - toAccount;
     const toAccountBase = toBaseAmount(toAccount, 'SYP', sypRate);
+    // ADR-036: back the way it came: the dollars themselves, or out of the wallet.
+    const way = data.sameWay ? sameWayOf(original) : null;
+    if (data.sameWay && !way) throw new NotSameWayError(saleId);
+    const usdBefore = original.refunds
+      .flatMap((r) => r.payments)
+      .reduce((s, p) => (p.currency === 'USD' ? s - p.amount : s), 0n);
+    const usdBack =
+      way?.currency === 'USD'
+        ? dollarsBack(original.payments[0]!.amount, usdBefore, total, original.total)
+        : 0n;
     const refundId = uuidv7();
     const receiptNo = await nextReceipt(tx, 'REFUND', year());
     await deps.inventory.postRetailMovements(
@@ -830,7 +930,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         subtotal,
         discount: subtotal - total,
         total,
-        totalBase,
+        totalBase: usdBack > 0n ? usdBack : totalBase,
         sypRate,
         partyId: toAccount > 0n ? original.partyId : null,
         onAccount: toAccount,
@@ -855,16 +955,27 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         },
         payments: {
           create:
-            cashBack > 0n
+            usdBack > 0n
               ? [
                   {
-                    currency: 'SYP',
-                    amount: -cashBack,
-                    rate: sypRate,
-                    base: -toBaseAmount(cashBack, 'SYP', sypRate),
+                    method: way!.method,
+                    currency: 'USD',
+                    amount: -usdBack,
+                    rate: '1',
+                    base: -usdBack,
                   },
                 ]
-              : [],
+              : cashBack > 0n
+                ? [
+                    {
+                      method: way?.method ?? 'CASH',
+                      currency: 'SYP',
+                      amount: -cashBack,
+                      rate: sypRate,
+                      base: -toBaseAmount(cashBack, 'SYP', sypRate),
+                    },
+                  ]
+                : [],
         },
       },
     });
@@ -979,7 +1090,41 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         .then((b) => b.availableQuantity)
         .catch(() => null);
       const shop = await deps.rates.shopRate();
-      return { variant, price: shopSypPrice(variant.prices, shop.rate), available };
+      return {
+        variant,
+        price: shopSypPrice(variant.prices, shop.rate),
+        /** What it is to whoever pays in dollars (ADR-036); null: its pound price at the rate. */
+        priceUsd: dollarPrice(variant.prices),
+        available,
+      };
+    },
+
+    /** The shop's Sham Cash wallet, or null while none is set (ADR-036). */
+    async wallet(ctx: ActorContext) {
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.admin.wallet);
+      return walletOf(db);
+    },
+
+    /** Where customers' money goes: the owner only, and every change is in the audit log. */
+    async setWallet(input: unknown, ctx: ActorContext) {
+      assertPermission(ctx, PERMISSIONS.admin.wallet);
+      const data = parse(walletSchema, input);
+      return inTransaction(db, async (tx) => {
+        const before = await walletOf(tx);
+        await tx.shamCashWallet.upsert({
+          where: { id: 1 },
+          create: { id: 1, ...data, updatedById: ctx.userId },
+          update: { ...data, updatedById: ctx.userId },
+        });
+        await writeAudit(tx, {
+          actorId: ctx.userId,
+          action: 'retail.wallet.set',
+          entityType: 'sham_cash_wallet',
+          before,
+          after: data,
+        });
+        return walletOf(tx);
+      });
     },
 
     /**
@@ -1216,7 +1361,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             ) {
               throw new ExchangePeriodOverError(saleId, EXCHANGE_DAYS);
             }
-            const credit = await refundInTx(tx, saleId, data, ctx);
+            const credit = await refundInTx(tx, saleId, { ...data, sameWay: false }, ctx);
             const [member] = original.memberId
               ? await deps.loyalty.membersByIds(tx, [original.memberId])
               : [];
@@ -1225,7 +1370,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
               {
                 shiftId: data.shiftId,
                 lines: data.items,
-                payments: data.paid > 0n ? [{ currency: 'SYP', amount: data.paid }] : [],
+                payments:
+                  data.paid > 0n ? [{ method: 'CASH', currency: 'SYP', amount: data.paid }] : [],
                 ...(member?.isActive ? { member: { memberId: member.id, spend: 0 } } : {}),
               },
               ctx,
@@ -1306,6 +1452,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           createdById: ctx.userId,
           memo: `وردية المتجر — ${before.salesCount} فاتورة، ${before.refundsCount} مرتجع${data.note ? ` — ${data.note}` : ''}`,
           cash,
+          wallet: before.wallet.map((w) => ({ ...w, rate: requireRate(rates, w.currency) })),
           salesBase: cashPart('SALE'),
           refundsBase: cashPart('REFUND'),
           pointsEarnedBase: points.earnedBase,

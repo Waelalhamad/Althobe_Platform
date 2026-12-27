@@ -54,6 +54,14 @@ export function shopSypPrice(prices: Prices, sypRate: string | null | undefined)
   return ((minor + step - 1n) / step) * SYP_ROUNDING;
 }
 
+/**
+ * ADR-036: what a customer paying in dollars pays, USD cents: the dollar price itself. Null when the
+ * store charges a pound price typed by hand, or there is none: then the pounds are converted.
+ */
+export function dollarPrice(prices: Prices): bigint | null {
+  return prices.retailSyp ? null : (prices.retailUsd?.amount ?? null);
+}
+
 /** One sub-category a split fills: one value of the option type it turns into categories. */
 export interface SplitPart {
   valueId: string;

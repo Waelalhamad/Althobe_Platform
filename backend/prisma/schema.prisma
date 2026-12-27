@@ -197,6 +197,7 @@ model User {
   onlineOrderEvents    OnlineOrderEvent[]
   usageEvents          UsageEvent[]
   shiftCorrections     PosShiftCorrection[]
+  shamCashWallets      ShamCashWallet[]
   missingPieces        MissingPiece[]        @relation("MissingPieceCreatedBy")
   missingAnswered      MissingPiece[]        @relation("MissingPieceAnsweredBy")
 
@@ -1068,6 +1069,8 @@ model PosSaleLine {
 
 model PosPayment {
   saleId   String  @map("sale_id") @db.Uuid
+  // CASH (the drawer) · SHAM_CASH (the shop's wallet, ADR-036; SYP or USD)
+  method   String  @default("CASH")
   currency String  @db.Char(3)
   // Minor units handed over; negative when money goes back (a refund).
   amount   BigInt
@@ -1077,8 +1080,23 @@ model PosPayment {
 
   sale PosSale @relation(fields: [saleId], references: [id])
 
-  @@id([saleId, currency])
+  @@id([saleId, method, currency])
   @@map("pos_payments")
+}
+
+// ADR-036: the Sham Cash wallet customers pay into. One row, set by the owner.
+model ShamCashWallet {
+  id          Int      @id @default(1) @db.SmallInt
+  // What its QR code says: 32 hexadecimal digits.
+  address     String
+  ownerName   String   @map("owner_name")
+  isActive    Boolean  @default(true) @map("is_active")
+  updatedById String   @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy User @relation(fields: [updatedById], references: [id])
+
+  @@map("sham_cash_wallet")
 }
 
 model PosCounter {

@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
-import { errorText, formatMoney } from '../format';
+import { errorText, formatMoney, payWayName } from '../format';
 import { PAGES } from '../help';
 import { can, meQuery } from '../queries';
 import { useWorking } from '../update';
@@ -186,6 +186,8 @@ function Return({
   const [reason, setReason] = useState('');
   const [mode, setMode] = useState<'exchange' | 'refund' | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  // ADR-036: what was paid in dollars or by wallet goes back that way, unless pounds are chosen.
+  const [sameWay, setSameWay] = useState(true);
   const [key] = useState(() => crypto.randomUUID());
   useWorking(left.length > 0);
 
@@ -221,8 +223,25 @@ function Return({
   };
   const refund = useMutation({
     mutationFn: async () =>
-      api.refund(sale.id, { shiftId: shift!.id, lines, reason: reason.trim() }, key),
-    onSuccess: async (r) => done(r, 'تم الإرجاع — رجّع المبلغ للزبون'),
+      api.refund(
+        sale.id,
+        {
+          shiftId: shift!.id,
+          lines,
+          reason: reason.trim(),
+          ...(sale.sameWay && sameWay ? { sameWay: true } : {}),
+        },
+        key,
+      ),
+    onSuccess: async (r) => {
+      const [p] = r.payments;
+      await done(
+        r,
+        p
+          ? `تم الإرجاع — رجّعله ${formatMoney(p.amount.replace('-', ''), p.currency)} (${payWayName(p)})`
+          : 'تم الإرجاع',
+      );
+    },
     onError: () => sound.bad(),
   });
   const exchange = useMutation({
@@ -442,10 +461,34 @@ function Return({
 
       {lines.length > 0 && mode === 'refund' && (
         <Step n={4} title="رجّع المصاري">
+          {sale.sameWay && (
+            <div className="mb-3 grid gap-2 sm:grid-cols-2">
+              <Choice
+                on={sameWay}
+                title={payWayName(sale.sameWay)}
+                text={
+                  sale.sameWay.method === 'SHAM_CASH'
+                    ? 'متل ما دفع: حوّله من تطبيق المحل'
+                    : 'متل ما دفع: من الدرج'
+                }
+                disabled={false}
+                onClick={() => setSameWay(true)}
+              />
+              <Choice
+                on={!sameWay}
+                title="كاش ليرة"
+                text="من الدرج"
+                disabled={false}
+                onClick={() => setSameWay(false)}
+              />
+            </div>
+          )}
           <div className="tabular mb-4 rounded-xl bg-warn-soft p-4 text-center text-3xl font-bold text-warn">
-            {sale.onAccount === '0'
-              ? `رجّعله ${formatMoney((back - pointsBack).toString(), 'SYP')}`
-              : `بينقص من حساب ${sale.party?.nameAr ?? 'الزبون'} أولاً`}
+            {sale.sameWay?.currency === 'USD' && sameWay
+              ? `رجّعله ${formatMoney(dollarsShare(sale, back).toString(), 'USD')}`
+              : sale.onAccount === '0'
+                ? `رجّعله ${formatMoney((back - pointsBack).toString(), 'SYP')}`
+                : `بينقص من حساب ${sale.party?.nameAr ?? 'الزبون'} أولاً`}
           </div>
           {refund.isError && (
             <div className="mb-3">
@@ -468,6 +511,14 @@ function Return({
       )}
     </div>
   );
+}
+
+/** The dollars this part of the sale was: the server's share, to the nearest whole dollar (ADR-036). */
+function dollarsShare(sale: PosSale, part: bigint): bigint {
+  const paid = BigInt(sale.payments[0]!.amount);
+  const d = BigInt(sale.total) * 100n;
+  const share = ((paid * part * 2n + d) / (2n * d)) * 100n;
+  return share < paid ? share : paid;
 }
 
 function Choice({

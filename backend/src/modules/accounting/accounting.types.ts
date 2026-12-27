@@ -46,6 +46,9 @@ export type SystemRole =
   | 'STORE_CASH_USD'
   | 'STORE_CASH_TRY'
   | 'CASH_OVER_SHORT'
+  // The shop's Sham Cash wallet (ADR-036).
+  | 'SHAM_CASH_SYP'
+  | 'SHAM_CASH_USD'
   | 'RETAIL_SALES_SY'
   | 'SALES_RETURNS'
   // Payroll (ADR-015). Advances and salaries owed are posted by the payroll module only.

@@ -47,11 +47,22 @@ const rack = ['كحلي', 'فضي'].flatMap((colour) =>
 );
 
 test.describe('the questions', () => {
-  test('ask the colour, then the size in order, and stop when few are left', () => {
-    const first = nextQuestion(rack, {})!;
-    expect(first).toMatchObject({ id: 'colour', choices: ['كحلي', 'فضي'] });
+  test('ask the fabric, then the colours it comes in, then the size, and stop when few are left', () => {
+    expect(nextQuestion(rack, {})).toMatchObject({
+      id: 'fabric',
+      choices: ['جاكور', 'رايكون', 'سويسري'],
+    });
+    // Only the colours in that fabric: here silver comes in jacquard alone.
+    const shelf = rack.filter((p) => p.sku.startsWith('كحلي') || p.sku.endsWith('a'));
+    const more = [...shelf, ...shelf.map((p) => ({ ...p, sku: `${p.sku}2` }))];
+    const colours = (fabric: string) =>
+      nextQuestion(piecesLeft(more, { fabric }), { fabric }, ['size', 'front']);
+    expect(colours('جاكور')).toMatchObject({ id: 'colour', choices: ['كحلي', 'فضي'] });
+    expect(colours('رايكون')).toBeNull(); // navy only: nothing to ask
+    // Without a fabric to tell apart, the colour is first and the size after it.
     const left = piecesLeft(rack, { colour: 'كحلي' });
-    expect(nextQuestion(left, { colour: 'كحلي' })).toMatchObject({
+    expect(nextQuestion(rack, {}, ['fabric'])!.id).toBe('colour');
+    expect(nextQuestion(left, { colour: 'كحلي' }, ['fabric'])).toMatchObject({
       id: 'size',
       choices: ['54', '56', '58'],
     });
@@ -62,7 +73,7 @@ test.describe('the questions', () => {
   });
 
   test('one question covers zips and buttons, and a piece with neither has its own answer', () => {
-    const front = nextQuestion(rack, {}, ['colour', 'size'])!;
+    const front = nextQuestion(rack, {}, ['fabric', 'colour', 'size'])!;
     expect(front.id).toBe('front');
     expect(front.choices).toEqual(['سحاب مدفون', 'سحاب ظاهر', 'زر ملكي', NONE]);
     expect(piecesLeft(rack, { front: NONE }).every((p) => p.sku.endsWith('d'))).toBe(true);
@@ -126,19 +137,20 @@ test('a cashier finds a thobe without its barcode, takes back a wrong one, and s
   await page.getByRole('button', { name: 'تسجيل الدخول' }).click();
   await expect(page.getByRole('heading', { name: 'اليوم', exact: true })).toBeVisible();
 
-  // ── Two colours × two fronts × three sizes, one of each at the store ─────────────────────────
+  // ── Two fabrics × two colours × two fronts × three sizes, one of each at the store ───────────
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '100' });
   const store = (await api<{ id: string; code: string }[]>(rq, 'GET', '/locations')).find(
     (l) => l.code === 'STORE',
   )!;
   const colour = await ensureOptionType(rq, 'اللون', ['كحلي', 'جوزي']);
+  const fabric = await ensureOptionType(rq, 'القماش', ['جاكور', 'رايكون']);
   const zip = await ensureOptionType(rq, 'السحاب', ['مدفون', 'ظاهر']);
   const size = await ensureOptionType(rq, 'القياس', ['54', '56', '58']);
   const category = await api<{ id: string }>(rq, 'POST', '/categories', {
     code: `FND-${n}`,
     nameAr: kind,
-    groupIds: [colour.id, zip.id, size.id],
+    groupIds: [fabric.id, colour.id, zip.id, size.id],
   });
   const { created } = await api<{ created: { id: string; barcode: string }[] }>(
     rq,
@@ -146,13 +158,14 @@ test('a cashier finds a thobe without its barcode, takes back a wrong one, and s
     `/categories/${category.id}/products/generate`,
     {
       selections: [
+        { groupId: fabric.id, valueIds: fabric.valueIds('جاكور', 'رايكون') },
         { groupId: colour.id, valueIds: colour.valueIds('كحلي', 'جوزي') },
         { groupId: zip.id, valueIds: zip.valueIds('مدفون', 'ظاهر') },
         { groupId: size.id, valueIds: size.valueIds('54', '56', '58') },
       ],
     },
   );
-  expect(created).toHaveLength(12);
+  expect(created).toHaveLength(24);
   const s = await api<{ id: string }>(rq, 'POST', '/scan-sessions', {
     kind: 'RECEIVE',
     locationId: store.id,
@@ -178,9 +191,12 @@ test('a cashier finds a thobe without its barcode, takes back a wrong one, and s
   await expect(startSelling.or(page.getByLabel('الباركود'))).toBeVisible();
   if (await startSelling.isVisible()) await startSelling.click();
 
-  // ── Kind, colour, size: two are left, told apart by their front ─────────────────────────────
+  // ── Kind, fabric, colour: six are left, told apart by their front and size ──────────────────
   await page.getByRole('button', { name: new RegExp(kind) }).click();
   const finder = page.getByRole('dialog', { name: 'لاقي القطعة' });
+  await expect(finder.getByText('شو القماش؟')).toBeVisible();
+  await page.screenshot({ path: 'e2e/screenshots/find-fabric.png' });
+  await finder.getByRole('button', { name: 'جاكور' }).click();
   await expect(finder.getByText('شو اللون؟')).toBeVisible();
   await page.screenshot({ path: 'e2e/screenshots/find-colour.png' });
   await finder.getByRole('button', { name: 'كحلي' }).click();
@@ -196,7 +212,7 @@ test('a cashier finds a thobe without its barcode, takes back a wrong one, and s
   // ── Not that one: it leaves the bill, and the choice is open again ──────────────────────────
   await page.getByRole('button', { name: 'مو هي؟ رجّعني' }).click();
   await expect(finder).toBeVisible();
-  await finder.getByLabel('بحث').fill('كحلي ظاهر 56');
+  await finder.getByLabel('بحث').fill('كحلي ظاهر 56 جاكور');
   await page.keyboard.press('Enter');
   await expect(finder).toBeHidden();
   await expect(page.getByText(/نزلت عالفاتورة/)).toBeVisible();
@@ -206,7 +222,7 @@ test('a cashier finds a thobe without its barcode, takes back a wrong one, and s
 
   // ── Sold: it is not offered again, before the next full copy arrives ────────────────────────
   await page.getByRole('button', { name: new RegExp(kind) }).click();
-  await finder.getByLabel('بحث').fill('كحلي 56');
+  await finder.getByLabel('بحث').fill('كحلي 56 جاكور');
   await expect(finder.getByRole('button', { name: /1,000 ل\.س/ })).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(finder).toBeHidden();

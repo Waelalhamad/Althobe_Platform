@@ -53,6 +53,7 @@ import { ReceiptPage } from './pages/Receipt';
 import { RecodePage } from './pages/Recode';
 import { ReturnPage } from './pages/Return';
 import { OrderPage, OrdersPage } from './pages/Orders';
+import { ShamCashPage } from './pages/ShamCash';
 import { StoreSettingsPage } from './pages/StoreSettings';
 import { meQuery } from './queries';
 
@@ -105,6 +106,12 @@ const routes = [
     getParentRoute: () => appRoute,
     path: '/settings/store',
     component: StoreSettingsPage,
+  }),
+  // The shop's wallet (ADR-036)
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/settings/sham-cash',
+    component: ShamCashPage,
   }),
   createRoute({ getParentRoute: () => appRoute, path: '/members', component: MembersPage }),
   createRoute({

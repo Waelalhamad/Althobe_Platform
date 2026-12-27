@@ -20,6 +20,7 @@ import {
   type LoyaltySettings,
   type Member,
   type Party,
+  type Payment,
   type PosLookup,
   type PosSale,
   type Variant,
@@ -64,12 +65,15 @@ import {
   partiesQuery,
   ratesQuery,
   shopRateQuery,
+  walletQuery,
 } from '../queries';
 import { useWorking } from '../update';
 import { useNoResult } from '../usage';
+import { dollarsDue } from '../dollars';
 import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
+import { DollarPay, ShamCashPay } from './PayWays';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 import { SaleDone } from './SaleDone';
 
@@ -244,6 +248,10 @@ function OpenShift({ store }: { store: Location }) {
   );
 }
 
+/** Pounds in the drawer, or nothing. */
+const pounds = (amount: bigint): Payment[] =>
+  amount > 0n ? [{ method: 'CASH', currency: 'SYP', amount: amount.toString() }] : [];
+
 interface CartLine {
   lookup: PosLookup;
   quantity: number;
@@ -297,6 +305,9 @@ function Register({
   const [more, setMore] = useState(false);
   // «على حساب زبون» (ADR-016): open while the customer is chosen.
   const [onCredit, setOnCredit] = useState(false);
+  // Dollars or Sham Cash (ADR-036): open over the till.
+  const [paying, setPaying] = useState<'USD' | 'SHAM_CASH' | null>(null);
+  const { data: wallet } = useQuery(walletQuery);
   const [discountText, setDiscount] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [done, setDone] = useState<PosSale | null>(null);
@@ -392,6 +403,7 @@ function Register({
   const reset = () => {
     setCart([]);
     setOnCredit(false);
+    setPaying(null);
     setDiscount('');
     setMember(null);
     setSpendOn(false);
@@ -455,6 +467,7 @@ function Register({
         refunded: 0,
       })),
       payments: input.payments.map((p) => ({ ...p, rate: rates[p.currency] ?? '1', base: '0' })),
+      sameWay: null,
     };
     await keepSale({ ref: key, shiftId, input: { ...input, offline }, receipt });
     return receipt;
@@ -464,17 +477,17 @@ function Register({
     // What is paid is what is due: the till never asks what the customer handed over. A piece scanned
     // into that box was twice taken for 2,000,000,024,837 ل.س (2026-12-27).
     mutationFn: async ({
-      cash,
+      payments,
       owes,
     }: {
-      cash: bigint;
+      payments: Payment[];
       owes?: { party: Party; amount: bigint };
     }) => {
       const input = {
         shiftId,
         lines: cart.map((l) => ({ variantId: l.lookup.variant.id, quantity: l.quantity })),
         ...(discount && discount !== '0' ? { discount } : {}),
-        payments: cash > 0n ? [{ currency: 'SYP' as const, amount: cash.toString() }] : [],
+        payments,
         ...(owes ? { account: { partyId: owes.party.id, amount: owes.amount.toString() } } : {}),
         ...(member ? { member: { memberId: member.id, spend } } : {}),
         // ADR-026: the sale's own id; sent again after an outage, it stays one receipt.
@@ -486,8 +499,9 @@ function Register({
         if (!isNetworkError(error)) throw error;
         markOffline();
         // No internet: the customer is paying now. The sale is kept here and sent when the
-        // server answers; members and sales on account need the server, so cash only.
-        if (input.account || input.member) {
+        // server answers; all but pounds in cash needs the server.
+        const inPounds = payments.every((p) => p.method === 'CASH' && p.currency === 'SYP');
+        if (input.account || input.member || !inPounds) {
           throw new ApiError(0, 'OFFLINE_CASH_ONLY', 'Cash only without internet');
         }
         return keepOffline(input);
@@ -507,10 +521,45 @@ function Register({
     onError: () => sound.bad(),
   });
 
+  /** The first keys of a scan that began over the till; the next are already on their way. */
+  const intoScanner = (text: string) => {
+    setCode((c) => c + text);
+    scanRef.current?.focus();
+  };
+
+  const openPayment = (way: 'USD' | 'SHAM_CASH') => {
+    sell.reset();
+    setPaying(way);
+  };
+  const payProps = (bill: bigint, rate: string) => ({
+    due: bill,
+    dollars: dollarsDue(
+      cart.map((l) => ({
+        priceUsd: l.lookup.priceUsd,
+        price: l.lookup.price!,
+        quantity: l.quantity,
+      })),
+      bill,
+      rate,
+    ),
+    rate,
+    busy: sell.isPending,
+    error: sell.isError ? errorText(sell.error) : null,
+    onPay: (payments: Payment[]) => sell.mutate({ payments }),
+    onScan: (text: string) => {
+      setPaying(null);
+      intoScanner(text);
+    },
+    onClose: () => {
+      setPaying(null);
+      focusScan();
+    },
+  });
+
   /** The whole bill in cash, in pounds. */
   const payCash = () => {
     if (!canPay || due === null || due <= 0n || sell.isPending) return;
-    sell.mutate({ cash: due });
+    sell.mutate({ payments: pounds(due) });
   };
 
   // The receipt prints by itself; the screen underneath is already empty for the next customer.
@@ -526,7 +575,7 @@ function Register({
   // Keys for a PC: F2 search, F4 pays, Esc goes back. Enter never pays: every scan ends with one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (done) return; // SaleDone has the keys.
+      if (done || paying) return; // The message or the payment has the keys.
       if (e.key === 'F2') {
         e.preventDefault();
         setFinding(START);
@@ -701,7 +750,7 @@ function Register({
             {overStock && (
               <p className="font-bold text-bad">في قطعة أكتر من الموجود بالمتجر — عدّل العدد</p>
             )}
-            {sell.isError && <Alert>{errorText(sell.error)}</Alert>}
+            {sell.isError && !paying && <Alert>{errorText(sell.error)}</Alert>}
             <button
               type="button"
               disabled={!canPay || sell.isPending}
@@ -710,6 +759,28 @@ function Register({
             >
               {sell.isPending ? 'لحظة…' : '✓ دفع المبلغ كامل'}
             </button>
+            {shopRate && (
+              <div className={`grid gap-2 ${wallet?.isActive ? 'grid-cols-2' : ''}`}>
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  disabled={!canPay || sell.isPending}
+                  onClick={() => openPayment('USD')}
+                >
+                  💵 دولار
+                </Button>
+                {wallet?.isActive && (
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    disabled={!canPay || sell.isPending}
+                    onClick={() => openPayment('SHAM_CASH')}
+                  >
+                    📱 شام كاش
+                  </Button>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2">
               <Link to="/pos/return" className="contents">
                 <SmallAction>↩ إرجاع أو استبدال</SmallAction>
@@ -806,12 +877,23 @@ function Register({
         />
       )}
 
+      {paying && due !== null && shopRate && (
+        <>
+          {paying === 'USD' && <DollarPay {...payProps(due, shopRate)} />}
+          {paying === 'SHAM_CASH' && wallet && (
+            <ShamCashPay wallet={wallet} {...payProps(due, shopRate)} />
+          )}
+        </>
+      )}
+
       {onCredit && due !== null && (
         <CreditSale
           due={due}
           busy={sell.isPending}
           error={sell.isError ? errorText(sell.error) : null}
-          onSell={(party, cash) => sell.mutate({ cash, owes: { party, amount: due - cash } })}
+          onSell={(party, cash) =>
+            sell.mutate({ payments: pounds(cash), owes: { party, amount: due - cash } })
+          }
           onClose={() => {
             setOnCredit(false);
             focusScan();
@@ -842,9 +924,7 @@ function Register({
           }}
           onScan={(text) => {
             setDone(null);
-            setCode((c) => c + text);
-            // At once: the scan's next key is already on its way.
-            scanRef.current?.focus();
+            intoScanner(text);
           }}
         />
       )}

@@ -69,7 +69,7 @@ const ERRORS: Record<string, string> = {
   RECEIPT_NOT_OF_PARTY: 'هالاستلام مو على هالمورد — حدّث الصفحة وشوف',
   NETWORK: 'تعذّر الاتصال بالخادم',
   OFFLINE_NOT_KEPT: 'ما في نت، وهالقطعة مش بالنسخة يلي عالجهاز. بيعها لما يرجع النت',
-  OFFLINE_CASH_ONLY: 'ما في نت: البيع بالدين والعضوية بدهن نت. شيلهن وكمّل كاش',
+  OFFLINE_CASH_ONLY: 'ما في نت: الدولار وشام كاش والدين والعضوية بدهن نت. كمّل كاش بالليرة',
   OFFLINE_RATE_OFF: 'سعر الصرف يلي انباعت فيه هالبيعة بعيد كتير عن سعر اليوم',
   PERIOD_CLOSED: 'هذا الشهر مُقفل: لا يمكن تسجيل شيء بتاريخ داخله',
   PERIOD_NOT_CLOSABLE: 'تُقفل الأشهر بالترتيب، وبعد انتهاء الشهر فقط',
@@ -86,6 +86,8 @@ const ERRORS: Record<string, string> = {
   SHIFT_NOT_OPEN: 'الوردية مغلقة — افتح وردية جديدة',
   NO_RETAIL_PRICE: 'هذه القطعة ليس لها سعر مفرق بالليرة السورية بعد — اطلب من المدير وضع السعر',
   PAYMENT_TOO_LOW: 'المبلغ المدفوع أقل من المطلوب',
+  WALLET_OFF: 'شام كاش مو مفعّل — المالك بيشغّله من الإعدادات',
+  REFUND_WAY_NOT_POSSIBLE: 'هالفاتورة بترجع ليرة من الدرج بس',
   PAYMENT_TOO_HIGH: 'المبلغ المدفوع كبير كتير — الأغلب انمسح باركود بخانة المبلغ. حدّث الصفحة',
   REFUND_EXCEEDS_SALE: 'الكمية أكبر مما بقي في الفاتورة',
   NOT_REFUNDABLE: 'لا يمكن إرجاع هذه الفاتورة هنا',
@@ -123,6 +125,12 @@ const ERRORS: Record<string, string> = {
   NO_OPEN_SHIFT:
     'لا توجد وردية مفتوحة في المتجر. افتح وردية المتجر من «نقطة البيع» أولاً، ثم سجّل التسليم.',
 };
+
+/** How a payment came, in words: «دولار», «شام كاش»; pounds in the drawer have no name. */
+export function payWayName(p: { method: string; currency: string }): string {
+  const currency = p.currency === 'SYP' ? 'ليرة' : p.currency === 'USD' ? 'دولار' : 'ليرة تركية';
+  return p.method === 'SHAM_CASH' ? `شام كاش ${currency}` : `كاش ${currency}`;
+}
 
 /** An error known only by its code (استخدام المنصة). */
 export const errorCodeText = (code: string): string =>

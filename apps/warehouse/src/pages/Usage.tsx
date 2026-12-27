@@ -17,6 +17,7 @@ const PAGE_NAME: Record<string, string> = {
   '/settings/printers': 'الطابعات',
   '/settings/loyalty': 'العضوية والنقاط',
   '/settings/store': 'المتجر الإلكتروني',
+  '/settings/sham-cash': 'شام كاش',
   '/members': 'الأعضاء',
   '/members/$memberId': 'صفحة عضو',
   '/products': 'التصنيفات والمنتجات',

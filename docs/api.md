@@ -146,15 +146,16 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 | `GET` | `/retail/shifts/current?locationId=` (the open shift, or null) | `retail.sell` or `retail.correct` |
 | `GET` | `/retail/shifts/last-count?locationId=` (what the drawer held when the last shift closed, as corrected since, or null) | `retail.sell` or `retail.correct` |
 | `GET` / `POST` | `/retail/shifts?locationId=` / `{ locationId, opening: { SYP?, USD?, TRY? }, note? }`: an opening other than the last count needs the `note` (`OPENING_UNEXPLAINED`, ADR-034) | `retail.sell` (reading: or `retail.correct`) |
-| `GET` | `/retail/shifts/:id` (drawer per currency: opening, takings, change, refunds, expected, counted; `openingNote`, `corrections`) | `retail.sell` or `retail.correct` |
+| `GET` | `/retail/shifts/:id` (drawer per currency: opening, takings, change, refunds, expected, counted; `wallet`: Sham Cash net per currency; `openingNote`, `corrections`) | `retail.sell` or `retail.correct` |
 | `POST` | `/retail/shifts/:id/close` — `{ counted: { SYP?, USD?, TRY? }, note? }`: every currency the drawer should hold is counted (`COUNT_MISSING`), and more than 10 $ off, or 0 where there should be money, needs the `note` (`COUNT_UNEXPLAINED`, ADR-032, ADR-034) (another person's: `retail.manage`) | `retail.sell` |
 | `POST` | `/retail/shifts/:id/correct-count` — `{ counted: { SYP?, USD?, TRY? }, reason }`: the right count of a closed shift (`SHIFT_NOT_CLOSED` 409); posts one entry per currency changed (ADR-034) | `retail.correct` |
 | `POST` | `/retail/shifts/:id/correct-opening` — `{ opening: { SYP?, USD?, TRY? }, reason }`: the right opening of an open shift; nothing to post. Both: a currency left out stays, and the same amounts again are `NOTHING_TO_CORRECT` | `retail.correct` |
-| `GET` | `/retail/lookup?barcode=&locationId=` (the piece, its SYP price or null, available) | `retail.sell` |
-| `POST` | `/retail/sales` — `{ shiftId, lines: [{ variantId, quantity }], discount?, payments: [{ currency, amount }] }` | `retail.sell` (discount: `retail.manage`) |
+| `GET` | `/retail/lookup?barcode=&locationId=` (the piece, its SYP price or null, `priceUsd` for whoever pays in dollars, available) | `retail.sell` |
+| `GET` / `PUT` | `/retail/wallet` — the shop's Sham Cash wallet, or null (ADR-036) / `{ address, ownerName, isActive? }`, the address 32 hexadecimal digits | `retail.sell` or `admin.wallet.write` / `admin.wallet.write` |
+| `POST` | `/retail/sales` — `{ shiftId, lines: [{ variantId, quantity }], discount?, payments: [{ method?, currency, amount }] }`; `method` is `CASH` (default) or `SHAM_CASH` (SYP or USD; `WALLET_OFF` 409); dollars settle the dollar prices (ADR-036) | `retail.sell` (discount: `retail.manage`) |
 | `GET` | `/retail/sales?shiftId=`, `?receipt=2026/15`, or `?barcode=&locationId=` (a piece's last 20 sales there) · `/retail/sales/:id` | `retail.sell` |
 | `GET` | `/retail/offline-pack?locationId=` — what the till keeps to sell without internet (ADR-026) and to find a piece by its look: `values`, and each piece's `options` as positions in it (ADR-033) | `retail.sell` |
-| `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason }` (`damaged` of them are written off) | `retail.manage` |
+| `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, sameWay? }` (`damaged` of them are written off; `sameWay`: back in dollars or out of the wallet when the sale's `sameWay` allows it, else `REFUND_WAY_NOT_POSSIBLE`) | `retail.manage` |
 | `POST` | `/retail/sales/:id/exchange` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, items: [{ variantId, quantity }], paid? }` (SYP for the difference) → the new sale, its other half in `exchange` (ADR-032); Idempotency-Key | `retail.sell`; over 7 days (`EXCHANGE_PERIOD_OVER`): `retail.manage` |
 
 Errors: `SHIFT_ALREADY_OPEN`, `SHIFT_NOT_OPEN` (409), `LOCATION_NOT_A_STORE`, `NO_RETAIL_PRICE`,

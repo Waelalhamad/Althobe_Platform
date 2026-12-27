@@ -21,6 +21,48 @@ export function toSyp(amount: bigint, currency: DrawerCurrency, rates: Rates): b
   );
 }
 
+/** How a customer pays: notes into the drawer, or the shop's Sham Cash wallet (ADR-036). */
+export const PAY_METHODS = ['CASH', 'SHAM_CASH'] as const;
+export type PayMethod = (typeof PAY_METHODS)[number];
+
+/** SYP minor units in USD cents at `rate`, rounded half away from zero. */
+export function toDollars(syp: bigint, rate: string): bigint {
+  return divRoundHalfUp(syp * 1_000_000n, rateToMicros(rate));
+}
+
+/** ل.س 100 and ل.س 10 in minor units: what a price rounds to, and the smallest note. */
+const PRICE_STEP = 100_00n;
+const SMALLEST_NOTE = 10_00n;
+
+/**
+ * ADR-036: the pounds still owed on a bill of `due` pounds, or `dollarsDue` dollars, once `usd` cents
+ * were paid; below zero, the pounds to give back. A piece at 20 $ is 20 $ to whoever pays in dollars,
+ * though its pound price was rounded up to 2,900: so what is left is the smaller of the two ways to
+ * count it, and what is over is given back in notes there are.
+ */
+export function poundsOwed(due: bigint, dollarsDue: bigint, usd: bigint, rate: string): bigint {
+  if (usd === 0n) return due;
+  const pounds = (cents: bigint) => toSyp(cents, 'USD', { SYP: rate });
+  if (usd >= dollarsDue) {
+    return -(pounds(usd - dollarsDue) / SMALLEST_NOTE) * SMALLEST_NOTE;
+  }
+  const left = pounds(dollarsDue - usd);
+  const rounded = ((left + PRICE_STEP - 1n) / PRICE_STEP) * PRICE_STEP;
+  const exact = due - pounds(usd);
+  if (exact < 0n) return 0n;
+  return rounded < exact ? rounded : exact;
+}
+
+/**
+ * Dollars to give back for part of a sale paid in dollars: its share to the nearest whole dollar,
+ * never more than is left of what was paid.
+ */
+export function dollarsBack(paid: bigint, back: bigint, part: bigint, whole: bigint): bigint {
+  const share = divRoundHalfUp(paid * part, whole * 100n) * 100n;
+  const left = paid - back;
+  return share < left ? share : left;
+}
+
 /**
  * Spreads an invoice discount over its lines in proportion to their totals, so each line knows
  * what it was really sold for (a refund gives back that, not the list price). The shares sum to

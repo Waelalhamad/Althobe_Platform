@@ -1,7 +1,8 @@
 import { Button } from '@althobe/ui/components';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AmountButton, AmountPad, useAmountKeys } from '../amount-pad';
 import type { PosSale } from '../api';
-import { keyIntoAmount, MOST_DIGITS, notesFor, tendersFor } from '../change';
+import { notesFor, tendersFor } from '../change';
 import { formatMoney } from '../format';
 
 /** The message leaves by itself after this, unless the change is being counted. */
@@ -22,22 +23,26 @@ export function SaleDone({
   /** Characters of a scan that began here: they belong to the next bill. */
   onScan: (text: string) => void;
 }) {
-  // What went in the drawer: a sale on credit may have only some of its total, or none.
+  // The pounds that went in the drawer: a sale on credit, in dollars or by wallet may have only
+  // some of its total in them, or none.
   const paid = sale.payments.reduce(
-    (sum, p) => (p.currency === 'SYP' ? sum + BigInt(p.amount) : sum),
+    (sum, p) => (p.method !== 'SHAM_CASH' && p.currency === 'SYP' ? sum + BigInt(p.amount) : sum),
     0n,
   );
-  const [given, setGiven] = useState<bigint | null>(null);
+  const otherWays = sale.payments.filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP');
+  const [picked, setPicked] = useState<bigint | null>(null);
   const [asking, setAsking] = useState(false);
-  const [typed, setTyped] = useState('');
-  // A scanner's keys come faster than the screen is drawn: they are counted here.
-  const buffer = useRef('');
-  const type = (text: string) => {
-    buffer.current = text;
-    setTyped(text);
-    setGiven(text ? BigInt(text) * 100n : null);
-  };
-  const counting = asking || given !== null;
+  const counting = asking || picked !== null;
+  const { typed, type } = useAmountKeys({
+    asking,
+    onScan,
+    onEscape: onClose,
+    // A stray Enter closes the message, but never takes the change away.
+    onEnter: () => {
+      if (!counting) onClose();
+    },
+  });
+  const given = asking ? (typed ? BigInt(typed) * 100n : null) : picked;
 
   useEffect(() => {
     if (counting) return;
@@ -45,32 +50,6 @@ export function SaleDone({
     return () => clearTimeout(close);
     // Only `counting` starts the wait again: the caller's onClose is new at every render.
   }, [counting]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key.length === 1) {
-        e.preventDefault();
-        if (!asking) {
-          onScan(e.key);
-          return;
-        }
-        const next = keyIntoAmount(buffer.current, e.key);
-        if ('scan' in next) onScan(next.scan);
-        else type(next.typed);
-      } else if (e.key === 'Backspace' && asking) {
-        type(buffer.current.slice(0, -1));
-      } else if (e.key === 'Escape') {
-        onClose();
-      } else if (e.key === 'Enter') {
-        // Not a second press of the button used last; and it never takes the change away.
-        e.preventDefault();
-        if (!counting) onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
 
   const back = given === null ? null : given - paid;
   const notes = back !== null && back > 0n ? notesFor(back) : null;
@@ -89,6 +68,16 @@ export function SaleDone({
             : `${sale.receiptYear}/${sale.receiptNo}`}
         </div>
         <div className="tabular text-5xl font-bold">{formatMoney(sale.total, 'SYP')}</div>
+        {otherWays.map((p) => (
+          <div key={`${p.method}-${p.currency}`} className="tabular text-2xl">
+            {p.method === 'SHAM_CASH' ? 'شام كاش' : 'دفع'}: {formatMoney(p.amount, p.currency)}
+          </div>
+        ))}
+        {sale.change !== '0' && (
+          <div className="tabular rounded-xl bg-white px-6 py-2 text-3xl font-bold text-ok">
+            رجّعله {formatMoney(sale.change, 'SYP')}
+          </div>
+        )}
         {sale.onAccount !== '0' && (
           <div className="text-2xl">
             على حساب {sale.party?.nameAr}: {formatMoney(sale.onAccount, 'SYP')}
@@ -105,74 +94,42 @@ export function SaleDone({
       {paid > 0n && (
         <div className="flex w-full max-w-2xl flex-col gap-3 rounded-2xl bg-white p-4 text-ink">
           <h2 className="text-center text-xl font-bold">
-            {sale.onAccount === '0'
+            {BigInt(sale.total) === paid
               ? 'أعطاك أكتر؟'
               : `دفع ${formatMoney(paid.toString(), 'SYP')} كاش. أعطاك أكتر؟`}
           </h2>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {tendersFor(paid).map((v) => (
-              <button
+              <AmountButton
                 key={v.toString()}
-                type="button"
-                aria-pressed={!asking && given === v}
+                on={!asking && picked === v}
                 onClick={() => {
                   setAsking(false);
-                  buffer.current = '';
-                  setTyped('');
-                  setGiven(v);
+                  type('');
+                  setPicked(v);
                 }}
-                className={`tabular min-h-16 rounded-xl border-2 px-2 text-xl font-bold ${
-                  !asking && given === v
-                    ? 'border-ok bg-ok-soft text-ok'
-                    : 'border-stone bg-white hover:border-brand active:bg-blush'
-                }`}
               >
                 {formatMoney(v.toString(), 'SYP')}
-              </button>
+              </AmountButton>
             ))}
-            <button
-              type="button"
-              aria-pressed={asking}
+            <AmountButton
+              on={asking}
               onClick={() => {
                 setAsking(true);
                 type('');
               }}
-              className={`min-h-16 rounded-xl border-2 px-2 text-lg font-bold ${
-                asking ? 'border-ok bg-ok-soft text-ok' : 'border-stone bg-white hover:border-brand'
-              }`}
             >
               مبلغ تاني
-            </button>
+            </AmountButton>
           </div>
           {/* Beside each other, so the answer is on the screen of a small laptop too. */}
           <div className={asking ? 'grid items-center gap-3 sm:grid-cols-2' : 'contents'}>
             {asking && (
-              <div className="mx-auto w-full max-w-xs">
-                <div
-                  aria-label="أعطاك"
-                  className="tabular mb-2 rounded-xl border-2 border-stone py-2 text-center text-3xl font-bold"
-                >
-                  {typed ? formatMoney((BigInt(typed) * 100n).toString(), 'SYP') : 'كم أعطاك؟'}
-                </div>
-                <div className="grid grid-cols-3 gap-2" dir="ltr">
-                  {['7', '8', '9', '4', '5', '6', '1', '2', '3', '00', '0', '⌫'].map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() =>
-                        type(
-                          k === '⌫'
-                            ? typed.slice(0, -1)
-                            : (typed + k).replace(/^0+/, '').slice(0, MOST_DIGITS),
-                        )
-                      }
-                      className="min-h-14 rounded-xl border border-stone bg-white text-2xl font-bold active:bg-blush"
-                    >
-                      {k}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <AmountPad
+                typed={typed}
+                onType={type}
+                show={given === null ? 'كم أعطاك؟' : formatMoney(given.toString(), 'SYP')}
+              />
             )}
             {back !== null && (
               <div
