@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
-import { errorText, formatMoney, toMinorUnits } from '../format';
+import { errorText, formatMoney } from '../format';
 import { PAGES } from '../help';
 import { can, meQuery } from '../queries';
 import { useWorking } from '../update';
@@ -186,7 +186,6 @@ function Return({
   const [reason, setReason] = useState('');
   const [mode, setMode] = useState<'exchange' | 'refund' | null>(null);
   const [items, setItems] = useState<Item[]>([]);
-  const [given, setGiven] = useState('');
   const [key] = useState(() => crypto.randomUUID());
   useWorking(left.length > 0);
 
@@ -206,8 +205,6 @@ function Return({
   const taken = items.reduce((sum, i) => sum + BigInt(i.lookup.price!) * BigInt(i.quantity), 0n);
   const difference = taken - (back - pointsBack);
   const due = difference > 0n ? ((difference + 99n) / 100n) * 100n : 0n;
-  const typed = given.trim() ? toMinorUnits(given, 'SYP') : due.toString();
-  const short = typed === null || BigInt(typed) < due;
   const ready = Boolean(shift) && lines.length > 0 && reason.trim().length > 0;
   const late = days > EXCHANGE_DAYS && !manager;
 
@@ -237,7 +234,7 @@ function Return({
           lines,
           reason: reason.trim(),
           items: items.map((i) => ({ variantId: i.lookup.variant.id, quantity: i.quantity })),
-          paid: due > 0n ? typed! : '0',
+          paid: due.toString(),
         },
         key,
       ),
@@ -425,28 +422,6 @@ function Return({
                   <div>بتنقص من حسابه أولاً، والباقي كاش متل المكتوب عالورقة.</div>
                 )}
               </div>
-              {due > 0n && (
-                <div className="mb-4 flex flex-wrap items-center gap-3">
-                  <span className="font-semibold">كم أعطاك؟</span>
-                  <div className="w-44">
-                    <Input
-                      dir="ltr"
-                      inputMode="decimal"
-                      value={given}
-                      placeholder="بالضبط"
-                      aria-label="كم أعطاك الزبون"
-                      onChange={(e) => setGiven(e.target.value)}
-                      className={`min-h-12 text-xl ${short ? 'border-bad' : ''}`}
-                    />
-                  </div>
-                  <span className={`tabular font-bold ${short ? 'text-bad' : ''}`}>
-                    {short
-                      ? 'أقل من المطلوب'
-                      : BigInt(typed) > due &&
-                        `الباقي للزبون ${formatMoney((BigInt(typed) - due).toString(), 'SYP')}`}
-                  </span>
-                </div>
-              )}
               {exchange.isError && (
                 <div className="mb-3">
                   <Alert>{errorText(exchange.error)}</Alert>
@@ -455,7 +430,7 @@ function Return({
               <ConfirmButton
                 size="lg"
                 className="min-h-16 w-full text-xl"
-                disabled={!ready || short || exchange.isPending}
+                disabled={!ready || exchange.isPending}
                 onConfirm={() => exchange.mutate()}
               >
                 تأكيد الاستبدال وطباعة الورقة

@@ -7,7 +7,7 @@ import { api, productWithSizes } from './setup';
 const EMAIL = process.env.E2E_EMAIL ?? 'tester@althobe.local';
 const PASSWORD = process.env.E2E_PASSWORD ?? '';
 
-test('scan, pay with a banknote, and the till is ready again', async ({ page }) => {
+test('scan, sell partly on credit, and the till is ready again', async ({ page }) => {
   test.skip(!PASSWORD, 'Set E2E_PASSWORD (and E2E_EMAIL) for an owner login on the TEST database');
   const code = `POS-${Date.now().toString(36).toUpperCase()}`;
   // Headless Chrome has no printer: count the prints instead.
@@ -47,6 +47,8 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
     });
     await api(rq, 'POST', `/scan-sessions/${s.id}/commit`);
   };
+  const customer = `زبون ${piece!.barcode}`;
+  await api(rq, 'POST', '/parties', { kind: 'CUSTOMER', nameAr: customer, currency: 'SYP' });
   await move('OPENING', 3);
   await move('TRANSFER', 3);
   await api(rq, 'POST', '/variants/prices', { variantIds: [piece!.id], retailSyp: '122000' });
@@ -75,19 +77,36 @@ test('scan, pay with a banknote, and the till is ready again', async ({ page }) 
   await expect(page.getByLabel('ليرة سورية (ل.س)')).toHaveValue(/^1,?220$/);
   await page.keyboard.press('Escape');
 
-  // ── Enter on the empty scanner box goes to the payment, in pounds only (ADR-027) ────────────
+  // ── An extra Enter from the scanner pays nothing: the next scan is still a piece (2026-12-27) ─
   await page.getByLabel('الباركود').focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: /^20 \$$/ })).toHaveCount(0);
-  await page.getByRole('button', { name: /^2,500 ل\.س$/ }).click();
-  await page.screenshot({ path: 'e2e/screenshots/pay.png' });
-  // 2,500 ل.س for 2,440: 60 back.
-  await expect(page.getByText('الباقي للزبون')).toBeVisible();
-  await expect(page.getByText('60 ل.س').first()).toBeVisible();
+  await page.keyboard.type(piece!.barcode, { delay: 5 });
   await page.keyboard.press('Enter');
+  await expect(page.getByText('3,660 ل.س').first()).toBeVisible();
+  await expect(page.getByText(/تم البيع/)).toBeHidden();
+  await expect(page.getByText('أعطاني مبلغ تاني')).toHaveCount(0);
+
+  // ── On credit: a barcode in the cash box is refused, the rest goes on the account ───────────
+  await page.getByRole('button', { name: /المزيد/ }).click();
+  await page.getByRole('button', { name: /بيع بالدين/ }).click();
+  const credit = page.getByRole('dialog', { name: 'بيع بالدين' });
+  await credit.getByPlaceholder('اسم الزبون…').fill(customer);
+  await credit.getByRole('button', { name: customer }).click();
+  const cash = credit.getByLabel('دفع هلق كاش (ل.س)');
+  const save = credit.getByRole('button', { name: /سجّل البيعة|اضغط مرة أخرى/ });
+  await cash.fill(piece!.barcode);
+  await page.keyboard.press('Enter');
+  await expect(credit.getByText(/لازم يكون أقل من الفاتورة/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await cash.fill('660');
+  await expect(credit.getByText('3,000 ل.س')).toBeVisible();
+  await page.screenshot({ path: 'e2e/screenshots/credit.png' });
+  await save.click();
+  await save.click();
 
   // ── Done: the message, one print, and the till empty again ──────────────────────────────────
   await expect(page.getByText(/تم البيع — فاتورة/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(`على حساب ${customer}: 3,000 ل.س`)).toBeVisible();
   // The receipt prints 300 ms after the message.
   await expect
     .poll(async () => page.evaluate(() => (window as unknown as { prints: number }).prints))

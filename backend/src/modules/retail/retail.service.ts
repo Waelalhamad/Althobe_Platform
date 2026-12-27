@@ -43,6 +43,7 @@ import {
   NothingToCorrectError,
   NotRefundableError,
   OpeningUnexplainedError,
+  PaymentTooHighError,
   PaymentTooLowError,
   RateNotSetError,
   RefundTooLargeError,
@@ -225,6 +226,8 @@ interface ReturnCredit {
 const EXCHANGE_DAYS = 7;
 /** A drawer further than this from what it should hold is closed only with a reason: 10 $. */
 const EXPLAIN_ABOVE_BASE = 1_000n;
+/** No sale gives back more than this: 1,000 $. A barcode read as money is billions. */
+const MOST_CHANGE_BASE = 100_000n;
 
 const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
@@ -627,6 +630,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       paidSyp += toSyp(amount, currency, rates);
     }
     if (paidSyp < cashDue) throw new PaymentTooLowError(cashDue, paidSyp);
+    if (toBaseAmount(paidSyp - cashDue, 'SYP', requireRate(rates, 'SYP')) > MOST_CHANGE_BASE)
+      throw new PaymentTooHighError(cashDue, paidSyp);
 
     const saleId = uuidv7();
     const movements = await deps.inventory.postRetailMovements(

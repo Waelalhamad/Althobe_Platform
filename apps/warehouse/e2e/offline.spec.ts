@@ -70,16 +70,14 @@ test('sells without internet and sends the sale when it is back', async ({ page,
   const scanner = page.getByLabel('الباركود');
   await expect(scanner).toBeVisible();
 
-  // ── Scan twice, pay 2,500 ل.س: kept, printed with a temporary number ────────────────────────
+  // ── Scan twice, pay: kept, printed with a temporary number ────────────────────────
   for (let i = 0; i < 2; i++) {
     await scanner.focus();
     await page.keyboard.type(piece!.barcode, { delay: 5 });
     await page.keyboard.press('Enter');
   }
   await expect(page.getByText('2,440 ل.س').first()).toBeVisible();
-  await page.keyboard.press('Enter');
-  await page.getByRole('button', { name: /^2,500 ل\.س$/ }).click();
-  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: '✓ دفع المبلغ كامل' }).click();
   await expect(page.getByText(/تم البيع — فاتورة م-\d+/)).toBeVisible();
   await expect
     .poll(async () => page.evaluate(() => (window as unknown as { prints: number }).prints))

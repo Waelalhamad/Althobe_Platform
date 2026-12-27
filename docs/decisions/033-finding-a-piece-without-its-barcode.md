@@ -33,7 +33,7 @@ none with a photo, and up to 21 thobes share one colour and size.
 ### The till
 
 - The bill, what it comes to, and one green button: «دفع المبلغ كامل» records and prints.
-- «أعطاني مبلغ تاني» asks one question and shows the change. Members, the discount, the last receipt and
+- ~~«أعطاني مبلغ تاني» asks one question and shows the change.~~ Removed 2026-12-27, see below. Members, the discount, the last receipt and
   the shift are under «المزيد».
 - The scanner's box says in words whether a scan would be heard.
 - Key names are gone from the buttons: they confused people. The keys still work (F2, F4, Enter, Esc).
@@ -52,3 +52,16 @@ none with a photo, and up to 21 thobes share one colour and size.
 - Colours beside their names are a hint only: they are the app's guess at the shop's own words.
 - A piece the system does not have at the store cannot be found this way; the page says to call the
   manager. The count is what is wrong then.
+
+## Amendment, 2026-12-27: no «كم أعطاك» before a sale
+
+A scanner's extra Enter on the empty box opened «أعطاني مبلغ تاني», the next piece's barcode was typed
+into the amount, and its Enter closed the sale: twice in one evening a receipt said 2,000,000,024,837
+ل.س was paid, without that piece on it.
+
+- The amount screen is gone, on the exchange page too. A cash sale is paid with exactly what is due.
+- Enter on the empty scanner box does nothing. Only the green button and F4 pay.
+- Selling on credit is its own box under «المزيد»: the customer, and optionally some cash, which must be
+  less than the bill, so a barcode is refused.
+- The server refuses a payment that would give back over 1,000 $ (`PAYMENT_TOO_HIGH`), for tills still
+  on an older page.

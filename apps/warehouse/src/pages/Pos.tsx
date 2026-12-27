@@ -1,4 +1,12 @@
-import { Alert, Button, Card, Field, Input, PageTitle } from '@althobe/ui/components';
+import {
+  Alert,
+  Button,
+  Card,
+  ConfirmButton,
+  Field,
+  Input,
+  PageTitle,
+} from '@althobe/ui/components';
 import { sound } from '@althobe/ui/sound';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -240,18 +248,6 @@ interface CartLine {
   quantity: number;
 }
 
-/** Round amounts just above `total` (SYP minor units): what a customer usually hands over. */
-function roundUps(total: bigint): bigint[] {
-  const out = new Set<bigint>();
-  for (const step of [100_00n, 500_00n, 1_000_00n, 5_000_00n]) {
-    const up = ((total + step - 1n) / step) * step;
-    if (up > total) out.add(up);
-  }
-  return [...out].sort((a, b) => (a < b ? -1 : 1)).slice(0, 3);
-}
-
-const NOTHING: Record<DrawerCurrency, bigint> = { SYP: 0n, USD: 0n, TRY: 0n };
-
 /**
  * The most points a member may spend on `total` (SYP minor units): their balance, at least the
  * minimum, and worth less than the bill — the server's rule (ADR-021), so the button never
@@ -293,14 +289,13 @@ function Register({
   const [missing, setMissing] = useState<{ barcode?: string } | null>(null);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [stage, setStage] = useState<'cart' | 'pay'>('cart');
   // «لاقي القطعة» (ADR-033): open at this step; and the piece it just put on the bill.
   const [finding, setFinding] = useState<Trail | null>(null);
   const [found, setFound] = useState<{ variant: Variant; trail: Trail } | null>(null);
   const [readyToScan, setReadyToScan] = useState(true);
   const [more, setMore] = useState(false);
-  const [paid, setPaid] = useState(NOTHING);
-  const [account, setAccount] = useState<{ party: Party; amount: bigint } | null>(null);
+  // «على حساب زبون» (ADR-016): open while the customer is chosen.
+  const [onCredit, setOnCredit] = useState(false);
   const [discountText, setDiscount] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [done, setDone] = useState<PosSale | null>(null);
@@ -377,40 +372,25 @@ function Register({
   const subtotal = cart.reduce((s, l) => s + BigInt(l.lookup.price!) * BigInt(l.quantity), 0n);
   const discount = manager && discountText ? toMinorUnits(discountText, 'SYP') : '0';
   const total = discount === null ? null : subtotal - BigInt(discount);
-  const paidSyp = DRAWER.reduce<bigint | null>((s, c) => {
-    const v = paid[c] === 0n ? 0n : toSypMinor(paid[c], c, rates);
-    return s === null || v === null ? null : s + v;
-  }, 0n);
-  const onAccount = account?.amount ?? 0n;
   const sypOfPoints = (points: number) =>
     toSypMinor(BigInt(points) * BigInt(loyalty?.pointValueCents ?? 0), 'USD', rates);
   const maxSpend = maxSpendable(member, loyalty, total, sypOfPoints);
   const spend = spendOn ? maxSpend : 0;
   const pointsSyp = spend > 0 ? (sypOfPoints(spend) ?? 0n) : 0n;
-  const remaining =
-    total !== null && paidSyp !== null ? total - paidSyp - onAccount - pointsSyp : null;
+  /** What the customer owes for this bill, after a discount and points. */
+  const due = total === null ? null : total - pointsSyp;
   const soldPieces = cart.reduce((s, l) => s + l.quantity, 0);
   const pieces = useStorePieces(store.id);
   const overStock = cart.some(
     (l) => l.lookup.available !== null && l.quantity > l.lookup.available,
   );
   const canPay = cart.length > 0 && total !== null && total > 0n && !overStock;
-  const ready =
-    canPay &&
-    remaining !== null &&
-    remaining <= 0n &&
-    (DRAWER.some((c) => paid[c] > 0n) || onAccount > 0n) &&
-    // Change comes from cash; nothing is given back out of what goes on account.
-    -remaining <= (paidSyp ?? 0n);
-
   // A reload would lose the bill: the «new release» notice waits for the customer to leave.
   useWorking(cart.length > 0 || done !== null);
 
   const reset = () => {
     setCart([]);
-    setStage('cart');
-    setPaid(NOTHING);
-    setAccount(null);
+    setOnCredit(false);
     setDiscount('');
     setMember(null);
     setSpendOn(false);
@@ -423,11 +403,8 @@ function Register({
   };
 
   /** ADR-026: keeps a sale made without internet, and gives the receipt to print now. */
-  const keepOffline = async (
-    input: Parameters<typeof api.sell>[0],
-    money: Record<DrawerCurrency, bigint>,
-  ): Promise<PosSale> => {
-    if (!rates.SYP || total === null || paidSyp === null) {
+  const keepOffline = async (input: Parameters<typeof api.sell>[0]): Promise<PosSale> => {
+    if (!rates.SYP || total === null) {
       throw new ApiError(0, 'RATE_NOT_SET', 'No SYP rate kept');
     }
     const soldAt = new Date().toISOString();
@@ -436,7 +413,6 @@ function Register({
       prices: cart.map((l) => ({ variantId: l.lookup.variant.id, unitPrice: l.lookup.price! })),
       rates: { SYP: rates.SYP, ...(rates.TRY ? { TRY: rates.TRY } : {}) },
     };
-    const paidNow = DRAWER.reduce((s, c) => s + (toSypMinor(money[c], c, rates) ?? 0n), 0n);
     const receipt: PosSale = {
       id: key,
       kind: 'SALE',
@@ -450,7 +426,7 @@ function Register({
       discount: (subtotal - total).toString(),
       total: total.toString(),
       totalBase: '0',
-      change: (paidNow - total).toString(),
+      change: '0',
       sypRate: rates.SYP,
       onAccount: '0',
       party: null,
@@ -477,30 +453,28 @@ function Register({
         refundOfLine: null,
         refunded: 0,
       })),
-      payments: DRAWER.filter((c) => money[c] > 0n).map((c) => ({
-        currency: c,
-        amount: money[c].toString(),
-        rate: rates[c] ?? '1',
-        base: '0',
-      })),
+      payments: input.payments.map((p) => ({ ...p, rate: rates[p.currency] ?? '1', base: '0' })),
     };
     await keepSale({ ref: key, shiftId, input: { ...input, offline }, receipt });
     return receipt;
   };
 
   const sell = useMutation({
-    mutationFn: async (money: Record<DrawerCurrency, bigint>) => {
+    // What is paid is what is due: the till never asks what the customer handed over. A piece scanned
+    // into that box was twice taken for 2,000,000,024,837 ل.س (2026-12-27).
+    mutationFn: async ({
+      cash,
+      owes,
+    }: {
+      cash: bigint;
+      owes?: { party: Party; amount: bigint };
+    }) => {
       const input = {
         shiftId,
         lines: cart.map((l) => ({ variantId: l.lookup.variant.id, quantity: l.quantity })),
         ...(discount && discount !== '0' ? { discount } : {}),
-        payments: DRAWER.filter((c) => money[c] > 0n).map((c) => ({
-          currency: c,
-          amount: money[c].toString(),
-        })),
-        ...(account && account.amount > 0n
-          ? { account: { partyId: account.party.id, amount: account.amount.toString() } }
-          : {}),
+        payments: cash > 0n ? [{ currency: 'SYP' as const, amount: cash.toString() }] : [],
+        ...(owes ? { account: { partyId: owes.party.id, amount: owes.amount.toString() } } : {}),
         ...(member ? { member: { memberId: member.id, spend } } : {}),
         // ADR-026: the sale's own id; sent again after an outage, it stays one receipt.
         clientRef: key,
@@ -515,7 +489,7 @@ function Register({
         if (input.account || input.member) {
           throw new ApiError(0, 'OFFLINE_CASH_ONLY', 'Cash only without internet');
         }
-        return keepOffline(input, money);
+        return keepOffline(input);
       }
     },
     onSuccess: (sale) => {
@@ -532,15 +506,10 @@ function Register({
     onError: () => sound.bad(),
   });
 
-  /** كاش ليرة — كامل: the rest of the total in pounds, and the sale goes through at once. */
-  const payExactSyp = () => {
-    if (!canPay || remaining === null || remaining <= 0n || sell.isPending) return;
-    const money = { ...paid, SYP: paid.SYP + remaining };
-    setPaid(money);
-    sell.mutate(money);
-  };
-  const finish = () => {
-    if (ready && !sell.isPending) sell.mutate(paid);
+  /** The whole bill in cash, in pounds. */
+  const payCash = () => {
+    if (!canPay || due === null || due <= 0n || sell.isPending) return;
+    sell.mutate({ cash: due });
   };
 
   // The receipt prints by itself; the screen underneath is already empty for the next customer.
@@ -557,7 +526,7 @@ function Register({
     };
   }, [done]);
 
-  // Keys for a PC: F2 search, F4 exact pounds, Enter pays or finishes, Esc goes back.
+  // Keys for a PC: F2 search, F4 pays, Esc goes back. Enter never pays: every scan ends with one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (done) {
@@ -575,17 +544,14 @@ function Register({
         setFinding(START);
       } else if (e.key === 'F4') {
         e.preventDefault();
-        payExactSyp();
+        if (!onCredit) payCash();
       } else if (e.key === 'Escape') {
         if (calculating) setCalculating(false);
         else if (missing) setMissing(null);
         else if (choosingMember) setChoosingMember(false);
         else if (finding) setFinding(null);
-        else if (stage === 'pay') setStage('cart');
+        else if (onCredit) setOnCredit(false);
         focusScan();
-      } else if (e.key === 'Enter' && stage === 'pay') {
-        e.preventDefault();
-        finish();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -598,7 +564,6 @@ function Register({
     setCode('');
     if (barcode && isMemberCode(barcode)) memberScan.mutate(barcode);
     else if (barcode) lookup.mutate({ barcode });
-    else if (canPay) setStage('pay');
     focusScan();
   };
 
@@ -620,222 +585,192 @@ function Register({
       <div className="print:hidden">
         <TillBanner manager={manager} />
 
-        {stage === 'cart' ? (
-          <div className="grid gap-5 lg:grid-cols-[1fr_25rem]">
-            <div className="flex flex-col gap-4">
-              {/* The scanner types into this box; it says plainly when it would not. */}
-              <form onSubmit={scan} className="relative">
-                <Input
-                  ref={scanRef}
-                  autoFocus
-                  dir="ltr"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  onFocus={() => setReadyToScan(true)}
-                  onBlur={() => {
-                    setReadyToScan(false);
-                    // Back to the scanner after a tap on empty space.
-                    setTimeout(() => {
-                      if (document.activeElement === document.body) scanRef.current?.focus();
-                    }, 200);
-                  }}
-                  className={`min-h-20 border-4 text-center text-3xl font-bold ${readyToScan ? 'border-ok bg-ok-soft focus:border-ok' : 'border-stone'}`}
-                  aria-label="الباركود"
-                />
-                {code === '' && (
-                  <span
-                    aria-hidden
-                    className={`pointer-events-none absolute inset-0 flex items-center justify-center text-2xl font-bold ${readyToScan ? 'text-ok' : 'text-ink-muted'}`}
-                  >
-                    {readyToScan ? 'جاهز — امسح القطعة' : 'اكبس هون لتمسح'}
-                  </span>
-                )}
-              </form>
-              {scanError && (
-                <div
-                  role="alert"
-                  className="rounded-2xl bg-bad-soft px-4 py-3 text-lg font-bold text-bad"
+        <div className="grid gap-5 lg:grid-cols-[1fr_25rem]">
+          <div className="flex flex-col gap-4">
+            {/* The scanner types into this box; it says plainly when it would not. */}
+            <form onSubmit={scan} className="relative">
+              <Input
+                ref={scanRef}
+                autoFocus
+                dir="ltr"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onFocus={() => setReadyToScan(true)}
+                onBlur={() => {
+                  setReadyToScan(false);
+                  // Back to the scanner after a tap on empty space.
+                  setTimeout(() => {
+                    if (document.activeElement === document.body) scanRef.current?.focus();
+                  }, 200);
+                }}
+                className={`min-h-20 border-4 text-center text-3xl font-bold ${readyToScan ? 'border-ok bg-ok-soft focus:border-ok' : 'border-stone'}`}
+                aria-label="الباركود"
+              />
+              {code === '' && (
+                <span
+                  aria-hidden
+                  className={`pointer-events-none absolute inset-0 flex items-center justify-center text-2xl font-bold ${readyToScan ? 'text-ok' : 'text-ink-muted'}`}
                 >
-                  {scanError}
-                  {unknownCode && (
-                    <Button
-                      variant="secondary"
-                      className="ms-3"
-                      onClick={() => setMissing({ barcode: unknownCode })}
-                    >
-                      خبّر المخزون عنها
-                    </Button>
-                  )}
-                </div>
+                  {readyToScan ? 'جاهز — امسح القطعة' : 'اكبس هون لتمسح'}
+                </span>
               )}
-              <MissingAnswers locationId={store.id} />
-              {found && (
-                <FoundNotice
-                  variant={found.variant}
-                  onWrong={() => {
-                    // One piece off the bill, and back to the last step to choose again.
-                    const line = cart.find((l) => l.lookup.variant.id === found.variant.id);
-                    if (line) setQuantity(found.variant.id, line.quantity - 1);
-                    const answers = Object.entries(found.trail.answers).slice(0, -1);
-                    setFinding({ ...found.trail, answers: Object.fromEntries(answers) });
-                    setFound(null);
-                  }}
-                  onClose={() => {
-                    setFound(null);
-                    focusScan();
-                  }}
-                />
-              )}
-              <div>
-                <h2 className="mb-3 text-xl font-bold">الباركود رايح؟ شو نوع القطعة؟</h2>
-                {pieces === null ? (
-                  <p className="text-ink-muted">جارٍ تحميل بضاعة المحل…</p>
-                ) : (
-                  <KindTiles pieces={pieces} onPick={(kind) => setFinding({ ...START, kind })} />
-                )}
-              </div>
-            </div>
-
-            {/* The bill: what is on it, what it comes to, and one button. */}
-            <Card
-              className={`flex flex-col gap-3 self-start lg:sticky lg:top-4 ${cart.length > 0 ? 'order-first lg:order-none' : ''}`}
-            >
-              {cart.length === 0 ? (
-                <div className="flex min-h-40 flex-col items-center justify-center gap-1 text-center">
-                  <div className="text-xl font-bold">الفاتورة فاضية</div>
-                  <div className="text-ink-muted">امسح أول قطعة</div>
-                </div>
-              ) : (
-                <div className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto">
-                  {cart.map((l) => (
-                    <CartRow
-                      key={l.lookup.variant.id}
-                      line={l}
-                      fresh={l.lookup.variant.id === lastAdded}
-                      onQuantity={(q) => setQuantity(l.lookup.variant.id, q)}
-                    />
-                  ))}
-                </div>
-              )}
-              {member && (
-                <MemberBox
-                  member={member}
-                  maxSpend={maxSpend}
-                  spendOn={spendOn}
-                  pointsSyp={pointsSyp}
-                  minRedeem={loyalty?.enabled ? loyalty.minRedeem : null}
-                  onToggleSpend={() => setSpendOn((s) => !s)}
-                  onChoose={() => setChoosingMember(true)}
-                  onClear={() => {
-                    setMember(null);
-                    setSpendOn(false);
-                    focusScan();
-                  }}
-                />
-              )}
-              <div className="border-t border-stone pt-3 text-center">
-                <div className="tabular text-ink-muted">
-                  المطلوب{cart.length > 0 && ` · ${soldPieces} قطعة`}
-                </div>
-                <div className="tabular text-5xl font-bold">
-                  {total === null
-                    ? '—'
-                    : formatMoney((total - pointsSyp - onAccount).toString(), 'SYP')}
-                </div>
-                {discount !== null && discount !== '0' && (
-                  <div className="tabular text-sm text-ink-muted">
-                    بعد خصم {formatMoney(discount, 'SYP')}
-                  </div>
-                )}
-              </div>
-              {overStock && (
-                <p className="font-bold text-bad">في قطعة أكتر من الموجود بالمتجر — عدّل العدد</p>
-              )}
-              {sell.isError && <Alert>{errorText(sell.error)}</Alert>}
-              <button
-                type="button"
-                disabled={!canPay || sell.isPending}
-                onClick={payExactSyp}
-                className="min-h-20 rounded-2xl bg-ok px-4 text-2xl font-bold text-white disabled:bg-mauve disabled:opacity-60"
+            </form>
+            {scanError && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-bad-soft px-4 py-3 text-lg font-bold text-bad"
               >
-                {sell.isPending ? 'لحظة…' : '✓ دفع المبلغ كامل'}
-              </button>
-              <Button
-                size="lg"
-                variant="secondary"
-                className="min-h-14 text-lg"
-                disabled={!canPay}
-                onClick={() => setStage('pay')}
-              >
-                أعطاني مبلغ تاني
-              </Button>
-              <div className="grid grid-cols-3 gap-2">
-                <Link to="/pos/return" className="contents">
-                  <SmallAction>↩ إرجاع أو استبدال</SmallAction>
-                </Link>
-                <SmallAction onClick={() => setCalculating(true)}>🧮 حاسبة</SmallAction>
-                <SmallAction pressed={more} onClick={() => setMore((m) => !m)}>
-                  ⋯ المزيد
-                </SmallAction>
-              </div>
-              {more && (
-                <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
-                  {!member && (
-                    <Button variant="secondary" onClick={() => setChoosingMember(true)}>
-                      👤 عضو — امسح الكرت أو دوّر عليه
-                    </Button>
-                  )}
-                  <Button variant="secondary" onClick={() => setMissing({})}>
-                    ❓ قطعة مش موجودة بالسيستم
+                {scanError}
+                {unknownCode && (
+                  <Button
+                    variant="secondary"
+                    className="ms-3"
+                    onClick={() => setMissing({ barcode: unknownCode })}
+                  >
+                    خبّر المخزون عنها
                   </Button>
-                  {manager && <DiscountField value={discountText} onChange={setDiscount} />}
-                  {lastSaleId && (
-                    <Link
-                      to="/pos/receipts/$saleId"
-                      params={{ saleId: lastSaleId }}
-                      search={{ print: false }}
-                      className="font-medium text-brand"
-                    >
-                      آخر فاتورة
-                    </Link>
-                  )}
+                )}
+              </div>
+            )}
+            <MissingAnswers locationId={store.id} />
+            {found && (
+              <FoundNotice
+                variant={found.variant}
+                onWrong={() => {
+                  // One piece off the bill, and back to the last step to choose again.
+                  const line = cart.find((l) => l.lookup.variant.id === found.variant.id);
+                  if (line) setQuantity(found.variant.id, line.quantity - 1);
+                  const answers = Object.entries(found.trail.answers).slice(0, -1);
+                  setFinding({ ...found.trail, answers: Object.fromEntries(answers) });
+                  setFound(null);
+                }}
+                onClose={() => {
+                  setFound(null);
+                  focusScan();
+                }}
+              />
+            )}
+            <div>
+              <h2 className="mb-3 text-xl font-bold">الباركود رايح؟ شو نوع القطعة؟</h2>
+              {pieces === null ? (
+                <p className="text-ink-muted">جارٍ تحميل بضاعة المحل…</p>
+              ) : (
+                <KindTiles pieces={pieces} onPick={(kind) => setFinding({ ...START, kind })} />
+              )}
+            </div>
+          </div>
+
+          {/* The bill: what is on it, what it comes to, and one button. */}
+          <Card
+            className={`flex flex-col gap-3 self-start lg:sticky lg:top-4 ${cart.length > 0 ? 'order-first lg:order-none' : ''}`}
+          >
+            {cart.length === 0 ? (
+              <div className="flex min-h-40 flex-col items-center justify-center gap-1 text-center">
+                <div className="text-xl font-bold">الفاتورة فاضية</div>
+                <div className="text-ink-muted">امسح أول قطعة</div>
+              </div>
+            ) : (
+              <div className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto">
+                {cart.map((l) => (
+                  <CartRow
+                    key={l.lookup.variant.id}
+                    line={l}
+                    fresh={l.lookup.variant.id === lastAdded}
+                    onQuantity={(q) => setQuantity(l.lookup.variant.id, q)}
+                  />
+                ))}
+              </div>
+            )}
+            {member && (
+              <MemberBox
+                member={member}
+                maxSpend={maxSpend}
+                spendOn={spendOn}
+                pointsSyp={pointsSyp}
+                minRedeem={loyalty?.enabled ? loyalty.minRedeem : null}
+                onToggleSpend={() => setSpendOn((s) => !s)}
+                onChoose={() => setChoosingMember(true)}
+                onClear={() => {
+                  setMember(null);
+                  setSpendOn(false);
+                  focusScan();
+                }}
+              />
+            )}
+            <div className="border-t border-stone pt-3 text-center">
+              <div className="tabular text-ink-muted">
+                المطلوب{cart.length > 0 && ` · ${soldPieces} قطعة`}
+              </div>
+              <div className="tabular text-5xl font-bold">
+                {total === null ? '—' : formatMoney(due!.toString(), 'SYP')}
+              </div>
+              {discount !== null && discount !== '0' && (
+                <div className="tabular text-sm text-ink-muted">
+                  بعد خصم {formatMoney(discount, 'SYP')}
+                </div>
+              )}
+            </div>
+            {overStock && (
+              <p className="font-bold text-bad">في قطعة أكتر من الموجود بالمتجر — عدّل العدد</p>
+            )}
+            {sell.isError && <Alert>{errorText(sell.error)}</Alert>}
+            <button
+              type="button"
+              disabled={!canPay || sell.isPending}
+              onClick={payCash}
+              className="min-h-20 rounded-2xl bg-ok px-4 text-2xl font-bold text-white disabled:bg-mauve disabled:opacity-60"
+            >
+              {sell.isPending ? 'لحظة…' : '✓ دفع المبلغ كامل'}
+            </button>
+            <div className="grid grid-cols-3 gap-2">
+              <Link to="/pos/return" className="contents">
+                <SmallAction>↩ إرجاع أو استبدال</SmallAction>
+              </Link>
+              <SmallAction onClick={() => setCalculating(true)}>🧮 حاسبة</SmallAction>
+              <SmallAction pressed={more} onClick={() => setMore((m) => !m)}>
+                ⋯ المزيد
+              </SmallAction>
+            </div>
+            {more && (
+              <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
+                {!member && (
+                  <Button variant="secondary" onClick={() => setChoosingMember(true)}>
+                    👤 عضو — امسح الكرت أو دوّر عليه
+                  </Button>
+                )}
+                <Button variant="secondary" disabled={!canPay} onClick={() => setOnCredit(true)}>
+                  📒 بيع بالدين — على حساب زبون
+                </Button>
+                <Button variant="secondary" onClick={() => setMissing({})}>
+                  ❓ قطعة مش موجودة بالسيستم
+                </Button>
+                {manager && <DiscountField value={discountText} onChange={setDiscount} />}
+                {lastSaleId && (
                   <Link
-                    to="/pos/shifts/$shiftId"
-                    params={{ shiftId }}
+                    to="/pos/receipts/$saleId"
+                    params={{ saleId: lastSaleId }}
+                    search={{ print: false }}
                     className="font-medium text-brand"
                   >
-                    فواتير الوردية · إغلاق الوردية ({openedBy})
+                    آخر فاتورة
                   </Link>
-                  {cart.length > 0 && (
-                    <Button variant="ghost" className="text-bad" onClick={reset}>
-                      إلغاء الفاتورة
-                    </Button>
-                  )}
-                </div>
-              )}
-            </Card>
-          </div>
-        ) : (
-          <PayStage
-            due={(total ?? 0n) - pointsSyp - onAccount}
-            given={paid.SYP}
-            setGiven={(syp) => setPaid({ ...NOTHING, SYP: syp })}
-            shopRate={shopRate}
-            account={account}
-            setAccount={setAccount}
-            points={spend > 0 ? { points: spend, syp: pointsSyp } : null}
-            ready={ready}
-            busy={sell.isPending}
-            error={sell.isError ? errorText(sell.error) : null}
-            onBack={() => {
-              setStage('cart');
-              setPaid(NOTHING);
-              setAccount(null);
-              focusScan();
-            }}
-            onDone={finish}
-          />
-        )}
+                )}
+                <Link
+                  to="/pos/shifts/$shiftId"
+                  params={{ shiftId }}
+                  className="font-medium text-brand"
+                >
+                  فواتير الوردية · إغلاق الوردية ({openedBy})
+                </Link>
+                {cart.length > 0 && (
+                  <Button variant="ghost" className="text-bad" onClick={reset}>
+                    إلغاء الفاتورة
+                  </Button>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
       </div>
 
       {calculating && (
@@ -883,6 +818,19 @@ function Register({
         />
       )}
 
+      {onCredit && due !== null && (
+        <CreditSale
+          due={due}
+          busy={sell.isPending}
+          error={sell.isError ? errorText(sell.error) : null}
+          onSell={(party, cash) => sell.mutate({ cash, owes: { party, amount: due - cash } })}
+          onClose={() => {
+            setOnCredit(false);
+            focusScan();
+          }}
+        />
+      )}
+
       {missing && (
         <MissingPieceDialog
           locationId={store.id}
@@ -914,11 +862,7 @@ function Register({
               ? `${done.offlineNo} (بلا نت، بتنبعت لحالها)`
               : `${done.receiptYear}/${done.receiptNo}`}
           </div>
-          <div className="tabular text-5xl font-bold">
-            {done.change !== '0'
-              ? `الباقي للزبون: ${formatMoney(done.change, 'SYP')}`
-              : 'ما في باقي'}
-          </div>
+          <div className="tabular text-5xl font-bold">{formatMoney(done.total, 'SYP')}</div>
           {done.onAccount !== '0' && (
             <div className="text-2xl">
               على حساب {done.party?.nameAr}: {formatMoney(done.onAccount, 'SYP')}
@@ -1231,192 +1175,80 @@ function DiscountField({ value, onChange }: { value: string; onChange: (v: strin
 }
 
 /**
- * أعطاني مبلغ تاني: one question, what the customer handed over, and what to give back, large. Pounds
- * only (ADR-027); the rest can go on a known customer's account.
+ * بيع بالدين (ADR-016): the whole bill on a known customer's account, or what is left after some cash.
+ * The cash is always less than the bill, so a barcode scanned into it is refused, never paid.
  */
-function PayStage({
+function CreditSale({
   due,
-  given,
-  setGiven,
-  shopRate,
-  account,
-  setAccount,
-  points,
-  ready,
   busy,
   error,
-  onBack,
-  onDone,
+  onSell,
+  onClose,
 }: {
-  /** What cash has to cover: the total without points and what goes on account. */
   due: bigint;
-  given: bigint;
-  setGiven: (syp: bigint) => void;
-  shopRate: string | null;
-  account: { party: Party; amount: bigint } | null;
-  setAccount: (a: { party: Party; amount: bigint } | null) => void;
-  /** Points the member spends on this bill, and their worth in SYP. */
-  points: { points: number; syp: bigint } | null;
-  ready: boolean;
   busy: boolean;
   error: string | null;
-  onBack: () => void;
-  onDone: () => void;
+  onSell: (party: Party, cash: bigint) => void;
+  onClose: () => void;
 }) {
+  const [party, setParty] = useState<Party | null>(null);
   const [typed, setTyped] = useState('');
-  const [choosing, setChoosing] = useState(false);
-  const type = (text: string) => {
-    setTyped(text);
-    const minor = text ? toMinorUnits(text, 'SYP') : '0';
-    setGiven(minor === null ? 0n : BigInt(minor));
-  };
-  const back = given - due;
-
+  const minor = typed.trim() ? toMinorUnits(typed, 'SYP') : '0';
+  const cash = minor !== null && BigInt(minor) < due ? BigInt(minor) : null;
   return (
-    <div className="mx-auto max-w-3xl">
-      <div className="mb-4 flex flex-wrap items-center gap-4">
-        <Button variant="secondary" size="lg" onClick={onBack}>
-          → رجوع للفاتورة
-        </Button>
-        <div className="tabular text-2xl">
-          المطلوب <b>{formatMoney(due.toString(), 'SYP')}</b>
-          {shopRate && (
-            <span className="ms-2 text-base text-ink-muted">
-              (≈ {formatMoney(toUsdCents(due.toString(), 'SYP', shopRate), 'USD')})
-            </span>
-          )}
-        </div>
-      </div>
-
-      <Card className="flex flex-col gap-4">
-        {points && (
-          <p className="tabular">
-            بالنقاط ({points.points} نقطة): <b>{formatMoney(points.syp.toString(), 'SYP')}</b>
-          </p>
-        )}
-        {account && (
-          <p className="tabular flex items-center gap-2">
-            على حساب {account.party.nameAr}: <b>{formatMoney(account.amount.toString(), 'SYP')}</b>
-            <button
-              type="button"
-              className="min-h-10 rounded-lg px-3 text-bad"
-              aria-label="امسح على الحساب"
-              onClick={() => setAccount(null)}
-            >
-              ✕
-            </button>
-          </p>
-        )}
-        {due > 0n && (
+    <div
+      role="dialog"
+      aria-label="بيع بالدين"
+      className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-ink/40 p-4 print:hidden"
+    >
+      <Card className="mt-12 flex w-full max-w-lg flex-col gap-4">
+        <h2 className="text-2xl font-bold">بيع بالدين — على حساب زبون</h2>
+        {party === null ? (
+          <CustomerPicker onPick={setParty} onClose={onClose} />
+        ) : (
           <>
-            <h2 className="text-2xl font-bold">كم أعطاك الزبون؟</h2>
-            <div className="grid grid-cols-3 gap-3">
-              {roundUps(due).map((v) => (
-                <QuickButton
-                  key={v.toString()}
-                  onClick={() => type(fromMinorUnits(v.toString(), 'SYP'))}
-                >
-                  {formatMoney(v.toString(), 'SYP')}
-                </QuickButton>
-              ))}
+            <div className="flex items-center gap-2 text-lg">
+              <b>{party.nameAr}</b>
+              <Button variant="ghost" onClick={() => setParty(null)}>
+                غيّر الزبون
+              </Button>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-3">
-                <Input
-                  autoFocus
-                  dir="ltr"
-                  inputMode="decimal"
-                  value={typed}
-                  onChange={(e) => type(e.target.value)}
-                  placeholder="أو اكتب المبلغ"
-                  aria-label="المبلغ يلي أعطاه الزبون"
-                  className="min-h-16 text-center text-3xl font-bold"
-                />
-                <div
-                  className={`flex flex-1 flex-col items-center justify-center rounded-2xl p-4 text-center ${
-                    given === 0n
-                      ? 'bg-surface text-ink-muted'
-                      : back < 0n
-                        ? 'bg-bad-soft text-bad'
-                        : 'bg-ok-soft text-ok'
-                  }`}
-                >
-                  <div className="text-lg">{back < 0n ? 'لسا ناقص' : 'الباقي للزبون'}</div>
-                  <div className="tabular text-5xl font-bold">
-                    {formatMoney((back < 0n ? -back : back).toString(), 'SYP')}
-                  </div>
-                </div>
-              </div>
-              <Keypad
-                onKey={(k) =>
-                  type(
-                    k === '⌫'
-                      ? typed.slice(0, -1)
-                      : k === '.' && typed.includes('.')
-                        ? typed
-                        : (typed + k).slice(0, 12),
-                  )
-                }
+            <Field label="دفع هلق كاش (ل.س)" hint="إذا ما دفع شي، خليها فاضية">
+              <Input
+                dir="ltr"
+                inputMode="decimal"
+                value={typed}
+                placeholder="0"
+                onChange={(e) => setTyped(e.target.value)}
+                className={`min-h-14 text-2xl ${cash === null ? 'border-bad' : ''}`}
               />
+            </Field>
+            {cash === null ? (
+              <p className="font-bold text-bad">
+                لازم يكون أقل من الفاتورة ({formatMoney(due.toString(), 'SYP')}). إذا دفعها كلها،
+                ارجع واكبس «دفع المبلغ كامل».
+              </p>
+            ) : (
+              <p className="tabular text-xl">
+                بينكتب على حسابه: <b>{formatMoney((due - cash).toString(), 'SYP')}</b>
+              </p>
+            )}
+            {error && <Alert>{error}</Alert>}
+            <div className="flex gap-2">
+              <ConfirmButton
+                size="lg"
+                disabled={cash === null || busy}
+                onConfirm={() => onSell(party, cash!)}
+              >
+                {busy ? 'لحظة…' : 'سجّل البيعة واطبع'}
+              </ConfirmButton>
+              <Button size="lg" variant="secondary" onClick={onClose}>
+                رجوع
+              </Button>
             </div>
           </>
         )}
-        {error && <Alert>{error}</Alert>}
-        <button
-          type="button"
-          disabled={!ready || busy}
-          onClick={onDone}
-          className="min-h-20 rounded-2xl bg-ok px-4 text-2xl font-bold text-white disabled:bg-mauve disabled:opacity-60"
-        >
-          {busy ? 'لحظة…' : '✓ تم — اطبع الفاتورة'}
-        </button>
-        {!account &&
-          (choosing ? (
-            <CustomerPicker
-              onPick={(party) => {
-                const cash = given < due ? given : due;
-                setAccount({ party, amount: due - cash });
-                setChoosing(false);
-              }}
-              onClose={() => setChoosing(false)}
-            />
-          ) : (
-            <Button variant="ghost" disabled={given >= due} onClick={() => setChoosing(true)}>
-              الباقي على حساب زبون…
-            </Button>
-          ))}
       </Card>
-    </div>
-  );
-}
-
-function QuickButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="tabular min-h-16 rounded-xl border-2 border-stone bg-white px-2 text-xl font-bold hover:border-brand active:bg-blush"
-    >
-      {children}
-    </button>
-  );
-}
-
-/** A finger-sized number pad for the tablet; the keyboard works as well. */
-function Keypad({ onKey }: { onKey: (k: string) => void }) {
-  const keys = ['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'];
-  return (
-    <div className="grid grid-cols-3 gap-2" dir="ltr">
-      {keys.map((k) => (
-        <button
-          key={k}
-          type="button"
-          onClick={() => onKey(k)}
-          className="min-h-14 rounded-xl border border-stone bg-white text-2xl font-bold active:bg-blush"
-        >
-          {k}
-        </button>
-      ))}
     </div>
   );
 }

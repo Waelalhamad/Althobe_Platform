@@ -71,7 +71,8 @@ in what the drawer should hold.
 
 **A simpler till, and pieces found without a barcode (2026-12-26, ADR-033):** tap the kind, the
 colour, the size and what the front looks like; it works without internet, puts the piece on the bill
-and prints it a new label. The till shows the bill and one green button; the rest is under «المزيد».
+and prints it a new label. The till shows the bill and one green button; the rest is under «المزيد». The «كم أعطاك»
+screen was removed on 2026-12-27: barcodes were scanned into it.
 «الإعدادات ← صور المنتجات» sends a whole folder of photos to their products by code.
 
 **A new release says so (2026-12-26):** a page left open notices within minutes that a newer build is

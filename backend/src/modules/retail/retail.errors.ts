@@ -32,6 +32,13 @@ export class PaymentTooLowError extends DomainError {
   }
 }
 
+/** Far more than any customer hands over: a barcode scanned into the amount (2026-12-27). */
+export class PaymentTooHighError extends DomainError {
+  constructor(total: bigint, paid: bigint) {
+    super('PAYMENT_TOO_HIGH', 'What was paid is far more than the total', { total, paid });
+  }
+}
+
 export class RefundTooLargeError extends DomainError {
   constructor(lineNo: number, remaining: number) {
     super('REFUND_EXCEEDS_SALE', 'More pieces than are left to refund on this line', {

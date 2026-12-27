@@ -77,8 +77,6 @@ test('exchange at the till, recode a piece, and close the drawer with a count', 
   await page.getByLabel('باركود القطعة الجديدة').fill(vest!.barcode);
   await page.keyboard.press('Enter');
   await expect(page.getByText('الزبون بيدفع 500 ل.س')).toBeVisible();
-  await page.getByLabel('كم أعطاك الزبون').fill('1000');
-  await expect(page.getByText('الباقي للزبون 500 ل.س')).toBeVisible();
   await page.screenshot({ path: 'e2e/screenshots/exchange.png', fullPage: true });
   const confirm = page.getByRole('button', { name: /تأكيد الاستبدال|اضغط مرة أخرى/ });
   await confirm.click();

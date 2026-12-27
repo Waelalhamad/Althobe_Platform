@@ -89,6 +89,13 @@ describe('selling (ADR-014)', () => {
     await expect(
       pos.sell(sale(shift.id, { payments: [{ currency: 'SYP', amount: 100n }] }), write(cashier())),
     ).rejects.toMatchObject({ code: 'PAYMENT_TOO_LOW' });
+    // A barcode scanned into the amount, as on 2026-12-27.
+    await expect(
+      pos.sell(
+        sale(shift.id, { payments: [{ currency: 'SYP', amount: 200_000_002_483_700n }] }),
+        write(cashier()),
+      ),
+    ).rejects.toMatchObject({ code: 'PAYMENT_TOO_HIGH' });
     await expect(
       pos.sell(sale(shift.id, { discount: 1_000n }), write(cashier())),
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });

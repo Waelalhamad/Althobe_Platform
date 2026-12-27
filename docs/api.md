@@ -158,7 +158,7 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 | `POST` | `/retail/sales/:id/exchange` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, items: [{ variantId, quantity }], paid? }` (SYP for the difference) → the new sale, its other half in `exchange` (ADR-032); Idempotency-Key | `retail.sell`; over 7 days (`EXCHANGE_PERIOD_OVER`): `retail.manage` |
 
 Errors: `SHIFT_ALREADY_OPEN`, `SHIFT_NOT_OPEN` (409), `LOCATION_NOT_A_STORE`, `NO_RETAIL_PRICE`,
-`PAYMENT_TOO_LOW`, `REFUND_EXCEEDS_SALE`, `NOT_REFUNDABLE`, `RATE_NOT_SET` (422).
+`PAYMENT_TOO_LOW`, `PAYMENT_TOO_HIGH` (over 1,000 $ of change), `REFUND_EXCEEDS_SALE`, `NOT_REFUNDABLE`, `RATE_NOT_SET` (422).
 
 ADR-026: `POST /retail/sales` also takes `clientRef` (the till's id for the sale: sent again, the
 same receipt) and `offline: { soldAt, prices: [{ variantId, unitPrice }], rates: { SYP, TRY? } }` for a
