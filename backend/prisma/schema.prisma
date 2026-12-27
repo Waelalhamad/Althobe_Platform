@@ -1048,16 +1048,18 @@ model PosSale {
 }
 
 model PosSaleLine {
-  saleId       String @map("sale_id") @db.Uuid
-  lineNo       Int    @map("line_no") @db.SmallInt
-  variantId    String @map("variant_id") @db.Uuid
+  saleId       String  @map("sale_id") @db.Uuid
+  lineNo       Int     @map("line_no") @db.SmallInt
+  variantId    String  @map("variant_id") @db.Uuid
   quantity     Int
-  unitPrice    BigInt @map("unit_price")
+  unitPrice    BigInt  @map("unit_price")
+  // Its price that day, when it was sold for more (ADR-037).
+  listPrice    BigInt? @map("list_price")
   // After its share of the discount.
-  netTotal     BigInt @map("net_total")
-  refundOfLine Int?   @map("refund_of_line") @db.SmallInt
+  netTotal     BigInt  @map("net_total")
+  refundOfLine Int?    @map("refund_of_line") @db.SmallInt
   // One piece's cost, USD cents, as the stock ledger valued it.
-  unitCostBase BigInt @map("unit_cost_base")
+  unitCostBase BigInt  @map("unit_cost_base")
 
   sale    PosSale        @relation(fields: [saleId], references: [id])
   variant ProductVariant @relation(fields: [variantId], references: [id])

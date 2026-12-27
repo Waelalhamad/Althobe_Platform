@@ -465,6 +465,8 @@ export interface PosSaleLine {
   };
   quantity: number;
   unitPrice: string;
+  /** Its price that day, when it was sold for more (ADR-037). */
+  listPrice: string | null;
   netTotal: string;
   refundOfLine: number | null;
   refunded: number;
@@ -1859,7 +1861,12 @@ export const api = {
   sell: async (
     input: {
       shiftId: string;
-      lines: { variantId: string; quantity: number }[];
+      /** `price`: each piece sold for more than its price (ADR-037). */
+      lines: {
+        variantId: string;
+        quantity: number;
+        price?: { currency: 'SYP' | 'USD'; amount: string };
+      }[];
       discount?: string;
       payments: Payment[];
       account?: { partyId: string; amount: string };

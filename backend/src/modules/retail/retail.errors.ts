@@ -136,3 +136,17 @@ export class WalletOffError extends DomainError {
     super('WALLET_OFF', 'Sham Cash is not switched on');
   }
 }
+
+/** ADR-037: a price of its own is for selling for more; less is a discount, a manager's. */
+export class PriceBelowListError extends DomainError {
+  constructor(variantId: string, listPrice: bigint) {
+    super('PRICE_BELOW_LIST', 'Less than its price is a discount', { variantId, listPrice });
+  }
+}
+
+/** ADR-037: more than ten times its price is a typing mistake. */
+export class PriceTooHighError extends DomainError {
+  constructor(variantId: string, listPrice: bigint) {
+    super('PRICE_TOO_HIGH', 'Far more than its price', { variantId, listPrice });
+  }
+}

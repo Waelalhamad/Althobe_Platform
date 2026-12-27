@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dollarsDue, dollarTenders, poundsOwed } from '../src/dollars';
+import { dollarsDue, dollarTenders, poundsOwed, shopPounds } from '../src/dollars';
 import { api, productWithSizes } from './setup';
 
 // ADR-036: a bill paid in dollars at its dollar price, and one sent to the shop's Sham Cash wallet,
@@ -27,6 +27,9 @@ test('the till counts dollars as the server does', () => {
     [0, 7_300, 4_400, 200, -7_200].map(lira),
   );
   expect(poundsOwed(lira(7_300), usd(49.3), usd(50), '144')).toBe(-lira(100));
+  expect([20, 25, 200 / 1.44].map((n) => shopPounds(usd(n), '144'))).toEqual(
+    [2_900, 3_600, 20_100].map(lira),
+  );
   expect(dollarTenders(usd(47))).toEqual([usd(50), usd(100)]);
   expect(dollarTenders(usd(20))).toEqual([usd(30), usd(50), usd(100)]);
 });
@@ -162,6 +165,33 @@ test('pay in dollars, then by Sham Cash, and give each back its own way', async 
   const sent = await last();
   expect(sent.payments).toMatchObject([{ method: 'SHAM_CASH', currency: 'SYP', amount: '290000' }]);
   await nextCustomer();
+
+  // ── Sold for more than its price: for this bill only, and never for less (ADR-037) ───────────
+  await scan();
+  await page.getByRole('button', { name: /المزيد/ }).click();
+  await page.getByRole('button', { name: /بيع بسعر أعلى/ }).click();
+  const raise = page.getByRole('dialog', { name: 'بيع بسعر أعلى' });
+  const put = raise.getByRole('button', { name: '✓ حط هالسعر' });
+  await page.keyboard.type('2000');
+  await expect(raise.getByText(/أقل من سعرها/)).toBeVisible();
+  await expect(put).toBeDisabled();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+  await page.keyboard.type('3500');
+  await expect(raise.getByText('زيادة 600 ل.س')).toBeVisible();
+  await page.screenshot({ path: 'e2e/screenshots/raise-price.png' });
+  await put.click();
+  await expect(page.getByText('⬆ سعرها 2,900 ل.س')).toBeVisible();
+  await page.screenshot({ path: 'e2e/screenshots/raised.png' });
+  await page.getByRole('button', { name: '✓ دفع المبلغ كامل' }).click();
+  await expect(doneBox.getByText('3,500 ل.س').first()).toBeVisible();
+  expect(await last()).toMatchObject({
+    total: '350000',
+    lines: [{ unitPrice: '350000', listPrice: '290000' }],
+  });
+  await nextCustomer();
+  await scan();
+  await expect(page.getByText('2,900 ل.س').first()).toBeVisible(); // the price did not move
+  await page.getByRole('button', { name: 'احذف' }).click();
 
   // ── Each goes back its own way ──────────────────────────────────────────────────────────────
   const refund = async (saleId: string, pick: () => Promise<void>, shows: string) => {

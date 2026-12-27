@@ -51,6 +51,8 @@ import {
   OpeningUnexplainedError,
   PaymentTooHighError,
   PaymentTooLowError,
+  PriceBelowListError,
+  PriceTooHighError,
   RateNotSetError,
   RefundTooLargeError,
   ShiftAlreadyOpenError,
@@ -140,6 +142,8 @@ export interface SaleLineView {
   };
   quantity: number;
   unitPrice: bigint;
+  /** Its price that day, when it was sold for more (ADR-037). Never on the customer's receipt. */
+  listPrice: bigint | null;
   netTotal: bigint;
   refundOfLine: number | null;
   /** On a sale: how many of these pieces were refunded since. */
@@ -250,6 +254,8 @@ const EXCHANGE_DAYS = 7;
 const EXPLAIN_ABOVE_BASE = 1_000n;
 /** No sale gives back more than this: 1,000 $. A barcode read as money is billions. */
 const MOST_CHANGE_BASE = 100_000n;
+/** A piece is never sold for more than this many times its price (ADR-037). */
+const MOST_TIMES = 10n;
 
 const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
@@ -556,6 +562,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             variant: pieceOf(l.variantId),
             quantity: l.quantity,
             unitPrice: l.unitPrice,
+            listPrice: l.listPrice,
             netTotal: l.netTotal,
             refundOfLine: l.refundOfLine,
             refunded: refunded.get(l.lineNo) ?? 0,
@@ -637,7 +644,29 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const unpriced = ids.filter((vid) => !priceOf(vid));
     if (unpriced.length) throw new NoRetailPriceError(unpriced);
 
-    const prices = ids.map((vid) => priceOf(vid)!);
+    // ADR-037: sold for more than its price. In dollars, its pounds follow like any dollar price.
+    const raised = new Map(data.lines.flatMap((l) => (l.price ? [[l.variantId, l.price]] : [])));
+    const listPrices = new Map<string, bigint>();
+    const prices = ids.map((vid) => {
+      const list = priceOf(vid)!;
+      const own = offline ? undefined : raised.get(vid);
+      if (!own) return list;
+      const known = byId.get(vid)!.prices;
+      const listDollars = dollarPrice(known);
+      const price =
+        own.currency === 'SYP'
+          ? own.amount
+          : shopSypPrice(
+              { ...known, retailSyp: null, retailUsd: { amount: own.amount, currency: 'USD' } },
+              shop.rate,
+            );
+      if (price === null) throw new RateNotSetError('SYP');
+      if (price < list || (own.currency === 'USD' && listDollars && own.amount < listDollars))
+        throw new PriceBelowListError(vid, list);
+      if (price > list * MOST_TIMES) throw new PriceTooHighError(vid, list);
+      if (price > list) listPrices.set(vid, list);
+      return price;
+    });
     const lineTotals = ids.map((vid, i) => prices[i]! * BigInt(quantities.get(vid)!));
     const subtotal = lineTotals.reduce((s, t) => s + t, 0n);
     if (discount >= subtotal) {
@@ -703,7 +732,14 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const shopRate = (offline ? null : shop.rate) ?? sypRate;
     const dollarsDue = ids.reduce(
       (sum, vid, i) => {
-        const usd = offline ? null : dollarPrice(byId.get(vid)!.prices);
+        const own = raised.get(vid);
+        const usd = offline
+          ? null
+          : own
+            ? own.currency === 'USD'
+              ? own.amount
+              : null
+            : dollarPrice(byId.get(vid)!.prices);
         return (
           sum + (usd ? usd * BigInt(quantities.get(vid)!) : toDollars(lineTotals[i]!, shopRate))
         );
@@ -779,6 +815,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             variantId: vid,
             quantity: quantities.get(vid)!,
             unitPrice: prices[i]!,
+            listPrice: listPrices.get(vid) ?? null,
             netTotal: nets[i]!,
             unitCostBase: costOf.get(vid) ?? 0n,
           })),

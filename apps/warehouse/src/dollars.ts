@@ -11,6 +11,10 @@ const half = (n: bigint, d: bigint) => (n * 2n + d) / (2n * d);
 export const toPounds = (cents: bigint, rate: string) => half(cents * micros(rate), 1_000_000n);
 const toDollars = (syp: bigint, rate: string) => half(syp * 1_000_000n, micros(rate));
 
+/** What a dollar price is in pounds at the shop: rounded up to 100 ل.س (ADR-027). */
+export const shopPounds = (cents: bigint, rate: string) =>
+  ((cents * micros(rate) + 9_999_999_999n) / 10_000_000_000n) * 10_000n;
+
 /** The bill in dollar cents: the dollar prices, less a discount or points taken off its pounds. */
 export function dollarsDue(
   lines: readonly { priceUsd: string | null; price: string; quantity: number }[],

@@ -74,6 +74,7 @@ import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
 import { DollarPay, ShamCashPay } from './PayWays';
+import { priced, RaisePrice, type OwnPrice } from './RaisePrice';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 import { SaleDone } from './SaleDone';
 
@@ -253,8 +254,11 @@ const pounds = (amount: bigint): Payment[] =>
   amount > 0n ? [{ method: 'CASH', currency: 'SYP', amount: amount.toString() }] : [];
 
 interface CartLine {
+  /** The piece and what it is charged at on this bill. */
   lookup: PosLookup;
   quantity: number;
+  /** Sold for more than its price (ADR-037): what was asked, and the piece at its own price. */
+  raised?: { own: OwnPrice; listed: PosLookup };
 }
 
 /**
@@ -308,6 +312,8 @@ function Register({
   // Dollars or Sham Cash (ADR-036): open over the till.
   const [paying, setPaying] = useState<'USD' | 'SHAM_CASH' | null>(null);
   const { data: wallet } = useQuery(walletQuery);
+  // «بيع بسعر أعلى» (ADR-037).
+  const [raising, setRaising] = useState(false);
   const [discountText, setDiscount] = useState('');
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [done, setDone] = useState<PosSale | null>(null);
@@ -404,6 +410,7 @@ function Register({
     setCart([]);
     setOnCredit(false);
     setPaying(null);
+    setRaising(false);
     setDiscount('');
     setMember(null);
     setSpendOn(false);
@@ -462,6 +469,7 @@ function Register({
         },
         quantity: l.quantity,
         unitPrice: l.lookup.price!,
+        listPrice: null,
         netTotal: (BigInt(l.lookup.price!) * BigInt(l.quantity)).toString(),
         refundOfLine: null,
         refunded: 0,
@@ -485,7 +493,11 @@ function Register({
     }) => {
       const input = {
         shiftId,
-        lines: cart.map((l) => ({ variantId: l.lookup.variant.id, quantity: l.quantity })),
+        lines: cart.map((l) => ({
+          variantId: l.lookup.variant.id,
+          quantity: l.quantity,
+          ...(l.raised ? { price: l.raised.own } : {}),
+        })),
         ...(discount && discount !== '0' ? { discount } : {}),
         payments,
         ...(owes ? { account: { partyId: owes.party.id, amount: owes.amount.toString() } } : {}),
@@ -575,7 +587,7 @@ function Register({
   // Keys for a PC: F2 search, F4 pays, Esc goes back. Enter never pays: every scan ends with one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (done || paying) return; // The message or the payment has the keys.
+      if (done || paying || raising) return; // The message or the payment has the keys.
       if (e.key === 'F2') {
         e.preventDefault();
         setFinding(START);
@@ -803,6 +815,15 @@ function Register({
                 <Button variant="secondary" onClick={() => setMissing({})}>
                   ❓ قطعة مش موجودة بالسيستم
                 </Button>
+                {shopRate && (
+                  <Button
+                    variant="secondary"
+                    disabled={cart.length === 0}
+                    onClick={() => setRaising(true)}
+                  >
+                    ⬆ بيع بسعر أعلى
+                  </Button>
+                )}
                 {manager && <DiscountField value={discountText} onChange={setDiscount} />}
                 {lastSaleId && (
                   <Link
@@ -884,6 +905,38 @@ function Register({
             <ShamCashPay wallet={wallet} {...payProps(due, shopRate)} />
           )}
         </>
+      )}
+
+      {raising && shopRate && cart.length > 0 && (
+        <RaisePrice
+          lines={cart.map((l) => ({
+            listed: l.raised?.listed ?? l.lookup,
+            own: l.raised?.own ?? null,
+            quantity: l.quantity,
+          }))}
+          rate={shopRate}
+          onPrice={(variantId, own) => {
+            setCart((all) =>
+              all.map((l) => {
+                if (l.lookup.variant.id !== variantId) return l;
+                const listed = l.raised?.listed ?? l.lookup;
+                return own
+                  ? { ...l, lookup: priced(listed, own, shopRate), raised: { own, listed } }
+                  : { lookup: listed, quantity: l.quantity };
+              }),
+            );
+            setRaising(false);
+            focusScan();
+          }}
+          onScan={(text) => {
+            setRaising(false);
+            intoScanner(text);
+          }}
+          onClose={() => {
+            setRaising(false);
+            focusScan();
+          }}
+        />
       )}
 
       {onCredit && due !== null && (
@@ -1123,8 +1176,13 @@ function CartRow({
             +
           </button>
         </div>
-        <div className="tabular text-xl font-bold">
+        <div className="tabular text-end text-xl font-bold">
           {formatMoney((BigInt(l.lookup.price!) * BigInt(l.quantity)).toString(), 'SYP')}
+          {l.raised && (
+            <div className="text-sm font-normal text-ink-muted">
+              ⬆ سعرها {formatMoney(l.raised.listed.price, 'SYP')}
+            </div>
+          )}
         </div>
       </div>
     </div>

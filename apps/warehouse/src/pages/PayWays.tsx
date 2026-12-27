@@ -25,7 +25,7 @@ const usd = (cents: bigint) => formatMoney(cents.toString(), 'USD');
 const syp = (minor: bigint) => formatMoney(minor.toString(), 'SYP');
 const paying = (...all: Payment[]) => all.filter((p) => p.amount !== '0');
 
-function Sheet({ title, children }: { title: string; children: ReactNode }) {
+export function Sheet({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div
       role="dialog"

@@ -35,9 +35,28 @@ export const saleSchema = z
   .object({
     shiftId: id,
     lines: z
-      .array(z.object({ variantId: id, quantity: z.number().int().min(1).max(999) }))
+      .array(
+        z.object({
+          variantId: id,
+          quantity: z.number().int().min(1).max(999),
+          /** Sold for more than its price (ADR-037), each piece, in pounds or dollars; never less. */
+          price: z
+            .object({
+              currency: z.enum(['SYP', 'USD']),
+              amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
+            })
+            .optional(),
+        }),
+      )
       .min(1)
-      .max(200),
+      .max(200)
+      .refine(
+        (lines) => {
+          const priced = new Set(lines.filter((l) => l.price).map((l) => l.variantId));
+          return lines.filter((l) => priced.has(l.variantId)).length === priced.size;
+        },
+        { message: 'A piece with its own price is one line' },
+      ),
     /** SYP minor units off the whole invoice; a manager only (retail.manage). */
     discount: minorAmountSchema.optional(),
     payments: z

@@ -215,6 +215,24 @@ export function PosShiftPage() {
                   </td>
                   <td className="p-2 text-sm">
                     {s.lines.reduce((n, l) => n + l.quantity, 0)} قطعة
+                    {s.lines.some((l) => l.listPrice) && (
+                      <div className="tabular text-ok">
+                        ⬆ أعلى من السعر بـ{' '}
+                        {formatMoney(
+                          s.lines
+                            .reduce(
+                              (sum, l) =>
+                                l.listPrice
+                                  ? sum +
+                                    (BigInt(l.unitPrice) - BigInt(l.listPrice)) * BigInt(l.quantity)
+                                  : sum,
+                              0n,
+                            )
+                            .toString(),
+                          'SYP',
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className={`tabular p-2 font-bold ${s.kind === 'REFUND' ? 'text-bad' : ''}`}>
                     {s.kind === 'REFUND' ? '-' : ''}

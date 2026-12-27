@@ -203,3 +203,61 @@ describe('Sham Cash', () => {
     expect(await pos.wallet(cashier())).toEqual({ ...wallet, isActive: true });
   });
 });
+
+describe('sold for more than its price (ADR-037)', () => {
+  const sellX = async (
+    price: { currency: 'SYP' | 'USD'; amount: bigint } | undefined,
+    payments: SaleInput['payments'],
+    quantity = 1,
+  ) =>
+    pos.sell(
+      { shiftId, lines: [{ variantId: w.x.id, quantity, ...(price ? { price } : {}) }], payments },
+      write(cashier()),
+    );
+
+  it('a cashier sells at 3,500 what is 2,900: the receipt, the drawer and the refund follow', async () => {
+    const sale = await sellX({ currency: 'SYP', amount: 350_000n }, [
+      { currency: 'SYP', amount: 350_000n },
+    ]);
+    expect(sale).toMatchObject({ total: 350_000n, change: 0n });
+    expect(sale.lines[0]).toMatchObject({ unitPrice: 350_000n, listPrice: 290_000n });
+    expect(await drawer()).toMatchObject({ SYP: 350_000n });
+    const back = await pos.refund(
+      sale.id,
+      { shiftId, lines: [{ lineNo: 1, quantity: 1 }], reason: 'رجّعها' },
+      write(w.owner),
+    );
+    expect(back.total).toBe(350_000n);
+    // The price itself did not move.
+    expect((await pos.lookup(w.x.barcode, w.store.id, cashier())).price).toBe(290_000n);
+  });
+
+  it('in dollars: 25 $ is 25 $, or 3,600 ل.س', async () => {
+    const own = { currency: 'USD' as const, amount: 2_500n };
+    const dollars = await sellX(own, [{ currency: 'USD', amount: 2_500n }]);
+    expect(dollars).toMatchObject({ total: 360_000n, totalBase: 2_500n, change: 0n });
+    await expect(sellX(own, [{ currency: 'USD', amount: 2_000n }])).rejects.toMatchObject({
+      code: 'PAYMENT_TOO_LOW',
+    });
+    const pounds = await sellX(own, [{ currency: 'SYP', amount: 720_000n }], 2);
+    expect(pounds).toMatchObject({ total: 720_000n, change: 0n });
+  });
+
+  it('never for less, nor absurdly more, and its own price is not marked as more', async () => {
+    const enough = [{ currency: 'SYP' as const, amount: 9_000_000n }];
+    await expect(sellX({ currency: 'SYP', amount: 289_900n }, enough)).rejects.toMatchObject({
+      code: 'PRICE_BELOW_LIST',
+    });
+    await expect(sellX({ currency: 'USD', amount: 1_999n }, enough)).rejects.toMatchObject({
+      code: 'PRICE_BELOW_LIST',
+    });
+    await expect(sellX({ currency: 'SYP', amount: 2_900_100n }, enough)).rejects.toMatchObject({
+      code: 'PRICE_TOO_HIGH',
+    });
+    expect(await t.db.posSale.count()).toBe(0);
+    const same = await sellX({ currency: 'USD', amount: 2_000n }, [
+      { currency: 'SYP', amount: 290_000n },
+    ]);
+    expect(same.lines[0]).toMatchObject({ unitPrice: 290_000n, listPrice: null });
+  });
+});
