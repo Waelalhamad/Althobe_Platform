@@ -41,6 +41,15 @@ export function poundsOwed(due: bigint, dollars: bigint, usd: bigint, rate: stri
   return rounded < exact ? rounded : exact;
 }
 
+/**
+ * ADR-038: the dollars left to owe on a bill of `due` pounds, or `dollars` cents, after `pounds` and
+ * `usd` are paid. Pounds pay their share of the bill. Zero or less: nothing is left.
+ */
+export function leftInDollars(due: bigint, dollars: bigint, pounds: bigint, usd: bigint): bigint {
+  if (due <= 0n || pounds >= due) return 0n;
+  return dollars - usd - half(dollars * pounds, due);
+}
+
 /** Whole dollars likely handed over for more than `dollars` cents: the notes of 10, 50 and 100. */
 export function dollarTenders(dollars: bigint): bigint[] {
   const above = [1_000n, 5_000n, 10_000n].map((step) => (dollars / step + 1n) * step);

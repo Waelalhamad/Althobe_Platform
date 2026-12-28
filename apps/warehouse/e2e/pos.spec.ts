@@ -50,11 +50,6 @@ test('scan, sell partly on credit, and the till is ready again', async ({ page }
   };
   const customer = `زبون ${piece!.barcode}`;
   await api(rq, 'POST', '/parties', { kind: 'CUSTOMER', nameAr: customer, currency: 'SYP' });
-  await api(rq, 'POST', '/parties', {
-    kind: 'CUSTOMER',
-    nameAr: `${customer} دولار`,
-    currency: 'USD',
-  });
   await move('OPENING', 6);
   await move('TRANSFER', 6);
   await api(rq, 'POST', '/variants/prices', { variantIds: [piece!.id], retailSyp: '122000' });
@@ -96,12 +91,6 @@ test('scan, sell partly on credit, and the till is ready again', async ({ page }
   await page.getByRole('button', { name: /المزيد/ }).click();
   await page.getByRole('button', { name: /بيع بالدين/ }).click();
   const credit = page.getByRole('dialog', { name: 'بيع بالدين' });
-  // One kept in dollars is shown with why he cannot be picked, not «ما في زبون بهالاسم».
-  await credit.getByPlaceholder('اسم الزبون…').fill(`${customer} دولار`);
-  await expect(credit.getByText(/حسابه بعملة «دولار»/)).toBeVisible();
-  await expect(credit.getByRole('link', { name: /افتح حسابه/ })).toBeVisible();
-  await expect(credit.getByText(/ما في زبون بهالاسم/)).toBeHidden();
-  await page.screenshot({ path: '/tmp/usd-customer.png' });
   await credit.getByPlaceholder('اسم الزبون…').fill(customer);
   await credit.getByRole('button', { name: customer }).click();
   const cash = credit.getByLabel('دفع هلق كاش (ل.س)');

@@ -4,7 +4,7 @@ import { inTransaction, type Db, type Queryable, type Tx } from '../../shared/db
 import { NotFoundError, ValidationError } from '../../shared/errors.js';
 import { uuidv7 } from '../../shared/ids.js';
 import { withIdempotency } from '../../shared/idempotency.js';
-import { rateToMicros, toBaseAmount } from '../../shared/money.js';
+import { divRoundHalfUp, rateToMicros, toBaseAmount } from '../../shared/money.js';
 import {
   assertAnyPermission,
   assertPermission,
@@ -26,6 +26,7 @@ import type { LocationsService } from '../locations/locations.service.js';
 import type { LoyaltyService, RefundPoints, SalePoints } from '../loyalty/loyalty.service.js';
 import type { PartiesService } from '../parties/parties.service.js';
 import {
+  leftInDollars,
   dollarsBack,
   DRAWER_CURRENCIES,
   netTotals,
@@ -38,6 +39,7 @@ import {
   type Rates,
 } from './pos-money.js';
 import {
+  AccountAmountChangedError,
   CountMissingError,
   CountUnexplainedError,
   ExchangePeriodOverError,
@@ -166,6 +168,8 @@ export interface SaleView {
   sypRate: string;
   /** على الحساب: what the customer owes for it (on a refund: what went back on the account). */
   onAccount: bigint;
+  /** ADR-038: the same in USD cents when their account is kept in dollars; 0 when in pounds. */
+  onAccountUsd: bigint;
   party: { id: string; nameAr: string } | null;
   /**
    * The member (ADR-021) with their balance now. On a sale: points spent (and their SYP value)
@@ -228,6 +232,7 @@ const saleInclude = {
     select: {
       total: true,
       onAccount: true,
+      onAccountUsd: true,
       payments: { select: { currency: true, amount: true } },
       lines: { select: { refundOfLine: true, quantity: true } },
     },
@@ -245,7 +250,7 @@ type RefundData = ReturnType<typeof refundSchema.parse>;
 interface ReturnCredit {
   refundId: string;
   cash: bigint;
-  account: { partyId: string; amount: bigint } | null;
+  account: { partyId: string; amount: bigint; currency: 'SYP' | 'USD' } | null;
 }
 
 /** The owner's rule (2026-12-26): a cashier exchanges within a week of the sale. */
@@ -530,6 +535,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         change: r.change,
         sypRate: r.sypRate.toString(),
         onAccount: r.onAccount,
+        onAccountUsd: r.onAccountUsd,
         party: r.party,
         member: member
           ? { id: member.id, code: member.code, nameAr: member.nameAr, points: member.points }
@@ -678,18 +684,19 @@ export function createRetailService(db: Db, deps: RetailDeps) {
 
     const rates = offline ? tillRates(todayRates, offline.rates) : todayRates;
     const sypRate = requireRate(rates, 'SYP');
-    // Brought back on account: what is taken instead goes on it too, as far as it went.
+    // Brought back on account: what is taken instead goes on it too, as far as it went. On one
+    // kept in dollars (ADR-038), all that is not paid does, and is worked out below.
     const account = credit
-      ? credit.account && {
-          partyId: credit.account.partyId,
-          amount: least(credit.account.amount, total),
-        }
+      ? credit.account && { ...credit.account, amount: least(credit.account.amount, total) }
       : data.account;
-    const onAccount = account?.amount ?? 0n;
+    const inDollars = account?.currency === 'USD';
+    let onAccount = inDollars ? 0n : (account?.amount ?? 0n);
     if (onAccount > total) {
       throw new ValidationError([{ path: 'account', message: 'More on account than the total' }]);
     }
-    const customer = account ? await deps.parties.customerForSale(tx, account.partyId) : null;
+    let customer = account
+      ? await deps.parties.customerForSale(tx, account.partyId, account.currency)
+      : null;
     const totalBase = toBaseAmount(total, 'SYP', sypRate);
     const points: SalePoints | null = data.member
       ? await deps.loyalty.salePoints(tx, {
@@ -716,7 +723,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       throw new WalletOffError();
     // Change comes back from cash only; what goes on account or is paid with points is
     // not paid now.
-    const cashDue = total - onAccount - pointsSyp;
+    let cashDue = total - onAccount - pointsSyp;
     // The pieces brought back pay first, as far as they go; the drawer gave their whole
     // value on the refund, so what is left of it stays with the customer.
     const fromReturn = credit ? least(credit.cash, cashDue) : 0n;
@@ -730,7 +737,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     }
     // ADR-036: whoever pays in dollars pays the dollar prices, not the rounded pounds at a rate.
     const shopRate = (offline ? null : shop.rate) ?? sypRate;
-    const dollarsDue = ids.reduce(
+    let dollarsDue = ids.reduce(
       (sum, vid, i) => {
         const own = raised.get(vid);
         const usd = offline
@@ -746,15 +753,38 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       },
       -toDollars(subtotal - cashDue, shopRate),
     );
-    const owed = poundsOwed(cashDue, dollarsDue, dollars, shopRate);
+    let onAccountUsd = 0n;
+    if (inDollars) {
+      const left = leftInDollars(cashDue, dollarsDue, pounds, dollars);
+      if (!credit && left.usd !== account.amount) {
+        throw new AccountAmountChangedError(account.amount, left.usd);
+      }
+      onAccountUsd = left.usd;
+      onAccount = left.syp;
+      if (onAccountUsd > 0n) {
+        // What was paid is exactly the rest: there is no change on a bill that is still owed.
+        cashDue = pounds;
+        dollarsDue = dollars;
+      } else customer = null;
+    }
+    const owed = onAccountUsd > 0n ? cashDue : poundsOwed(cashDue, dollarsDue, dollars, shopRate);
     const paidSyp = pounds + toSyp(dollars, 'USD', { SYP: shopRate });
     if (pounds < owed) throw new PaymentTooLowError(cashDue, paidSyp);
     const change = pounds - owed;
     if (toBaseAmount(change, 'SYP', sypRate) > MOST_CHANGE_BASE)
       throw new PaymentTooHighError(cashDue, paidSyp);
-    // Paid whole in dollars: that is what it was sold for, to the cent.
-    const soldBase =
-      dollars > 0n && pounds === 0n && change === 0n && onAccount === 0n && pointsSyp === 0n
+    const poundsBase = [...paid.values()].reduce(
+      (s, p) =>
+        p.currency === 'USD'
+          ? s
+          : s + toBaseAmount(p.amount, p.currency, requireRate(rates, p.currency)),
+      0n,
+    );
+    // Paid whole in dollars: that is what it was sold for, to the cent. Owed in dollars: those, and
+    // what was paid beside them.
+    const soldBase = onAccountUsd
+      ? onAccountUsd + dollars + poundsBase + (points?.spentBase ?? 0n)
+      : dollars > 0n && pounds === 0n && change === 0n && onAccount === 0n && pointsSyp === 0n
         ? dollars
         : totalBase;
 
@@ -773,7 +803,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const costOf = new Map(movements.map((m) => [m.variantId, m.unitCostBaseAmount ?? 0n]));
     const nets = netTotals(lineTotals, discount);
     const receiptNo = await nextReceipt(tx, 'SALE', year());
-    const onAccountBase = toBaseAmount(onAccount, 'SYP', sypRate);
+    const onAccountBase = onAccountUsd || toBaseAmount(onAccount, 'SYP', sypRate);
     await tx.posSale.create({
       data: {
         id: saleId,
@@ -791,6 +821,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         partyId: customer?.id ?? null,
         onAccount,
         onAccountBase,
+        onAccountUsd,
         memberId: points?.memberId ?? null,
         pointsSpent: points?.spent ?? 0,
         pointsSyp,
@@ -835,7 +866,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       await deps.parties.recordPosSale(tx, {
         saleId,
         partyId: customer.id,
-        amount: onAccount,
+        currency: onAccountUsd ? 'USD' : 'SYP',
+        amount: onAccountUsd || onAccount,
         base: onAccountBase,
         receipt: `${year()}/${receiptNo}`,
         createdById: ctx.userId,
@@ -911,7 +943,21 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const accountLeft = original.onAccount - original.refunds.reduce((s, r) => s + r.onAccount, 0n);
     const toAccount = accountLeft > 0n ? (due < accountLeft ? due : accountLeft) : 0n;
     const cashBack = due - toAccount;
-    const toAccountBase = toBaseAmount(toAccount, 'SYP', sypRate);
+    // ADR-038: owed in dollars, its share of them comes off, to the nearest whole dollar as dollars
+    // are given back (ADR-036); the last piece takes what is left.
+    const usdOwed = original.onAccountUsd;
+    const usdLeft = usdOwed - original.refunds.reduce((s, r) => s + r.onAccountUsd, 0n);
+    const toAccountUsd =
+      usdOwed === 0n || toAccount === 0n
+        ? 0n
+        : toAccount === accountLeft
+          ? usdLeft
+          : dollarsBack(usdOwed, usdOwed - usdLeft, toAccount, original.onAccount) ||
+            least(usdLeft, divRoundHalfUp(usdOwed * toAccount, original.onAccount));
+    const toAccountBase = usdOwed ? toAccountUsd : toBaseAmount(toAccount, 'SYP', sypRate);
+    const backBase = usdOwed
+      ? toAccountUsd + toBaseAmount(cashBack, 'SYP', sypRate) + (points?.returnedBase ?? 0n)
+      : totalBase;
     // ADR-036: back the way it came: the dollars themselves, or out of the wallet.
     const way = data.sameWay ? sameWayOf(original) : null;
     if (data.sameWay && !way) throw new NotSameWayError(saleId);
@@ -967,11 +1013,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         subtotal,
         discount: subtotal - total,
         total,
-        totalBase: usdBack > 0n ? usdBack : totalBase,
+        totalBase: usdBack > 0n ? usdBack : backBase,
         sypRate,
         partyId: toAccount > 0n ? original.partyId : null,
         onAccount: toAccount,
         onAccountBase: toAccountBase,
+        onAccountUsd: toAccountUsd,
         memberId: original.memberId,
         pointsSpent: points?.returned ?? 0,
         pointsSyp: pointsBack,
@@ -1016,11 +1063,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         },
       },
     });
-    if (toAccount > 0n) {
+    if (usdOwed ? toAccountUsd > 0n : toAccount > 0n) {
       await deps.parties.recordPosRefund(tx, {
         refundId,
         partyId: original.partyId!,
-        amount: toAccount,
+        currency: usdOwed ? 'USD' : 'SYP',
+        amount: usdOwed ? toAccountUsd : toAccount,
         returnsBase: toAccountBase,
         receipt: `${year()}/${receiptNo}`,
         createdById: ctx.userId,
@@ -1030,7 +1078,11 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     return {
       refundId,
       cash: cashBack,
-      account: toAccount > 0n ? { partyId: original.partyId!, amount: toAccount } : null,
+      account: original.onAccountUsd
+        ? { partyId: original.partyId!, amount: toAccountUsd, currency: 'USD' }
+        : toAccount > 0n
+          ? { partyId: original.partyId!, amount: toAccount, currency: 'SYP' }
+          : null,
     };
   }
 

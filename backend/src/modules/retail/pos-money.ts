@@ -54,6 +54,26 @@ export function poundsOwed(due: bigint, dollarsDue: bigint, usd: bigint, rate: s
 }
 
 /**
+ * ADR-038: a bill of `due` pounds, or `dollarsDue` dollars, on the account of a customer kept in
+ * dollars, after `pounds` and `usd` were paid: the dollars left to owe, and the part of the bill's
+ * pounds they stand for. Pounds pay their share of the bill, so half of it paid leaves half its
+ * dollars, whatever its pound price was rounded to. Nothing left: both are zero.
+ */
+export function leftInDollars(
+  due: bigint,
+  dollarsDue: bigint,
+  pounds: bigint,
+  usd: bigint,
+): { usd: bigint; syp: bigint } {
+  const none = { usd: 0n, syp: 0n };
+  if (due <= 0n || dollarsDue <= 0n || pounds >= due) return none;
+  const left = dollarsDue - usd - divRoundHalfUp(dollarsDue * pounds, due);
+  if (left <= 0n) return none;
+  const syp = due - pounds - divRoundHalfUp(due * usd, dollarsDue);
+  return { usd: left, syp: syp > 0n ? syp : 1n };
+}
+
+/**
  * Dollars to give back for part of a sale paid in dollars: its share to the nearest whole dollar,
  * never more than is left of what was paid.
  */

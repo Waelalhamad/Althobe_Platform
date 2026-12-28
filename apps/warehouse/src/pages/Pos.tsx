@@ -6,6 +6,7 @@ import {
   Field,
   Input,
   PageTitle,
+  Chip,
 } from '@althobe/ui/components';
 import { sound } from '@althobe/ui/sound';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -70,7 +71,7 @@ import {
 } from '../queries';
 import { useWorking } from '../update';
 import { useNoResult } from '../usage';
-import { dollarsDue } from '../dollars';
+import { dollarsDue, leftInDollars } from '../dollars';
 import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
@@ -450,6 +451,7 @@ function Register({
       change: '0',
       sypRate: rates.SYP,
       onAccount: '0',
+      onAccountUsd: '0',
       party: null,
       member: null,
       pointsSpent: 0,
@@ -501,7 +503,15 @@ function Register({
         })),
         ...(discount && discount !== '0' ? { discount } : {}),
         payments,
-        ...(owes ? { account: { partyId: owes.party.id, amount: owes.amount.toString() } } : {}),
+        ...(owes
+          ? {
+              account: {
+                partyId: owes.party.id,
+                currency: owes.party.currency === 'USD' ? ('USD' as const) : ('SYP' as const),
+                amount: owes.amount.toString(),
+              },
+            }
+          : {}),
         ...(member ? { member: { memberId: member.id, spend } } : {}),
         // ADR-026: the sale's own id; sent again after an outage, it stays one receipt.
         clientRef: key,
@@ -544,9 +554,8 @@ function Register({
     sell.reset();
     setPaying(way);
   };
-  const payProps = (bill: bigint, rate: string) => ({
-    due: bill,
-    dollars: dollarsDue(
+  const inDollars = (bill: bigint, rate: string) =>
+    dollarsDue(
       cart.map((l) => ({
         priceUsd: l.lookup.priceUsd,
         price: l.lookup.price!,
@@ -554,7 +563,10 @@ function Register({
       })),
       bill,
       rate,
-    ),
+    );
+  const payProps = (bill: bigint, rate: string) => ({
+    due: bill,
+    dollars: inDollars(bill, rate),
     rate,
     busy: sell.isPending,
     error: sell.isError ? errorText(sell.error) : null,
@@ -943,11 +955,10 @@ function Register({
       {onCredit && due !== null && (
         <CreditSale
           due={due}
+          dollars={shopRate ? inDollars(due, shopRate) : null}
           busy={sell.isPending}
           error={sell.isError ? errorText(sell.error) : null}
-          onSell={(party, cash) =>
-            sell.mutate({ payments: pounds(cash), owes: { party, amount: due - cash } })
-          }
+          onSell={(payments, party, amount) => sell.mutate({ payments, owes: { party, amount } })}
           onClose={() => {
             setOnCredit(false);
             focusScan();
@@ -1285,24 +1296,45 @@ function DiscountField({ value, onChange }: { value: string; onChange: (v: strin
 /**
  * بيع بالدين (ADR-016): the whole bill on a known customer's account, or what is left after some cash.
  * The cash is always less than the bill, so a barcode scanned into it is refused, never paid.
+ * A customer kept in dollars owes the dollar prices, whatever the pound does later (ADR-038).
  */
 function CreditSale({
   due,
+  dollars,
   busy,
   error,
   onSell,
   onClose,
 }: {
   due: bigint;
+  /** The bill at its dollar prices; null: no rate to count it with. */
+  dollars: bigint | null;
   busy: boolean;
   error: string | null;
-  onSell: (party: Party, cash: bigint) => void;
+  /** `amount`: what they owe, in the currency their account is kept in. */
+  onSell: (payments: Payment[], party: Party, amount: bigint) => void;
   onClose: () => void;
 }) {
   const [party, setParty] = useState<Party | null>(null);
   const [typed, setTyped] = useState('');
-  const minor = typed.trim() ? toMinorUnits(typed, 'SYP') : '0';
-  const cash = minor !== null && BigInt(minor) < due ? BigInt(minor) : null;
+  const [cashIn, setCashIn] = useState<'SYP' | 'USD'>('SYP');
+  const usd = party?.currency === 'USD';
+  const paidIn = usd ? cashIn : 'SYP';
+  const minor = typed.trim() ? toMinorUnits(typed, paidIn) : '0';
+  const paid = minor === null ? null : BigInt(minor);
+  const owed =
+    paid === null
+      ? 0n
+      : usd
+        ? dollars === null
+          ? 0n
+          : leftInDollars(due, dollars, paidIn === 'SYP' ? paid : 0n, paidIn === 'USD' ? paid : 0n)
+        : due - paid;
+  const cash = owed > 0n ? paid : null;
+  const bill =
+    usd && dollars !== null
+      ? formatMoney(dollars.toString(), 'USD')
+      : formatMoney(due.toString(), 'SYP');
   return (
     <div
       role="dialog"
@@ -1317,11 +1349,43 @@ function CreditSale({
           <>
             <div className="flex items-center gap-2 text-lg">
               <b>{party.nameAr}</b>
-              <Button variant="ghost" onClick={() => setParty(null)}>
+              {usd && <span className="text-ink-muted">حسابه بالدولار</span>}
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setParty(null);
+                  setTyped('');
+                }}
+              >
                 غيّر الزبون
               </Button>
             </div>
-            <Field label="دفع هلق كاش (ل.س)" hint="إذا ما دفع شي، خليها فاضية">
+            {usd && (
+              <>
+                <p className="tabular text-xl">
+                  الفاتورة: <b>{bill}</b>{' '}
+                  <span className="text-ink-muted">({formatMoney(due.toString(), 'SYP')})</span>
+                </p>
+                <div className="flex gap-2">
+                  {(['SYP', 'USD'] as const).map((c) => (
+                    <Chip
+                      key={c}
+                      selected={cashIn === c}
+                      onClick={() => {
+                        setCashIn(c);
+                        setTyped('');
+                      }}
+                    >
+                      {c === 'USD' ? 'دفع دولار' : 'دفع ليرة'}
+                    </Chip>
+                  ))}
+                </div>
+              </>
+            )}
+            <Field
+              label={`دفع هلق كاش (${CURRENCY_SYMBOL[paidIn]})`}
+              hint="إذا ما دفع شي، خليها فاضية"
+            >
               <Input
                 dir="ltr"
                 inputMode="decimal"
@@ -1333,12 +1397,11 @@ function CreditSale({
             </Field>
             {cash === null ? (
               <p className="font-bold text-bad">
-                لازم يكون أقل من الفاتورة ({formatMoney(due.toString(), 'SYP')}). إذا دفعها كلها،
-                ارجع واكبس «دفع المبلغ كامل».
+                لازم يكون أقل من الفاتورة ({bill}). إذا دفعها كلها، ارجع واكبس «دفع المبلغ كامل».
               </p>
             ) : (
               <p className="tabular text-xl">
-                بينكتب على حسابه: <b>{formatMoney((due - cash).toString(), 'SYP')}</b>
+                بينكتب على حسابه: <b>{formatMoney(owed.toString(), usd ? 'USD' : 'SYP')}</b>
               </p>
             )}
             {error && <Alert>{error}</Alert>}
@@ -1346,7 +1409,15 @@ function CreditSale({
               <ConfirmButton
                 size="lg"
                 disabled={cash === null || busy}
-                onConfirm={() => onSell(party, cash!)}
+                onConfirm={() =>
+                  onSell(
+                    cash! > 0n
+                      ? [{ method: 'CASH', currency: paidIn, amount: cash!.toString() }]
+                      : [],
+                    party,
+                    owed,
+                  )
+                }
               >
                 {busy ? 'لحظة…' : 'سجّل البيعة واطبع'}
               </ConfirmButton>
@@ -1486,7 +1557,7 @@ function MemberPanel({ onPick, onClose }: { onPick: (m: Member) => void; onClose
   );
 }
 
-/** على الحساب: find a known customer by name; only those kept in pounds go on account here. */
+/** على الحساب: find a known customer by name; those kept in pounds or dollars go on account here. */
 function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClose: () => void }) {
   const { data: user } = useQuery(meQuery);
   // Asked again each time: the customer may have been added a moment ago, on another device.
@@ -1496,9 +1567,9 @@ function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClo
   });
   const [q, setQ] = useState('');
   const found = customers.filter((c) => plain(c.nameAr).includes(plain(q)));
-  // The till sells on account in pounds only (ADR-016).
-  const list = found.filter((c) => c.currency === 'SYP').slice(0, 8);
-  const otherCurrency = found.filter((c) => c.currency !== 'SYP').slice(0, 4);
+  const atTheTill = (c: Party) => c.currency === 'SYP' || c.currency === 'USD';
+  const list = found.filter(atTheTill).slice(0, 8);
+  const otherCurrency = found.filter((c) => !atTheTill(c)).slice(0, 4);
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-stone p-2">
       <Input autoFocus value={q} placeholder="اسم الزبون…" onChange={(e) => setQ(e.target.value)} />
@@ -1510,20 +1581,22 @@ function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClo
           className="min-h-12 rounded-lg bg-white px-3 text-start text-lg font-medium hover:bg-blush"
         >
           {c.nameAr}
+          {c.currency === 'USD' && <span className="text-sm text-ink-muted"> · بالدولار</span>}
         </button>
       ))}
       {otherCurrency.map((c) => (
         <div key={c.id} className="rounded-lg bg-warn-soft px-3 py-2">
           <b className="text-lg">{c.nameAr}</b>
           <p className="text-sm">
-            حسابه بعملة «{CURRENCY_NAME[c.currency]}»، والدين بالكاشير بالليرة السورية بس.{' '}
+            حسابه بعملة «{CURRENCY_NAME[c.currency]}»، والدين بالكاشير بالدولار أو بالليرة السورية
+            بس.{' '}
             {can(user, 'parties.manage') ? (
               <Link
                 to="/finance/parties/$partyId"
                 params={{ partyId: c.id }}
                 className="font-bold text-brand underline"
               >
-                افتح حسابه ← «تعديل» ← عملة الحساب: ليرة سورية
+                افتح حسابه ← «تعديل» ← عملة الحساب
               </Link>
             ) : (
               'المدير بيغيّرها من «الموردون والزبائن».'

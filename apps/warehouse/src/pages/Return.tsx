@@ -12,9 +12,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
+import { dollarsDue } from '../dollars';
 import { errorText, formatMoney, payWayName } from '../format';
 import { PAGES } from '../help';
-import { can, meQuery } from '../queries';
+import { can, meQuery, shopRateQuery } from '../queries';
 import { useWorking } from '../update';
 import { FindPiece } from './FindPiece';
 import { currentShiftQuery, useStore } from './Pos';
@@ -207,6 +208,28 @@ function Return({
   const taken = items.reduce((sum, i) => sum + BigInt(i.lookup.price!) * BigInt(i.quantity), 0n);
   const difference = taken - (back - pointsBack);
   const due = difference > 0n ? ((difference + 99n) / 100n) * 100n : 0n;
+  // ADR-038: bought on an account in dollars: what comes back goes off it, what is taken goes on it,
+  // and the drawer has no part in it unless some of the sale was paid.
+  const { data: shop } = useQuery(shopRateQuery);
+  const usdAccount = sale.onAccountUsd !== '0';
+  const allOwed = sale.onAccount === sale.total;
+  const everything =
+    left.every((l) => counts[l.lineNo] === l.quantity) && !left.some((l) => l.refunded);
+  const offAccount =
+    everything && left.length === sale.lines.length
+      ? BigInt(sale.onAccountUsd)
+      : share(BigInt(sale.onAccountUsd), back, BigInt(sale.total));
+  const onAccount = shop?.rate
+    ? dollarsDue(
+        items.map((i) => ({
+          priceUsd: i.lookup.priceUsd,
+          price: i.lookup.price!,
+          quantity: i.quantity,
+        })),
+        taken,
+        shop.rate,
+      )
+    : null;
   const ready = Boolean(shift) && lines.length > 0 && reason.trim().length > 0;
   const late = days > EXCHANGE_DAYS && !manager;
 
@@ -253,7 +276,7 @@ function Return({
           lines,
           reason: reason.trim(),
           items: items.map((i) => ({ variantId: i.lookup.variant.id, quantity: i.quantity })),
-          paid: due.toString(),
+          paid: usdAccount ? '0' : due.toString(),
         },
         key,
       ),
@@ -429,15 +452,27 @@ function Return({
                   {formatMoney((back - pointsBack).toString(), 'SYP')}
                 </div>
                 <div className="tabular text-3xl font-bold">
-                  {difference === 0n
-                    ? 'بدون فرق'
-                    : difference > 0n
-                      ? `الزبون بيدفع ${formatMoney(due.toString(), 'SYP')}`
-                      : sale.onAccount === '0'
-                        ? `رجّعله ${formatMoney((-difference).toString(), 'SYP')}`
-                        : `إله ${formatMoney((-difference).toString(), 'SYP')}`}
+                  {usdAccount
+                    ? 'على حسابه بالدولار'
+                    : difference === 0n
+                      ? 'بدون فرق'
+                      : difference > 0n
+                        ? `الزبون بيدفع ${formatMoney(due.toString(), 'SYP')}`
+                        : sale.onAccount === '0'
+                          ? `رجّعله ${formatMoney((-difference).toString(), 'SYP')}`
+                          : `إله ${formatMoney((-difference).toString(), 'SYP')}`}
                 </div>
-                {difference < 0n && sale.onAccount !== '0' && (
+                {usdAccount && (
+                  <div className="tabular text-lg">
+                    {allOwed
+                      ? `بينزل ${formatMoney(offAccount.toString(), 'USD')} ثمن الراجع`
+                      : 'بينزل ثمن الراجع أولاً'}
+                    {onAccount !== null &&
+                      `، وبينكتب ${formatMoney(onAccount.toString(), 'USD')} ثمن الجديد`}
+                    {!allOwed && '، ويلي دفعه كاش بينحسبله. النتيجة عالورقة'}
+                  </div>
+                )}
+                {!usdAccount && difference < 0n && sale.onAccount !== '0' && (
                   <div>بتنقص من حسابه أولاً، والباقي كاش متل المكتوب عالورقة.</div>
                 )}
               </div>
@@ -488,7 +523,9 @@ function Return({
               ? `رجّعله ${formatMoney(dollarsShare(sale, back).toString(), 'USD')}`
               : sale.onAccount === '0'
                 ? `رجّعله ${formatMoney((back - pointsBack).toString(), 'SYP')}`
-                : `بينقص من حساب ${sale.party?.nameAr ?? 'الزبون'} أولاً`}
+                : usdAccount && allOwed
+                  ? `بينقص ${formatMoney(offAccount.toString(), 'USD')} من حساب ${sale.party?.nameAr ?? 'الزبون'}`
+                  : `بينقص من حساب ${sale.party?.nameAr ?? 'الزبون'} أولاً`}
           </div>
           {refund.isError && (
             <div className="mb-3">
@@ -514,11 +551,13 @@ function Return({
 }
 
 /** The dollars this part of the sale was: the server's share, to the nearest whole dollar (ADR-036). */
-function dollarsShare(sale: PosSale, part: bigint): bigint {
-  const paid = BigInt(sale.payments[0]!.amount);
-  const d = BigInt(sale.total) * 100n;
-  const share = ((paid * part * 2n + d) / (2n * d)) * 100n;
-  return share < paid ? share : paid;
+const dollarsShare = (sale: PosSale, part: bigint) =>
+  share(BigInt(sale.payments[0]!.amount), part, BigInt(sale.total));
+
+function share(paid: bigint, part: bigint, whole: bigint): bigint {
+  const d = whole * 100n;
+  const dollars = ((paid * part * 2n + d) / (2n * d)) * 100n;
+  return dollars < paid ? dollars : paid;
 }
 
 function Choice({

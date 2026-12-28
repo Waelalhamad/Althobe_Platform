@@ -769,10 +769,14 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
 
     // ─── The store's على الحساب (trusted calls for retail, in its transaction) ───────────────
 
-    /** The customer a sale may go on: active, a customer, and kept in SYP like the till. */
-    async customerForSale(tx: Tx, partyId: string): Promise<{ id: string; nameAr: string }> {
+    /** The customer a sale may go on: active, a customer, and kept in the currency it is owed in. */
+    async customerForSale(
+      tx: Tx,
+      partyId: string,
+      currency: 'SYP' | 'USD',
+    ): Promise<{ id: string; nameAr: string }> {
       const party = usable(await lockParty(tx, partyId), 'CUSTOMER');
-      if (party.currency !== 'SYP') throw new PartyNotUsableError(partyId, 'NOT_SYP');
+      if (party.currency !== currency) throw new PartyNotUsableError(partyId, 'OTHER_CURRENCY');
       return { id: party.id, nameAr: party.nameAr };
     },
 
@@ -782,6 +786,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       s: {
         saleId: string;
         partyId: string;
+        currency: 'SYP' | 'USD';
         amount: bigint;
         base: bigint;
         receipt: string;
@@ -792,7 +797,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       const id = uuidv7();
       const entryId = await deps.accounting.postPartyEntry(tx, {
         side: 'RECEIVABLE',
-        control: { currency: 'SYP', amount: s.amount, base: s.base },
+        control: { currency: s.currency, amount: s.amount, base: s.base },
         other: { role: 'RETAIL_SALES_SY', base: -s.base },
         voucherType: 'INVOICE',
         sourceType: OWN,
@@ -826,6 +831,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       r: {
         refundId: string;
         partyId: string;
+        currency: 'SYP' | 'USD';
         amount: bigint;
         returnsBase: bigint;
         receipt: string;
@@ -838,7 +844,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       const id = uuidv7();
       const entryId = await deps.accounting.postPartyEntry(tx, {
         side: 'RECEIVABLE',
-        control: { currency: 'SYP', amount: -r.amount, base: -base },
+        control: { currency: r.currency, amount: -r.amount, base: -base },
         other: { role: 'SALES_RETURNS', base: r.returnsBase },
         voucherType: 'INVOICE',
         sourceType: OWN,

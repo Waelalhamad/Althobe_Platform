@@ -90,6 +90,8 @@ const ERRORS: Record<string, string> = {
   PRICE_TOO_HIGH: 'السعر أكتر بكتير من سعر القطعة — تأكد من الرقم',
   WALLET_OFF: 'شام كاش مو مفعّل — المالك بيشغّله من الإعدادات',
   REFUND_WAY_NOT_POSSIBLE: 'هالفاتورة بترجع ليرة من الدرج بس',
+  ACCOUNT_AMOUNT_CHANGED: 'تغيّر سعر قطعة أو سعر الصرف من شوي. ارجع واختار الزبون مرة تانية',
+  PARTY_NOT_USABLE: 'ما فينا نكتب على حساب هالزبون: موقوف، أو تغيّرت عملة حسابه',
   PAYMENT_TOO_HIGH: 'المبلغ المدفوع كبير كتير — الأغلب انمسح باركود بخانة المبلغ. حدّث الصفحة',
   REFUND_EXCEEDS_SALE: 'الكمية أكبر مما بقي في الفاتورة',
   NOT_REFUNDABLE: 'لا يمكن إرجاع هذه الفاتورة هنا',
@@ -477,4 +479,11 @@ export function choosableValues(group: OptionGroup): OptionValue[] {
   };
   walk(null);
   return out;
+}
+
+/** What a sale put on the customer's account, in the currency it is kept in (ADR-038). */
+export function owedOn(sale: { onAccount: string; onAccountUsd: string }): string {
+  return sale.onAccountUsd === '0'
+    ? formatMoney(sale.onAccount, 'SYP')
+    : formatMoney(sale.onAccountUsd, 'USD');
 }

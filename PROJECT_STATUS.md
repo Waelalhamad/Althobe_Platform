@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Debts in dollars at the till (2026-12-28, ADR-038):** a customer kept in dollars owes the dollar prices;
+part may be paid now in dollars or pounds, and what comes back goes off the account in dollars.
+
 **Selling above the price (2026-12-27, ADR-037):** «المزيد ← بيع بسعر أعلى», in pounds or dollars, for that
 bill only; the shift shows how much above, the customer's receipt does not.
 

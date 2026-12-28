@@ -207,7 +207,7 @@ Amounts in minor units of the party's currency. Settling and closing the unnamed
 | `POST` | `/parties/goods-out/:sessionId` — `{ partyId, amount, note? }` | `inventory.issue` + `parties.manage` |
 | `POST` | `/parties/unassigned` — `{ side, boxId?, as?: OWNER\|OPENING, amount, note? }` (no box: USD cents; the owner paid it, or it was stock owned before the system) | `parties.manage` |
 
-`POST /retail/sales` also takes `account: { partyId, amount }` (SYP), with or without cash
+`POST /retail/sales` also takes `account: { partyId, currency?, amount }` (SYP, or USD cents for a customer kept in dollars: `ACCOUNT_AMOUNT_CHANGED` if it is not what the payments leave, ADR-038), with or without cash
 payments. Sales and refunds return `onAccount` and `party`.
 
 Errors: `PARTY_CURRENCY_LOCKED` (409), `PARTY_NOT_USABLE`, `PARTY_CURRENCY_MISMATCH`,

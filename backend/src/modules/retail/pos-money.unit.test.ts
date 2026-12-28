@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { dollarsBack, netTotals, poundsOwed, refundValue, toSyp } from './pos-money.js';
+import {
+  dollarsBack,
+  netTotals,
+  poundsOwed,
+  refundValue,
+  toSyp,
+  leftInDollars,
+} from './pos-money.js';
 
 // SYP 122 per dollar, TRY 41 per dollar.
 const rates = { SYP: '122', USD: '1', TRY: '41' };
@@ -57,5 +64,20 @@ describe('paying in dollars (ADR-036), at 144 ل.س to the dollar', () => {
     expect(dollarsBack(usd(50), 0n, lira(2_900), lira(7_300))).toBe(usd(20));
     expect(dollarsBack(usd(50), usd(20), lira(4_400), lira(7_300))).toBe(usd(30));
     expect(dollarsBack(usd(50), usd(45), lira(4_400), lira(7_300))).toBe(usd(5));
+  });
+});
+
+describe('what is left to owe in dollars (ADR-038)', () => {
+  const left = (pounds: number, usd: number) => {
+    const l = leftInDollars(730_000n, 5_000n, BigInt(pounds) * 100n, BigInt(usd) * 100n);
+    return [Number(l.usd) / 100, Number(l.syp) / 100];
+  };
+  it('is the dollar prices, less dollars paid and the share pounds paid', () => {
+    expect(left(0, 0)).toEqual([50, 7_300]);
+    expect(left(0, 20)).toEqual([30, 4_380]);
+    expect(left(3_650, 0)).toEqual([25, 3_650]);
+    expect(left(3_650, 25)).toEqual([0, 0]);
+    expect(left(7_300, 0)).toEqual([0, 0]);
+    expect(left(0, 60)).toEqual([0, 0]);
   });
 });

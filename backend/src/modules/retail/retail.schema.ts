@@ -75,10 +75,14 @@ export const saleSchema = z
       )
       .max(5)
       .default([]),
-    /** على الحساب (ADR-016): SYP minor units the customer owes instead of paying now. */
+    /**
+     * على الحساب (ADR-016): what the customer owes instead of paying now, in the currency their
+     * account is kept in. In dollars (ADR-038) it is all that the payments leave of the bill.
+     */
     account: z
       .object({
         partyId: id,
+        currency: z.enum(['SYP', 'USD']).default('SYP'),
         amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
       })
       .optional(),

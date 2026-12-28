@@ -488,6 +488,8 @@ export interface PosSale {
   sypRate: string;
   /** على الحساب (ADR-016): what the customer owes for it; on a refund, what went back on it. */
   onAccount: string;
+  /** ADR-038: the same in USD cents when their account is in dollars; '0' when in pounds. */
+  onAccountUsd: string;
   party: { id: string; nameAr: string } | null;
   /** ADR-021: the member with their balance now; points spent (given back) and earned (taken). */
   member: { id: string; code: string; nameAr: string; points: number } | null;
@@ -1869,7 +1871,8 @@ export const api = {
       }[];
       discount?: string;
       payments: Payment[];
-      account?: { partyId: string; amount: string };
+      /** `amount` in the currency the customer's account is kept in (ADR-038). */
+      account?: { partyId: string; currency: 'SYP' | 'USD'; amount: string };
       member?: { memberId: string; spend: number };
       /** ADR-026: the till's own id for the sale; sent again, it is the same receipt. */
       clientRef?: string;

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { api, type PosSale } from '../api';
-import { CURRENCY_SYMBOL, errorText, formatMoney, payWayName } from '../format';
+import { CURRENCY_SYMBOL, errorText, formatMoney, payWayName, owedOn } from '../format';
 import { captureElement, mmToDots, padToWidth, png, printWithAgent } from '../print';
 import { can, meQuery } from '../queries';
 import { useStore } from './Pos';
@@ -166,10 +166,7 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
             strong
           />
           {sale.onAccount !== '0' && (
-            <Row
-              label={`على الحساب — ${sale.party?.nameAr ?? ''}`}
-              value={formatMoney(sale.onAccount, 'SYP')}
-            />
+            <Row label={`على الحساب — ${sale.party?.nameAr ?? ''}`} value={owedOn(sale)} />
           )}
         </>
       )}
@@ -184,11 +181,7 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
             />
           ))}
           {sale.onAccount !== '0' && (
-            <Row
-              label={`على الحساب — ${sale.party?.nameAr ?? ''}`}
-              value={formatMoney(sale.onAccount, 'SYP')}
-              strong
-            />
+            <Row label={`على الحساب — ${sale.party?.nameAr ?? ''}`} value={owedOn(sale)} strong />
           )}
           {sale.change !== '0' && (
             <Row label="الباقي" value={formatMoney(sale.change, 'SYP')} strong />
@@ -207,10 +200,7 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
             />
           ))}
       {refund && sale.onAccount !== '0' && (
-        <Row
-          label={`رجع على حساب ${sale.party?.nameAr ?? ''}`}
-          value={formatMoney(sale.onAccount, 'SYP')}
-        />
+        <Row label={`رجع على حساب ${sale.party?.nameAr ?? ''}`} value={owedOn(sale)} />
       )}
       {sale.member && (
         <>

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { AmountButton, AmountPad, useAmountKeys } from '../amount-pad';
 import type { PosSale } from '../api';
 import { notesFor, tendersFor } from '../change';
-import { formatMoney } from '../format';
+import { formatMoney, owedOn } from '../format';
 
 /** The message leaves by itself after this, unless the change is being counted. */
 const STAYS_MS = 20_000;
@@ -80,7 +80,7 @@ export function SaleDone({
         )}
         {sale.onAccount !== '0' && (
           <div className="text-2xl">
-            على حساب {sale.party?.nameAr}: {formatMoney(sale.onAccount, 'SYP')}
+            على حساب {sale.party?.nameAr}: {owedOn(sale)}
           </div>
         )}
         {sale.member && (

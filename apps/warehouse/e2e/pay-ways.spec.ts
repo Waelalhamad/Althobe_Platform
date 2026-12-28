@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dollarsDue, dollarTenders, poundsOwed, shopPounds } from '../src/dollars';
+import { dollarsDue, dollarTenders, leftInDollars, poundsOwed, shopPounds } from '../src/dollars';
 import { api, productWithSizes } from './setup';
 
 // ADR-036: a bill paid in dollars at its dollar price, and one sent to the shop's Sham Cash wallet,
@@ -29,6 +29,12 @@ test('the till counts dollars as the server does', () => {
   expect(poundsOwed(lira(7_300), usd(49.3), usd(50), '144')).toBe(-lira(100));
   expect([20, 25, 200 / 1.44].map((n) => shopPounds(usd(n), '144'))).toEqual(
     [2_900, 3_600, 20_100].map(lira),
+  );
+  // ADR-038, the same cases as pos-money.unit.test.ts.
+  const left = (pounds: number, dollars: number) =>
+    leftInDollars(lira(7_300), usd(50), lira(pounds), usd(dollars));
+  expect([left(0, 0), left(0, 20), left(3_650, 0), left(3_650, 25)]).toEqual(
+    [50, 30, 25, 0].map(usd),
   );
   expect(dollarTenders(usd(47))).toEqual([usd(50), usd(100)]);
   expect(dollarTenders(usd(20))).toEqual([usd(30), usd(50), usd(100)]);

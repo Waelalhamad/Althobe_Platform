@@ -1010,6 +1010,8 @@ model PosSale {
   partyId       String?  @map("party_id") @db.Uuid
   onAccount     BigInt   @default(0) @map("on_account")
   onAccountBase BigInt   @default(0) @map("on_account_base")
+  // ADR-038: what a customer kept in dollars owes for that part, in cents; 0 for one in pounds.
+  onAccountUsd  BigInt   @default(0) @map("on_account_usd")
   note          String?
   // ADR-026: the id the till gave the sale before sending it (one receipt however often it is
   // sent), and whether it was sold without internet, at the till's own price and rates.

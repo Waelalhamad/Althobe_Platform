@@ -3,7 +3,10 @@ import { DomainError } from '../../shared/errors.js';
 // Error codes are a public contract (docs/api.md). Adding is fine; renaming is breaking.
 
 export class PartyNotUsableError extends DomainError {
-  constructor(partyId: string, reason: 'INACTIVE' | 'NOT_SUPPLIER' | 'NOT_CUSTOMER' | 'NOT_SYP') {
+  constructor(
+    partyId: string,
+    reason: 'INACTIVE' | 'NOT_SUPPLIER' | 'NOT_CUSTOMER' | 'OTHER_CURRENCY',
+  ) {
     super('PARTY_NOT_USABLE', 'This supplier or customer cannot be used here', {
       partyId,
       reason,

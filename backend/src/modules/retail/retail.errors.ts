@@ -150,3 +150,13 @@ export class PriceTooHighError extends DomainError {
     super('PRICE_TOO_HIGH', 'Far more than its price', { variantId, listPrice });
   }
 }
+
+/** ADR-038: the till showed another amount to owe: a price or the rate moved meanwhile. */
+export class AccountAmountChangedError extends DomainError {
+  constructor(shown: bigint, right: bigint) {
+    super('ACCOUNT_AMOUNT_CHANGED', 'What is left to owe is not what the till showed', {
+      shown,
+      right,
+    });
+  }
+}
