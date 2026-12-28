@@ -367,7 +367,13 @@ function PartyForm({
         </Field>
         <Field
           label="عملة الحساب"
-          hint={kind === 'CUSTOMER' ? 'زبون المتجر على الحساب: ليرة سورية' : 'بعملة فواتيره'}
+          hint={
+            kind !== 'CUSTOMER'
+              ? 'بعملة فواتيره'
+              : form.currency === 'SYP'
+                ? 'زبون المتجر على الحساب: ليرة سورية'
+                : '⚠ ما فيك تبيعه بالدين من الكاشير: لازم ليرة سورية'
+          }
         >
           <Select
             value={form.currency}

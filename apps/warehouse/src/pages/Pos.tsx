@@ -37,6 +37,7 @@ import {
   toUsdCents,
   fromUsdCents,
 } from '../format';
+import { plain } from '../find-piece';
 import { PAGES } from '../help';
 import {
   dropKept,
@@ -1487,11 +1488,17 @@ function MemberPanel({ onPick, onClose }: { onPick: (m: Member) => void; onClose
 
 /** على الحساب: find a known customer by name; only those kept in pounds go on account here. */
 function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClose: () => void }) {
-  const { data: customers = [] } = useQuery(partiesQuery('CUSTOMER'));
+  const { data: user } = useQuery(meQuery);
+  // Asked again each time: the customer may have been added a moment ago, on another device.
+  const { data: customers = [], isFetching } = useQuery({
+    ...partiesQuery('CUSTOMER'),
+    staleTime: 0,
+  });
   const [q, setQ] = useState('');
-  const list = customers
-    .filter((c) => c.currency === 'SYP' && c.nameAr.includes(q.trim()))
-    .slice(0, 8);
+  const found = customers.filter((c) => plain(c.nameAr).includes(plain(q)));
+  // The till sells on account in pounds only (ADR-016).
+  const list = found.filter((c) => c.currency === 'SYP').slice(0, 8);
+  const otherCurrency = found.filter((c) => c.currency !== 'SYP').slice(0, 4);
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-stone p-2">
       <Input autoFocus value={q} placeholder="اسم الزبون…" onChange={(e) => setQ(e.target.value)} />
@@ -1505,7 +1512,26 @@ function CustomerPicker({ onPick, onClose }: { onPick: (p: Party) => void; onClo
           {c.nameAr}
         </button>
       ))}
-      {list.length === 0 && (
+      {otherCurrency.map((c) => (
+        <div key={c.id} className="rounded-lg bg-warn-soft px-3 py-2">
+          <b className="text-lg">{c.nameAr}</b>
+          <p className="text-sm">
+            حسابه بعملة «{CURRENCY_NAME[c.currency]}»، والدين بالكاشير بالليرة السورية بس.{' '}
+            {can(user, 'parties.manage') ? (
+              <Link
+                to="/finance/parties/$partyId"
+                params={{ partyId: c.id }}
+                className="font-bold text-brand underline"
+              >
+                افتح حسابه ← «تعديل» ← عملة الحساب: ليرة سورية
+              </Link>
+            ) : (
+              'المدير بيغيّرها من «الموردون والزبائن».'
+            )}
+          </p>
+        </div>
+      ))}
+      {found.length === 0 && !isFetching && (
         <p className="text-sm text-ink-muted">
           ما في زبون بهالاسم — المدير بيضيفه من «الموردون والزبائن».
         </p>
