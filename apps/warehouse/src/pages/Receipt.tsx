@@ -1,11 +1,12 @@
 import { Alert, Button } from '@althobe/ui/components';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { api, type PosSale } from '../api';
 import { CURRENCY_SYMBOL, errorText, formatMoney, payWayName, owedOn } from '../format';
 import { captureElement, mmToDots, padToWidth, png, printWithAgent } from '../print';
 import { can, meQuery } from '../queries';
+import { SendInvoice } from './Invoice';
 import { useStore } from './Pos';
 
 /**
@@ -39,13 +40,14 @@ export const PRINT_CSS = `@media print { @page { size: 80mm auto; margin: 3mm; }
 /** إيصال: what the customer takes home. Prints on the 80 mm roll; a manager refunds from here. */
 export function ReceiptPage() {
   const { saleId } = useParams({ from: '/app/pos/receipts/$saleId' });
-  const { print } = useSearch({ from: '/app/pos/receipts/$saleId' });
+  const { print, pdf } = useSearch({ from: '/app/pos/receipts/$saleId' });
   const { data: sale, error } = useQuery({
     queryKey: ['pos', 'sale', saleId],
     queryFn: async () => api.posSale(saleId),
   });
   const { data: user } = useQuery(meQuery);
   const store = useStore();
+  const [sending, setSending] = useState(pdf === true);
 
   // Straight from the till: print at once, the way a cash register does.
   useEffect(() => {
@@ -71,6 +73,9 @@ export function ReceiptPage() {
         <Button variant="secondary" onClick={() => void printReceipt(sale, store?.nameAr ?? '')}>
           طباعة مرة أخرى
         </Button>
+        <Button variant="secondary" onClick={() => setSending(true)}>
+          📄 PDF للزبون
+        </Button>
         {sale.kind === 'SALE' &&
           can(user, 'retail.sell') &&
           sale.lines.some((l) => l.quantity > l.refunded) && (
@@ -84,6 +89,7 @@ export function ReceiptPage() {
       </div>
 
       <Paper sale={sale} storeName={store?.nameAr ?? ''} />
+      {sending && <SendInvoice sale={sale} onClose={() => setSending(false)} />}
     </>
   );
 }

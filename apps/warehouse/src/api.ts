@@ -1051,6 +1051,13 @@ export interface MissingPiece {
   answeredAt: string | null;
 }
 
+/** How to reach the shop, as its online store says it (ADR-024). */
+export interface ShopContact {
+  whatsapp: string | null;
+  phone: string | null;
+  address: string | null;
+}
+
 export interface StoreSettings {
   whatsapp: string | null;
   phone: string | null;
@@ -1606,6 +1613,7 @@ export const api = {
     action: OrderAction,
     body: { note?: string; reason?: string; deliveryFee?: string },
   ) => post<OrderView>(`/orders/${id}/${action}`, body),
+  shopContact: async () => get<ShopContact>('/store/info'),
   storeSettings: async () => get<StoreSettings>('/store/settings'),
   setStoreSettings: async (input: StoreSettingsInput) =>
     request<StoreSettings>('PUT', '/store/settings', input),

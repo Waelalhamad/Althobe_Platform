@@ -487,3 +487,13 @@ export function owedOn(sale: { onAccount: string; onAccountUsd: string }): strin
     ? formatMoney(sale.onAccount, 'SYP')
     : formatMoney(sale.onAccountUsd, 'USD');
 }
+
+/** wa.me wants the number in international form, digits only; a local 09… is Syrian. */
+export function whatsappLink(phone: string): string {
+  let digits = phone.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  else if (digits.startsWith('0')) digits = `963${digits.slice(1)}`;
+  // 933… and 9639… are written without a sign, too.
+  else if (digits.length === 9 && digits.startsWith('9')) digits = `963${digits}`;
+  return `https://wa.me/${digits}`;
+}

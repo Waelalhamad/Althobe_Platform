@@ -1,4 +1,5 @@
 import { Button } from '@althobe/ui/components';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { AmountButton, AmountPad, useAmountKeys } from '../amount-pad';
 import type { PosSale } from '../api';
@@ -157,14 +158,23 @@ export function SaleDone({
         </div>
       )}
 
-      <Button
-        size="lg"
-        variant="secondary"
-        className="mb-auto min-h-16 px-10 text-2xl"
-        onClick={onClose}
-      >
-        زبون جديد
-      </Button>
+      <div className="mb-auto flex flex-wrap justify-center gap-3">
+        <Button size="lg" variant="secondary" className="min-h-16 px-10 text-2xl" onClick={onClose}>
+          زبون جديد
+        </Button>
+        {/* Kept on this computer only, until it is sent: nothing to open yet. */}
+        {!sale.offlineNo && (
+          <Link
+            to="/pos/receipts/$saleId"
+            params={{ saleId: sale.id }}
+            search={{ print: false, pdf: true }}
+          >
+            <Button size="lg" variant="secondary" className="min-h-16 text-xl">
+              📄 PDF للزبون
+            </Button>
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

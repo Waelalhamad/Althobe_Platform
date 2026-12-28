@@ -293,8 +293,10 @@ const routes = [
     getParentRoute: () => appRoute,
     path: '/pos/receipts/$saleId',
     // print=true: straight from the till, the receipt prints at once.
-    validateSearch: (search: Record<string, unknown>): { print: boolean } => ({
+    // pdf=true: the invoice to send opens at once (ADR-039).
+    validateSearch: (search: Record<string, unknown>): { print: boolean; pdf?: boolean } => ({
       print: search.print === true || search.print === 'true',
+      ...(search.pdf === true || search.pdf === 'true' ? { pdf: true } : {}),
     }),
     component: ReceiptPage,
   }),

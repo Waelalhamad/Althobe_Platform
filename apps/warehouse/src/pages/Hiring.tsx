@@ -24,7 +24,14 @@ import {
   type JobQuestion,
   type JobStatus,
 } from '../api';
-import { APPLICATION_STATUS, EDUCATION, errorText, JOB_STATUS, WORK_TYPE } from '../format';
+import {
+  APPLICATION_STATUS,
+  EDUCATION,
+  errorText,
+  JOB_STATUS,
+  WORK_TYPE,
+  whatsappLink,
+} from '../format';
 import { PAGES } from '../help';
 import { modeQuery } from '../queries';
 
@@ -1056,14 +1063,6 @@ function TextCard({ title, children }: { title: string; children: string }) {
       <p className="whitespace-pre-line">{children}</p>
     </Card>
   );
-}
-
-/** wa.me wants the number in international form, digits only; a local 09… is Syrian. */
-function whatsappLink(phone: string): string {
-  let digits = phone.replace(/\D/g, '');
-  if (digits.startsWith('00')) digits = digits.slice(2);
-  else if (digits.startsWith('0')) digits = `963${digits.slice(1)}`;
-  return `https://wa.me/${digits}`;
 }
 
 function Decision({ application: a }: { application: JobApplication }) {

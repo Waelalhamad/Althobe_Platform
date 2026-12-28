@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Invoice PDF (2026-12-28, ADR-039):** «📄 PDF للزبون» after a sale and on every receipt: a branded A5 invoice to
+share, download, or send in the customer's WhatsApp chat.
+
 **Debts in dollars at the till (2026-12-28, ADR-038):** a customer kept in dollars owes the dollar prices;
 part may be paid now in dollars or pounds, and what comes back goes off the account in dollars.
 
