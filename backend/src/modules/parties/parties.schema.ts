@@ -28,9 +28,36 @@ export const partiesQuerySchema = z.object({
 });
 
 /** Money out of a box to a supplier, or into a box from a customer; any box currency. */
-export const partyCashSchema = z.object({
-  boxId: z.uuid(),
-  amount: positive,
+export const partyCashSchema = z
+  .object({
+    boxId: z.uuid().optional(),
+    /** ADR-040: the owner's own money, through no box; `amount` in the party's currency. */
+    byOwner: z.boolean().default(false),
+    amount: positive,
+    /** The day it was really paid, when written later. */
+    paidOn: z.iso.date().optional(),
+    note: text(300).optional(),
+  })
+  .refine((v) => v.byOwner !== Boolean(v.boxId), {
+    message: 'From a box, or by the owner',
+    path: ['boxId'],
+  });
+
+export const undoPaymentSchema = z.object({ reason: z.string().trim().min(3).max(300) });
+
+/** كشف حساب (ADR-040). No `from`: since the last confirmation, or the first movement. */
+export const statementSchema = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+});
+
+/** تمت المطابقة: the closing balance both sides agreed on, in the party's minor units. */
+export const confirmStatementSchema = z.object({
+  through: z.iso.date(),
+  balance: z
+    .string()
+    .regex(/^-?\d{1,18}$/)
+    .transform((v) => BigInt(v)),
   note: text(300).optional(),
 });
 

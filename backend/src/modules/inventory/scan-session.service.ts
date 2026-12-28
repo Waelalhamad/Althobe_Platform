@@ -925,14 +925,17 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
           variantId: true,
           quantity: true,
           valueBaseAmount: true,
+          unitCostAmount: true,
           seq: true,
         },
       });
+      const pieces = new Map<string, VariantView>();
       const products = new Map<string, string>();
       const names = new Map<string, string>();
       for (const v of await deps.catalogue.variantsByIds(q, [
         ...new Set(came.map((m) => m.variantId)),
       ])) {
+        pieces.set(v.id, v);
         products.set(v.id, v.product.id);
         names.set(v.id, v.product.nameAr);
       }
@@ -979,14 +982,24 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
       return receipts.map(({ byCurrency, ...r }) => {
         const own = byReceipt.get(r.sessionId) ?? [];
         const lines = groupBy(own, (m) => m.variantId);
+        const goodsLines: ReceiptGoods[] = [];
         let valueNow = 0n;
         for (const [variantId, moves] of lines) {
           const quantity = moves.reduce((n, m) => n + m.quantity, 0);
           const cost = costNow(variantId, own[0]!.seq);
-          valueNow +=
-            cost === null
-              ? moves.reduce((n, m) => n + m.valueBaseAmount, 0n)
-              : cost * BigInt(quantity);
+          const value = moves.reduce((n, m) => n + m.valueBaseAmount, 0n);
+          const now = cost === null ? value : cost * BigInt(quantity);
+          valueNow += now;
+          const piece = pieces.get(variantId);
+          if (piece) {
+            goodsLines.push({
+              product: piece.product,
+              quantity,
+              value,
+              valueNow: now,
+              amount: moves.reduce((n, m) => n + (m.unitCostAmount ?? 0n) * BigInt(m.quantity), 0n),
+            });
+          }
         }
         return {
           ...r,
@@ -994,6 +1007,7 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
           /** What came in it: «يلك», «فروة»… */
           goods: [...new Set([...lines.keys()].flatMap((id) => names.get(id) ?? []))],
           valueNow,
+          lines: goodsLines,
         };
       });
     },
@@ -1068,6 +1082,17 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
 }
 
 export type ScanSessionService = ReturnType<typeof createScanSessionService>;
+
+/** One size of a receipt, for the supplier's statement (ADR-040). */
+export interface ReceiptGoods {
+  product: VariantView['product'];
+  quantity: number;
+  /** USD cents at the receipt's cost, and at the cost put right since. */
+  value: bigint;
+  valueNow: bigint;
+  /** At the receipt's cost, in the currency it was bought in. */
+  amount: bigint;
+}
 
 function groupBy<T, K>(rows: readonly T[], keyOf: (row: T) => K): Map<K, T[]> {
   const groups = new Map<K, T[]>();

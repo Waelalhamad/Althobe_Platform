@@ -1153,6 +1153,27 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await par.moveReceipts(request.params.id, request.body, writeContextOf(request)),
     }));
 
+    // ADR-040: statements to send, balances agreed on, and a payment written by mistake.
+    priv.get('/parties/:id/statement', async (request: Id) => ({
+      data: await par.statement(request.params.id, request.query, actorOf(request)),
+    }));
+
+    priv.post('/parties/:id/confirmations', async (request: Id) => ({
+      data: await par.confirmStatement(request.params.id, request.body, writeContextOf(request)),
+    }));
+
+    priv.post(
+      '/parties/:id/payments/:entryId/undo',
+      async (request: FastifyRequest<{ Params: { id: string; entryId: string } }>) => ({
+        data: await par.undoPayment(
+          request.params.id,
+          request.params.entryId,
+          request.body,
+          writeContextOf(request),
+        ),
+      }),
+    );
+
     priv.get('/parties/:id', async (request: Id) => ({
       data: await par.getParty(request.params.id, actorOf(request)),
     }));

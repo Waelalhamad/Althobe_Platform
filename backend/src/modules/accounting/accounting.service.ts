@@ -678,6 +678,8 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
      * What the two valuations leave is an exchange difference.
      */
     async postPartyEntry(tx: Tx, p: PartyPosting): Promise<string> {
+      const today = businessDate(new Date());
+      if (p.entryDate && p.entryDate > today) throw new DateInFutureError(p.entryDate);
       const control = await accountByRole(tx, p.side);
       const lines: DraftLine[] = [
         lineAtBase(control, p.control.currency, p.control.amount, p.control.base, {
@@ -703,7 +705,7 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
       const [id] = await postEntries(tx, [
         {
           voucherType: p.voucherType,
-          entryDate: businessDate(new Date()),
+          entryDate: p.entryDate ?? today,
           memo: p.memo,
           sourceType: p.sourceType,
           sourceId: p.sourceId,

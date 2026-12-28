@@ -1260,8 +1260,10 @@ export interface PartyDetail extends Party {
       | 'BILL_RECOST'
       | 'BILL_MOVED'
       | 'PAYMENT'
+      | 'PAYMENT_UNDO'
       | 'INVOICE'
       | 'RECEIPT'
+      | 'RECEIPT_UNDO'
       | 'POS_SALE'
       | 'POS_REFUND';
     amount: string;
@@ -1269,6 +1271,9 @@ export interface PartyDetail extends Party {
     sourceType: string;
     sourceId: string;
     journalEntryId: string | null;
+    /** The day it was really paid, when written later (ADR-040). */
+    paidOn: string | null;
+    undone: boolean;
     note: string | null;
     createdBy: string;
     createdAt: string;
@@ -1293,6 +1298,36 @@ export interface RecostResult {
   billed: string;
   right: string;
   difference: string;
+}
+
+/** كشف حساب (ADR-040): amounts in the party's minor units; below zero settles. */
+export interface StatementRow {
+  date: string;
+  kind: 'GOODS' | 'PAYMENT' | 'SALE' | 'RETURN' | 'ADJUSTMENT';
+  text: string;
+  quantity: number | null;
+  amount: string;
+  balance: string;
+  items: {
+    code: string;
+    name: string;
+    title: string;
+    quantity: number;
+    unit: string | null;
+    amount: string;
+  }[];
+}
+
+export interface PartyStatement {
+  currency: Currency;
+  from: string;
+  to: string;
+  opening: string;
+  owed: string;
+  settled: string;
+  closing: string;
+  rows: StatementRow[];
+  confirmation: { through: string; balance: string; by: string | null } | null;
 }
 
 export interface PartiesSummary {
@@ -1655,10 +1690,27 @@ export const api = {
   ) => request<Party>('PATCH', `/parties/${id}`, patch),
   settleParty: async (
     id: string,
-    input: { boxId: string; amount: string; note?: string },
+    input: { boxId?: string; byOwner?: boolean; amount: string; paidOn?: string; note?: string },
     idempotencyKey: string,
   ) =>
     request<{ balance: string }>('POST', `/parties/${id}/settle`, input, {
+      'idempotency-key': idempotencyKey,
+    }),
+  undoPayment: async (id: string, entryId: string, reason: string, idempotencyKey: string) =>
+    request<{ balance: string }>(
+      'POST',
+      `/parties/${id}/payments/${entryId}/undo`,
+      { reason },
+      { 'idempotency-key': idempotencyKey },
+    ),
+  partyStatement: async (id: string, params: { from?: string; to?: string }) =>
+    get<PartyStatement>(`/parties/${id}/statement?${query(params)}`),
+  confirmStatement: async (
+    id: string,
+    input: { through: string; balance: string },
+    idempotencyKey: string,
+  ) =>
+    request<{ through: string }>('POST', `/parties/${id}/confirmations`, input, {
       'idempotency-key': idempotencyKey,
     }),
   partiesSummary: async () => get<PartiesSummary>('/parties/summary'),

@@ -18,4 +18,6 @@ export interface PartyPosting {
   memo: string;
   lineMemo?: string;
   createdById: string;
+  /** YYYY-MM-DD, when not today (ADR-040); never after it. */
+  entryDate?: string;
 }

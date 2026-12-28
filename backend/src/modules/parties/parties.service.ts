@@ -2,7 +2,7 @@ import type { Party } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { writeAudit } from '../../shared/audit.js';
 import { inTransaction, type Db, type Queryable, type Tx } from '../../shared/db.js';
-import { NotFoundError } from '../../shared/errors.js';
+import { NotFoundError, ValidationError } from '../../shared/errors.js';
 import { uuidv7 } from '../../shared/ids.js';
 import { withIdempotency } from '../../shared/idempotency.js';
 import type { Currency } from '../../shared/money.js';
@@ -16,19 +16,24 @@ import { parse } from '../../shared/validation.js';
 import type { AccountingService } from '../accounting/accounting.service.js';
 import type { Branch } from '../accounting/accounting.types.js';
 import type { ScanSessionService } from '../inventory/scan-session.service.js';
+import { asDate, businessDate, isoDate } from '../accounting/posting.js';
 import { settledBase } from './parties-money.js';
+import { buildStatement, type Confirmation, type Movement } from './statement.js';
 import {
   CashMustCoverGoodsError,
   PartyCurrencyLockedError,
   PartyCurrencyMismatchError,
   PartyNotUsableError,
+  PaymentNotUndoableError,
   ReceiptHasSourceError,
   ReceiptNotOfPartyError,
+  StatementChangedError,
   UnassignedTooSmallError,
   WrongSessionKindError,
 } from './parties.errors.js';
 import {
   claimReceiptsSchema,
+  confirmStatementSchema,
   createPartySchema,
   goodsOutTermsSchema,
   moveReceiptsSchema,
@@ -37,6 +42,8 @@ import {
   receiptTermsSchema,
   recostBillsSchema,
   settleSchema,
+  statementSchema,
+  undoPaymentSchema,
   updatePartySchema,
   type PartyKind,
 } from './parties.schema.js';
@@ -147,23 +154,27 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
 
   /**
    * Money that settles part of what is outstanding: out of a box to a supplier, or into a box
-   * from a customer. The box may hold another currency; the party is credited the same value at
+   * from a customer; or, with no box, the owner's own (ADR-040), in the party's currency. The box may hold another currency; the party is credited the same value at
    * today's rates. Returns the party row.
    */
   async function settleWithBox(
     tx: Tx,
     party: Party,
-    box: { boxId: string; amount: bigint },
+    box: { boxId?: string; amount: bigint },
     r: {
       sourceType: string;
       sourceId: string;
       note: string | null;
       memo: string;
+      /** YYYY-MM-DD, when it was not today. */
+      paidOn?: string | null;
       ctx: ActorContext;
     },
   ) {
     const currency = party.currency as Currency;
-    const { currency: boxCurrency } = await deps.accounting.cashBox(tx, box.boxId);
+    const boxCurrency = box.boxId
+      ? (await deps.accounting.cashBox(tx, box.boxId)).currency
+      : currency;
     const boxValue = await deps.accounting.todayValue(boxCurrency, box.amount);
     const part =
       boxCurrency === currency ? box.amount : await deps.accounting.todayAmount(currency, boxValue);
@@ -180,13 +191,16 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       side,
       control: { currency, amount: -sign * part, base: -sign * base },
       // Customers pay in; suppliers are paid out.
-      other: { boxId: box.boxId, amount: sign * box.amount },
+      other: box.boxId
+        ? { boxId: box.boxId, amount: sign * box.amount }
+        : { role: 'OWNER_CURRENT', base: sign * boxValue },
       voucherType: party.kind === 'CUSTOMER' ? 'RECEIPT' : 'PAYMENT',
       sourceType: OWN,
       sourceId: id,
       branch: party.branch as Branch,
       memo: r.memo,
       createdById: r.ctx.userId,
+      ...(r.paidOn ? { entryDate: r.paidOn } : {}),
     });
     return tx.partyEntry.create({
       data: {
@@ -198,6 +212,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
         sourceType: r.sourceType === OWN ? OWN : r.sourceType,
         sourceId: r.sourceType === OWN ? id : r.sourceId,
         journalEntryId: entryId,
+        paidOn: r.paidOn ? asDate(r.paidOn) : null,
         note: r.note,
         createdById: r.ctx.userId,
       },
@@ -294,6 +309,105 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
     return entryId;
   }
 
+  async function lastConfirmation(q: Queryable, partyId: string) {
+    const row = await q.partyConfirmation.findFirst({
+      where: { partyId },
+      orderBy: { createdAt: 'desc' },
+      include: { createdBy: { select: { nameAr: true } } },
+    });
+    const confirmation: Confirmation | null = row && {
+      through: isoDate(row.through),
+      balance: row.balance,
+      createdAt: row.createdAt,
+    };
+    return { confirmation, note: row?.note ?? null, by: row?.createdBy.nameAr ?? null };
+  }
+
+  /**
+   * ADR-040: everything on a party's account as it happened. A supplier's goods come from their
+   * receipts, whole and at the cost they are billed at now; the rest from the account itself. The
+   * two always add up to the balance: what the receipts do not explain is shown, never dropped.
+   */
+  async function movementsOf(q: Queryable, party: Party): Promise<Movement[]> {
+    const entries = await q.partyEntry.findMany({
+      where: { partyId: party.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    const undone = new Set(entries.filter((e) => e.kind.endsWith('_UNDO')).map((e) => e.sourceId));
+    const movements: Movement[] = [];
+    let billed = 0n;
+    let lastBill: Date | null = null;
+    for (const e of entries) {
+      if (e.kind.startsWith('BILL')) {
+        billed += e.amount;
+        lastBill = e.createdAt;
+        continue;
+      }
+      if (e.kind.endsWith('_UNDO') || undone.has(e.id)) continue;
+      const settles = e.kind === 'PAYMENT' || e.kind === 'RECEIPT';
+      movements.push({
+        date: e.paidOn ? isoDate(e.paidOn) : businessDate(e.createdAt),
+        recordedAt: e.createdAt,
+        kind: settles ? 'PAYMENT' : e.kind === 'POS_REFUND' ? 'RETURN' : 'SALE',
+        text: e.note ?? '',
+        amount: e.amount,
+        items: [],
+      });
+    }
+    const usd = party.currency === 'USD';
+    for (const r of party.kind === 'SUPPLIER' ? await billsOf(q, party.id) : []) {
+      const date = businessDate(r.committedAt);
+      const total = usd ? r.billed : r.lines.reduce((s, l) => s + l.amount, 0n);
+      // Billed at the cost put right since, or still at the receipt's (ADR-030).
+      const right = usd && r.billed === r.valueNow;
+      let explained = 0n;
+      for (const l of r.lines) {
+        const amount = right ? l.valueNow : usd ? l.value : l.amount;
+        explained += amount;
+        const pieces = BigInt(l.quantity);
+        movements.push({
+          date,
+          recordedAt: r.committedAt,
+          kind: 'GOODS',
+          text: l.product.nameAr,
+          amount,
+          items: [
+            {
+              code: l.product.code,
+              name: l.product.nameAr,
+              title: l.product.title,
+              quantity: l.quantity,
+              unit: pieces !== 0n && amount % pieces === 0n ? amount / pieces : null,
+              amount,
+            },
+          ],
+        });
+      }
+      if (total !== explained) {
+        movements.push({
+          date,
+          recordedAt: r.committedAt,
+          kind: 'ADJUSTMENT',
+          text: 'تعديل سعر بضاعة',
+          amount: total - explained,
+          items: [],
+        });
+      }
+      billed -= total;
+    }
+    if (billed !== 0n && lastBill) {
+      movements.push({
+        date: businessDate(lastBill),
+        recordedAt: lastBill,
+        kind: 'ADJUSTMENT',
+        text: 'تعديل على الحساب',
+        amount: billed,
+        items: [],
+      });
+    }
+    return movements;
+  }
+
   /** Costs put right are in dollars: only a supplier kept in dollars can follow them. */
   function inDollars(party: Party): Party {
     if (party.currency !== 'USD') {
@@ -343,6 +457,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
         orderBy: { createdAt: 'asc' },
         include: { createdBy: { select: { nameAr: true } } },
       });
+      const undone = new Set(rows.filter((r) => r.kind.endsWith('_UNDO')).map((r) => r.sourceId));
       let running = 0n;
       const entries = rows.map((r) => {
         running += r.amount;
@@ -354,6 +469,8 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
           sourceType: r.sourceType,
           sourceId: r.sourceId,
           journalEntryId: r.journalEntryId,
+          paidOn: r.paidOn && isoDate(r.paidOn),
+          undone: undone.has(r.id),
           note: r.note,
           createdBy: r.createdBy.nameAr,
           createdAt: r.createdAt,
@@ -431,15 +548,18 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
           async () => {
             const party = await lockParty(tx, partyId);
             if (!party.isActive) throw new PartyNotUsableError(partyId, 'INACTIVE');
+            const today = businessDate(new Date());
+            const paidOn = data.paidOn && data.paidOn !== today ? data.paidOn : null;
             const row = await settleWithBox(
               tx,
               party,
-              { boxId: data.boxId, amount: data.amount },
+              data.boxId ? { boxId: data.boxId, amount: data.amount } : { amount: data.amount },
               {
                 sourceType: OWN,
                 sourceId: '',
                 note: data.note ?? null,
-                memo: `${party.kind === 'CUSTOMER' ? 'قبض من' : 'دفعة إلى'} ${party.nameAr}${data.note ? ` — ${data.note}` : ''}`,
+                memo: `${party.kind === 'CUSTOMER' ? 'قبض من' : 'دفعة إلى'} ${party.nameAr}${data.byOwner ? ' — من المالك، برا الصناديق' : ''}${paidOn ? ` — صارت ${paidOn} وانسجّلت ${today}` : ''}${data.note ? ` — ${data.note}` : ''}`,
+                paidOn,
                 ctx,
               },
             );
@@ -448,9 +568,142 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
               action: 'parties.settle',
               entityType: 'party',
               entityId: partyId,
-              after: { boxId: data.boxId, amount: data.amount, partyAmount: -row.amount },
+              after: {
+                boxId: data.boxId ?? null,
+                byOwner: data.byOwner,
+                paidOn,
+                amount: data.amount,
+                partyAmount: -row.amount,
+              },
             });
             return { entryId: row.journalEntryId, balance: (await owedBy(tx, partyId)).amount };
+          },
+        ),
+      );
+    },
+
+    /**
+     * A payment or a collection written by mistake (ADR-040): its entry is reversed, today, and what
+     * was owed is owed again. The statement shows neither.
+     */
+    async undoPayment(partyId: string, entryId: string, input: unknown, ctx: WriteContext) {
+      assertPermission(ctx, PERMISSIONS.parties.manage);
+      const data = parse(undoPaymentSchema, input);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          {
+            key: ctx.idempotencyKey,
+            operation: 'parties.payment.undo',
+            request: { partyId, entryId, ...data },
+          },
+          async () => {
+            const party = await lockParty(tx, partyId);
+            const entry = await tx.partyEntry.findUnique({ where: { id: entryId } });
+            if (!entry || entry.partyId !== partyId) throw new NotFoundError('payment', entryId);
+            const kind = `${entry.kind}_UNDO`;
+            const again = await tx.partyEntry.count({ where: { kind, sourceId: entryId } });
+            if (!['PAYMENT', 'RECEIPT'].includes(entry.kind) || !entry.journalEntryId || again) {
+              throw new PaymentNotUndoableError(entryId);
+            }
+            const journalEntryId = await deps.accounting.reverseSystemEntry(
+              tx,
+              entry.journalEntryId,
+              {
+                createdById: ctx.userId,
+                memo: `تراجع عن ${party.kind === 'CUSTOMER' ? 'قبض من' : 'دفعة إلى'} ${party.nameAr} — ${data.reason}`,
+              },
+            );
+            await tx.partyEntry.create({
+              data: {
+                partyId,
+                kind,
+                amount: -entry.amount,
+                amountBase: -entry.amountBase,
+                sourceType: OWN,
+                sourceId: entryId,
+                journalEntryId,
+                note: data.reason,
+                createdById: ctx.userId,
+              },
+            });
+            await writeAudit(tx, {
+              actorId: ctx.userId,
+              action: 'parties.payment.undo',
+              entityType: 'party',
+              entityId: partyId,
+              after: { entryId, amount: entry.amount, reason: data.reason },
+            });
+            return { balance: (await owedBy(tx, partyId)).amount };
+          },
+        ),
+      );
+    },
+
+    // ─── كشف حساب (ADR-040) ──────────────────────────────────────────────────────────────────
+
+    /** What a supplier or a customer would recognise, to send: from the last balance agreed on. */
+    async statement(partyId: string, input: unknown, ctx: ActorContext) {
+      assertPermission(ctx, PERMISSIONS.parties.read);
+      const data = parse(statementSchema, input ?? {});
+      const party = await db.party.findUnique({ where: { id: partyId } });
+      if (!party) throw new NotFoundError('party', partyId);
+      const { confirmation, ...last } = await lastConfirmation(db, partyId);
+      return {
+        ...buildStatement(party.currency as Currency, await movementsOf(db, party), confirmation, {
+          from: data.from,
+          to: data.to ?? businessDate(new Date()),
+        }),
+        confirmation: confirmation && {
+          through: confirmation.through,
+          balance: confirmation.balance,
+          ...last,
+        },
+      };
+    },
+
+    /** تمت المطابقة: both sides agree on this balance; the next statement opens on it. */
+    async confirmStatement(partyId: string, input: unknown, ctx: WriteContext) {
+      assertPermission(ctx, PERMISSIONS.parties.manage);
+      const data = parse(confirmStatementSchema, input);
+      const today = businessDate(new Date());
+      if (data.through > today) {
+        throw new ValidationError([{ path: 'through', message: 'Not after today' }]);
+      }
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          {
+            key: ctx.idempotencyKey,
+            operation: 'parties.statement.confirm',
+            request: { partyId, ...data },
+          },
+          async () => {
+            const party = await lockParty(tx, partyId);
+            const { closing } = buildStatement(
+              party.currency as Currency,
+              await movementsOf(tx, party),
+              null,
+              { to: data.through },
+            );
+            if (closing !== data.balance) throw new StatementChangedError(data.balance, closing);
+            await tx.partyConfirmation.create({
+              data: {
+                partyId,
+                through: asDate(data.through),
+                balance: closing,
+                note: data.note ?? null,
+                createdById: ctx.userId,
+              },
+            });
+            await writeAudit(tx, {
+              actorId: ctx.userId,
+              action: 'parties.statement.confirm',
+              entityType: 'party',
+              entityId: partyId,
+              after: { through: data.through, balance: closing, note: data.note ?? null },
+            });
+            return { through: data.through, balance: closing };
           },
         ),
       );
@@ -903,7 +1156,9 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
     /** A supplier's receipts: what came, what each is billed at, and what it cost in truth. */
     async receiptsOf(partyId: string, ctx: ActorContext) {
       assertPermission(ctx, PERMISSIONS.parties.manage);
-      return (await billsOf(db, partyId)).map(({ value: _, valueNow: __, ...r }) => r).reverse();
+      return (await billsOf(db, partyId))
+        .map(({ value: _, valueNow: __, lines: ___, ...r }) => r)
+        .reverse();
     },
 
     /**

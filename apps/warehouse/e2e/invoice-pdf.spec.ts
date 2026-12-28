@@ -91,7 +91,7 @@ test('an invoice to send: one page from the till, and as many as it needs', asyn
   };
   const dialog = page.getByRole('dialog', { name: 'فاتورة PDF للزبون' });
   const download = async (to: string) => {
-    await expect(dialog.getByAltText('شكل الفاتورة')).toBeVisible();
+    await expect(dialog.getByAltText('شكل الملف')).toBeVisible();
     const got = page.waitForEvent('download');
     await dialog.getByRole('button', { name: '⬇ نزّل الملف' }).click();
     const file = await got;
@@ -170,13 +170,13 @@ test('an invoice to send: one page from the till, and as many as it needs', asyn
     }),
   );
   await page.goto(`/pos/receipts/${long}?pdf=true`);
-  await expect(dialog.getByAltText('شكل الفاتورة')).toBeVisible();
-  const before = await dialog.getByAltText('شكل الفاتورة').getAttribute('src');
+  await expect(dialog.getByAltText('شكل الملف')).toBeVisible();
+  const before = await dialog.getByAltText('شكل الملف').getAttribute('src');
   await dialog.getByLabel('اسم الزبون (اختياري)').fill('محمد الأحمد');
   await expect
     .poll(async () =>
-      (await dialog.getByAltText('شكل الفاتورة').count())
-        ? dialog.getByAltText('شكل الفاتورة').getAttribute('src')
+      (await dialog.getByAltText('شكل الملف').count())
+        ? dialog.getByAltText('شكل الملف').getAttribute('src')
         : before,
     )
     .not.toBe(before);

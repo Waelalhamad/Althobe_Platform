@@ -61,6 +61,10 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Statements of account (2026-12-28, ADR-040):** on a supplier's or customer's page, goods and payments by day
+with a PDF to send, short or detailed; payments written later or paid by the owner, undoing one, and
+«تمت المطابقة», which the next statement opens on.
+
 **Invoice PDF (2026-12-28, ADR-039):** «📄 PDF للزبون» after a sale and on every receipt: a branded A5 invoice to
 share, download, or send in the customer's WhatsApp chat.
 

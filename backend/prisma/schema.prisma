@@ -177,6 +177,7 @@ model User {
   payrollRunsApproved  PayrollRun[]          @relation("PayrollRunApprovedBy")
   payrollPayments      PayrollPayment[]
   employeeAdvances     EmployeeAdvance[]
+  partyConfirmations PartyConfirmation[]
   partyEntries         PartyEntry[]
   receiptTerms         ReceiptTerms[]
   jobPostings          JobPosting[]
@@ -1247,15 +1248,34 @@ model Party {
   entries      PartyEntry[]
   posSales     PosSale[]
   receiptTerms ReceiptTerms[]
+  confirmations PartyConfirmation[]
 
   @@index([kind, nameAr], map: "idx_parties_kind_name")
   @@map("parties")
 }
 
+/// ADR-040: a balance both sides agreed on, through a day; append-only, the latest stands.
+model PartyConfirmation {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  partyId     String   @map("party_id") @db.Uuid
+  through     DateTime @db.Date
+  balance     BigInt
+  note        String?
+  createdById String   @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  party     Party @relation(fields: [partyId], references: [id])
+  createdBy User  @relation(fields: [createdById], references: [id])
+
+  @@index([partyId, createdAt], map: "idx_party_confirmations_party")
+  @@map("party_confirmations")
+}
+
 model PartyEntry {
   id             String   @id @default(uuid(7)) @db.Uuid
   partyId        String   @map("party_id") @db.Uuid
-  // BILL · PAYMENT · INVOICE · RECEIPT · POS_SALE · POS_REFUND
+  // BILL · BILL_CORRECTION · BILL_RECOST · BILL_MOVED · PAYMENT · PAYMENT_UNDO · INVOICE · RECEIPT ·
+  // RECEIPT_UNDO · POS_SALE · POS_REFUND
   kind           String
   // > 0: more outstanding; < 0: settled. Minor units of the party's currency.
   amount         BigInt
@@ -1265,6 +1285,8 @@ model PartyEntry {
   journalEntryId String?  @map("journal_entry_id") @db.Uuid
   // ADR-030: the receipt a BILL_RECOST or BILL_MOVED row is about.
   receiptId      String?  @map("receipt_id") @db.Uuid
+  // ADR-040: when the money really changed hands, if it was written later.
+  paidOn         DateTime? @map("paid_on") @db.Date
   note           String?
   createdById    String   @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

@@ -53,6 +53,7 @@ test('a receipt goes to its supplier, and the debt follows the right cost', asyn
   await move.click();
   await page.locator('button', { hasText: /انقل 1 استلام|تأكيد|أكيد|متأكد/ }).click();
   await expect(page.getByText('لا شيء')).toBeVisible();
+  await page.getByRole('button', { name: /حركات المحاسبة/ }).click();
   await expect(page.getByText('نقل استلام')).toBeVisible();
 
   // ── The cost is put right: the right supplier's page says so, and one press follows it ───────
@@ -68,5 +69,6 @@ test('a receipt goes to its supplier, and the debt follows the right cost', asyn
   await page.locator('button', { hasText: /عدّل الدين حسب|تأكيد|أكيد|متأكد/ }).click();
   await expect(page.getByText('الدين مو على الكلفة الصحيحة')).toBeHidden();
   await expect(page.getByText('749 $').first()).toBeVisible();
+  await page.getByRole('button', { name: /حركات المحاسبة/ }).click();
   await expect(page.getByText('تعديل حسب الكلفة')).toBeVisible();
 });

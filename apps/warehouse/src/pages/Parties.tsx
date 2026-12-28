@@ -33,6 +33,7 @@ import {
   toUsdCents,
 } from '../format';
 import { PAGES } from '../help';
+import { StatementCard } from './Statement';
 import {
   boxesQuery,
   can,
@@ -426,8 +427,10 @@ const ENTRY_KIND: Record<string, string> = {
   BILL_RECOST: 'تعديل حسب الكلفة',
   BILL_MOVED: 'نقل استلام',
   PAYMENT: 'دفعنا له',
+  PAYMENT_UNDO: 'تراجع عن دفعة',
   INVOICE: 'فاتورة جملة',
   RECEIPT: 'قبضنا منه',
+  RECEIPT_UNDO: 'تراجع عن قبض',
   POS_SALE: 'أخذ من المتجر على الحساب',
   POS_REFUND: 'رجّع بضاعة',
 };
@@ -439,6 +442,7 @@ export function PartyPage() {
   const { data: p, error } = useQuery(partyQuery(partyId));
   const [editing, setEditing] = useState(false);
   const [settling, setSettling] = useState(false);
+  const [showEntries, setShowEntries] = useState(false);
   const refresh = useRefreshParties();
   const toggle = useMutation({
     mutationFn: async () => api.updateParty(partyId, { isActive: !p!.isActive }),
@@ -497,15 +501,16 @@ export function PartyPage() {
         )}
       </div>
 
-      {manage && !customer && p.isActive && <ClaimReceipts party={p} />}
-      {manage && !customer && p.isActive && p.currency === 'USD' && <SupplierBills party={p} />}
       {editing && <PartyForm kind={p.kind} party={p} onDone={() => setEditing(false)} />}
       {settling && <SettleForm party={p} onDone={() => setSettling(false)} />}
+      <StatementCard party={p} manage={manage} />
+      {manage && !customer && p.isActive && p.currency === 'USD' && <SupplierBills party={p} />}
+      {manage && !customer && p.isActive && <ClaimReceipts party={p} />}
 
-      <h2 className="mb-2 text-lg font-bold">كشف الحساب</h2>
-      {p.entries.length === 0 ? (
-        <p className="text-ink-muted">لا توجد حركات بعد.</p>
-      ) : (
+      <Button variant="ghost" onClick={() => setShowEntries((v) => !v)}>
+        {showEntries ? '▴ إخفاء حركات المحاسبة' : `▾ حركات المحاسبة (${p.entries.length})`}
+      </Button>
+      {showEntries && p.entries.length > 0 && (
         <Card className="overflow-x-auto p-0">
           <table className="w-full">
             <thead className="bg-blush text-sm text-ink-muted">
@@ -514,15 +519,16 @@ export function PartyPage() {
                 <th className="p-2 text-start">الحركة</th>
                 <th className="p-2 text-start">المبلغ</th>
                 <th className="p-2 text-start">الرصيد</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {p.entries.map((e) => (
                 <tr key={e.id} className="border-t border-stone">
                   <td className="tabular p-2 text-ink-muted">
-                    {new Date(e.createdAt).toLocaleDateString('ar-SY-u-nu-latn')}
+                    {new Date(e.paidOn ?? e.createdAt).toLocaleDateString('ar-SY-u-nu-latn')}
                   </td>
-                  <td className="p-2">
+                  <td className={`p-2 ${e.undone ? 'line-through opacity-60' : ''}`}>
                     {e.journalEntryId ? (
                       <Link
                         to="/finance/entries/$entryId"
@@ -541,6 +547,11 @@ export function PartyPage() {
                     {formatMoney(e.amount.replace('-', ''), p.currency)}
                   </td>
                   <td className="tabular p-2">{formatMoney(e.balance, p.currency)}</td>
+                  <td className="p-2">
+                    {manage && !e.undone && (e.kind === 'PAYMENT' || e.kind === 'RECEIPT') && (
+                      <UndoPayment partyId={p.id} entryId={e.id} />
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -548,6 +559,51 @@ export function PartyPage() {
         </Card>
       )}
     </>
+  );
+}
+
+/** A payment written by mistake (ADR-040): both it and its undoing stay here, and off the statement. */
+function UndoPayment({ partyId, entryId }: { partyId: string; entryId: string }) {
+  const refresh = useRefreshParties();
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [key] = useState(() => crypto.randomUUID());
+  const undo = useMutation({
+    mutationFn: async () => api.undoPayment(partyId, entryId, reason.trim(), key),
+    onSuccess: async () => {
+      toast('انلغت الدفعة، ورجع الرصيد متل ما كان');
+      await refresh();
+    },
+  });
+  if (!asking) {
+    return (
+      <Button variant="ghost" onClick={() => setAsking(true)}>
+        تراجع
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Input
+        autoFocus
+        value={reason}
+        placeholder="ليش؟ مثال: المبلغ غلط"
+        aria-label="سبب التراجع"
+        onChange={(e) => setReason(e.target.value)}
+      />
+      <Button
+        variant="danger"
+        disabled={reason.trim().length < 3 || undo.isPending}
+        onClick={() => undo.mutate()}
+      >
+        الغِ الدفعة
+      </Button>
+      <Button variant="ghost" onClick={() => setAsking(false)}>
+        رجوع
+      </Button>
+      {undo.error && <Alert>{errorText(undo.error)}</Alert>}
+    </div>
   );
 }
 
@@ -830,8 +886,12 @@ function SettleForm({ party, onDone }: { party: Party; onDone: () => void }) {
   const [boxId, setBoxId] = useState(own?.account.id ?? '');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
-  const [key] = useState(() => crypto.randomUUID());
-  const box = usable.find((b) => b.account.id === boxId);
+  // ADR-040: money that never went through a box here, and a payment from before.
+  const [byOwner, setByOwner] = useState(false);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Damascus' }).format();
+  const [paidOn, setPaidOn] = useState(today);
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const box = byOwner ? undefined : usable.find((b) => b.account.id === boxId);
   const currency = box?.account.currency ?? party.currency;
   const minor = toMinorUnits(amount, currency);
   const customer = party.kind === 'CUSTOMER';
@@ -848,11 +908,26 @@ function SettleForm({ party, onDone }: { party: Party; onDone: () => void }) {
       : null;
   const save = useMutation({
     mutationFn: async () =>
-      api.settleParty(party.id, { boxId, amount: minor!, note: note || undefined }, key),
+      api.settleParty(
+        party.id,
+        {
+          ...(byOwner ? { byOwner } : { boxId }),
+          amount: minor!,
+          ...(paidOn !== today ? { paidOn } : {}),
+          note: note.trim() || undefined,
+        },
+        key,
+      ),
     onSuccess: async () => {
       await refresh();
       toast(customer ? 'تم القبض' : 'تم الدفع');
-      onDone();
+      if (paidOn === today) onDone();
+      else {
+        // Old payments come in lists: ready for the next one.
+        setAmount('');
+        setNote('');
+        setKey(crypto.randomUUID());
+      }
     },
   });
 
@@ -868,7 +943,25 @@ function SettleForm({ party, onDone }: { party: Party; onDone: () => void }) {
         }}
         className="flex flex-wrap items-end gap-3"
       >
-        <div className="w-64">
+        <div className="flex w-full flex-wrap gap-2">
+          <Chip selected={!byOwner} onClick={() => setByOwner(false)}>
+            {customer ? 'دخلت صندوق' : 'من صندوق'}
+          </Chip>
+          <Chip selected={byOwner} onClick={() => setByOwner(true)}>
+            {customer ? 'قبضها المالك، برا الصناديق' : 'دفعها المالك، برا الصناديق'}
+          </Chip>
+        </div>
+        <div className="w-44">
+          <Field label={customer ? 'تاريخ القبض' : 'تاريخ الدفع'}>
+            <Input
+              type="date"
+              value={paidOn}
+              max={today}
+              onChange={(e) => setPaidOn(e.target.value || today)}
+            />
+          </Field>
+        </div>
+        <div className={byOwner ? 'hidden' : 'w-64'}>
           <Field label={customer ? 'دخلت إلى صندوق' : 'طلعت من صندوق'}>
             <Select value={boxId} onChange={(e) => setBoxId(e.target.value)}>
               <option value="">— اختر —</option>
@@ -895,11 +988,14 @@ function SettleForm({ party, onDone }: { party: Party; onDone: () => void }) {
           </Field>
         </div>
         <div className="w-56">
-          <Field label="ملاحظة">
+          <Field label="ملاحظة" hint="بتطلع على كشف الحساب">
             <Input value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
         </div>
-        <Button type="submit" disabled={!boxId || !minor || minor === '0' || save.isPending}>
+        <Button
+          type="submit"
+          disabled={(!byOwner && !boxId) || !minor || minor === '0' || save.isPending}
+        >
           تسجيل
         </Button>
         <Button variant="ghost" onClick={onDone}>

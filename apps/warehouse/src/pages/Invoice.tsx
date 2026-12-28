@@ -1,20 +1,14 @@
-import { Alert, Button, Field, Input } from '@althobe/ui/components';
+import { Field, Input } from '@althobe/ui/components';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
-import { api, type PosSale, type ShopContact } from '../api';
-import { errorText, formatMoney, owedOn, payWayName, whatsappLink } from '../format';
-import { pdfOf } from '../pdf';
-import { captureElement } from '../print';
+import { useState } from 'react';
+import type { PosSale } from '../api';
+import { A5 } from '../document-pdf';
+import { formatMoney, owedOn, payWayName } from '../format';
 import { partiesQuery } from '../queries';
-import { Sheet } from './PayWays';
+import { SendPdf } from './SendPdf';
 
 // فاتورة PDF (ADR-039): what is sent to the customer. A5, so it reads on a phone without zooming and
 // prints on any paper. The same facts as the paper from the till (Receipt.tsx).
-
-const SIZE = { widthMm: 148, heightMm: 210 };
-const DPI = 220;
 
 export const receiptName = (sale: PosSale) =>
   sale.offlineNo ? sale.offlineNo : `${sale.receiptYear}/${sale.receiptNo}`;
@@ -22,7 +16,6 @@ export const receiptName = (sale: PosSale) =>
 interface InvoiceData {
   sale: PosSale;
   customer: string;
-  shop: ShopContact | null;
 }
 
 type RowData =
@@ -59,7 +52,7 @@ function Header({ sale, customer }: InvoiceData) {
   const name = customer || sale.party?.nameAr || sale.member?.nameAr;
   const at = new Date(sale.createdAt);
   return (
-    <div data-part="header" className="pb-4">
+    <div className="pb-4">
       <div className="flex items-center justify-between">
         <img src="/logo.svg" alt="" className="h-24" />
         <div className="text-end">
@@ -92,10 +85,7 @@ const COLUMNS = 'grid grid-cols-[1fr_2.5rem_5.25rem_5.5rem] gap-2 px-3';
 
 function TableHead() {
   return (
-    <div
-      data-part="head"
-      className={`${COLUMNS} rounded-t-lg bg-brand py-1.5 text-sm font-bold text-white`}
-    >
+    <div className={`${COLUMNS} rounded-t-lg bg-brand py-1.5 text-sm font-bold text-white`}>
       <div>الصنف</div>
       <div className="text-center">العدد</div>
       <div className="text-end">السعر</div>
@@ -107,13 +97,11 @@ function TableHead() {
 function TableRow({ row }: { row: RowData }) {
   if ('label' in row) {
     return (
-      <div data-part="row" className="border-b border-stone bg-blush px-3 py-1 text-sm font-bold">
-        {row.label}
-      </div>
+      <div className="border-b border-stone bg-blush px-3 py-1 text-sm font-bold">{row.label}</div>
     );
   }
   return (
-    <div data-part="row" className={`${COLUMNS} items-center border-b border-stone py-1.5 text-sm`}>
+    <div className={`${COLUMNS} items-center border-b border-stone py-1.5 text-sm`}>
       <div>
         <div className="text-base leading-snug font-bold">{row.name}</div>
         <div className="text-xs leading-snug text-ink-muted">{row.title}</div>
@@ -150,7 +138,7 @@ function Totals({ sale }: InvoiceData) {
     </div>
   );
   return (
-    <div data-part="totals" className="flex justify-end pt-3">
+    <div className="flex justify-end pt-3">
       <div className="w-72">
         {sale.discount !== '0' && (
           <>
@@ -197,81 +185,9 @@ function Totals({ sale }: InvoiceData) {
   );
 }
 
-function Footer({ shop, page, pages }: { shop: ShopContact | null; page: number; pages: number }) {
-  // A number keeps its own direction: in an Arabic line its groups would swap places.
-  const number = (label: string, n: string) => (
-    <>
-      {label}: <span dir="ltr">{n}</span>
-    </>
-  );
-  const contacts = [
-    shop?.address,
-    shop?.phone && number('هاتف', shop.phone),
-    shop?.whatsapp && number('واتساب', `+${shop.whatsapp}`),
-  ].filter(Boolean);
-  return (
-    <div data-part="footer" className="border-t-2 border-brand pt-3 text-center">
-      <div className="font-bold">شكراً لثقتكم بنا</div>
-      <div className="text-sm text-brand">أصالة الآباء بأيدي الأبناء</div>
-      {contacts.length > 0 && (
-        <div className="mt-1 text-xs text-ink-muted">
-          {contacts.map((c, i) => (
-            <span key={i}>
-              {i > 0 && ' · '}
-              <bdi>{c}</bdi>
-            </span>
-          ))}
-        </div>
-      )}
-      {pages > 1 && (
-        <div data-part="number" className="tabular pt-1 text-xs text-ink-muted">
-          صفحة {page} من {pages}
-        </div>
-      )}
-    </div>
-  );
-}
-
-const PADDING = 'px-10 pt-5 pb-5';
-
-function Page({
-  data,
-  rows,
-  page,
-  pages,
-}: {
-  data: InvoiceData;
-  rows: RowData[];
-  page: number;
-  pages: number;
-}) {
-  return (
-    <div dir="rtl" className="bg-white text-ink" style={{ width: '148mm', height: '210mm' }}>
-      <div className="flex h-full flex-col">
-        <div className="h-2.5 shrink-0 bg-brand" />
-        <div className={`flex flex-1 flex-col ${PADDING}`}>
-          {page === 1 ? <Header {...data} /> : <NextHeader sale={data.sale} />}
-          {rows.length > 0 && (
-            <div>
-              <TableHead />
-              {rows.map((r, i) => (
-                <TableRow key={i} row={r} />
-              ))}
-            </div>
-          )}
-          {page === pages && <Totals {...data} />}
-          <div className="mt-auto">
-            <Footer shop={data.shop} page={page} pages={pages} />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function NextHeader({ sale }: { sale: PosSale }) {
   return (
-    <div data-part="next" className="flex items-center justify-between pb-4">
+    <div className="flex items-center justify-between pb-4">
       <img src="/logo-mark.svg" alt="" className="h-12" />
       <div className="tabular font-bold">
         تابع فاتورة <span dir="ltr">{receiptName(sale)}</span>
@@ -280,121 +196,8 @@ function NextHeader({ sale }: { sale: PosSale }) {
   );
 }
 
-/** Which rows go on which page: measured, for a piece's name may take one line or three. */
-export function paginate(
-  heights: number[],
-  room: { first: number; next: number },
-  totals: number,
-): number[][] {
-  const pages: number[][] = [[]];
-  let left = room.first;
-  heights.forEach((h, i) => {
-    if (h > left && pages.at(-1)!.length > 0) {
-      pages.push([]);
-      left = room.next;
-    }
-    pages.at(-1)!.push(i);
-    left -= h;
-  });
-  if (totals > left) {
-    // The totals never stand alone: the last piece goes with them.
-    const last = pages.at(-1)!;
-    pages.push(last.length > 1 ? [last.pop()!] : []);
-  }
-  return pages;
-}
-
-async function measured(data: InvoiceData, rows: RowData[]) {
-  const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-20000px;top:0;width:148mm';
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  try {
-    flushSync(() =>
-      root.render(
-        <div dir="rtl">
-          <div className={PADDING} data-part="frame">
-            <Header {...data} />
-            <NextHeader sale={data.sale} />
-            <TableHead />
-            {rows.map((r, i) => (
-              <TableRow key={i} row={r} />
-            ))}
-            <Totals {...data} />
-            <Footer shop={data.shop} page={2} pages={2} />
-          </div>
-          <div data-part="page" style={{ height: '210mm' }} />
-        </div>,
-      ),
-    );
-    await document.fonts.ready;
-    const of = (part: string) =>
-      [...host.querySelectorAll<HTMLElement>(`[data-part="${part}"]`)].map(
-        (n) => n.getBoundingClientRect().height,
-      );
-    const frame = getComputedStyle(host.querySelector('[data-part="frame"]')!);
-    // The red band on top, the paddings, the table's head, the footer, and a little air.
-    const room =
-      of('page')[0]! -
-      parseFloat(frame.paddingTop) -
-      parseFloat(frame.paddingBottom) -
-      of('head')[0]! -
-      of('footer')[0]! -
-      12;
-    const rowsHeight = of('row').reduce((n, h) => n + h, 0);
-    // On one page there is no page number to leave room for.
-    const alone = room - of('header')[0]! + of('number')[0]!;
-    if (rowsHeight + of('totals')[0]! <= alone) return [rows.map((_, i) => i)];
-    return paginate(
-      of('row'),
-      { first: room - of('header')[0]!, next: room - of('next')[0]! },
-      of('totals')[0]!,
-    );
-  } finally {
-    root.unmount();
-    host.remove();
-  }
-}
-
-/** The invoice as a file, and its first page to look at before sending. */
-export async function invoicePdf(data: InvoiceData): Promise<{ file: File; preview: string }> {
-  const rows = rowsOf(data.sale);
-  const split = await measured(data, rows);
-  const canvases: HTMLCanvasElement[] = [];
-  for (const [i, on] of split.entries()) {
-    canvases.push(
-      await captureElement(
-        <Page data={data} rows={on.map((r) => rows[r]!)} page={i + 1} pages={split.length} />,
-        SIZE.widthMm,
-        DPI,
-        SIZE.heightMm,
-      ),
-    );
-  }
-  const title = `فاتورة الثوب العربي ${receiptName(data.sale).replace('/', '-')}`;
-  const blob = await pdfOf(canvases, SIZE, title);
-  return {
-    file: new File([blob], `${title}.pdf`, { type: 'application/pdf' }),
-    preview: canvases[0]!.toDataURL('image/jpeg', 0.8),
-  };
-}
-
-function save(file: File) {
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-/** إرسال الفاتورة: the file is made as soon as this opens, so one press sends it. */
+/** إرسال الفاتورة: the customer's name is typed for this file only; it is not saved. */
 export function SendInvoice({ sale, onClose }: { sale: PosSale; onClose: () => void }) {
-  const { data: shop, isLoading } = useQuery({
-    queryKey: ['shop-contact'],
-    queryFn: api.shopContact,
-    retry: false,
-  });
   const { data: customers } = useQuery({
     ...partiesQuery('CUSTOMER'),
     enabled: Boolean(sale.party),
@@ -402,102 +205,28 @@ export function SendInvoice({ sale, onClose }: { sale: PosSale; onClose: () => v
   });
   const known = sale.party && customers?.find((c) => c.id === sale.party!.id)?.phone;
   const [name, setName] = useState(sale.party?.nameAr ?? sale.member?.nameAr ?? '');
-  const [typed, setPhone] = useState<string | null>(null);
-  const phone = typed ?? known ?? '';
-  const [made, setMade] = useState<{ file: File; preview: string } | null>(null);
-  const [error, setError] = useState<ReactNode>(null);
-
-  useEffect(() => {
-    if (isLoading) return;
-    let stale = false;
-    setMade(null);
-    // Not at every letter of the name.
-    const t = setTimeout(() => {
-      invoicePdf({ sale, customer: name.trim(), shop: shop ?? null })
-        .then((m) => !stale && setMade(m))
-        .catch(() => !stale && setError('ما زبط تجهيز الملف. سكّر النافذة وجرّب مرة تانية'));
-    }, 400);
-    return () => {
-      stale = true;
-      clearTimeout(t);
-    };
-  }, [sale, name, shop, isLoading]);
-
-  const digits = phone.replace(/\D/g, '');
-  const message = `مرحباً${name.trim() ? ` ${name.trim()}` : ''}، مرفق فاتورتك رقم ${receiptName(sale)} من الثوب العربي. شكراً لثقتك بنا.`;
-  const canShare = Boolean(made && navigator.canShare?.({ files: [made.file] }));
-  const share = async () => {
-    try {
-      await navigator.share({ files: [made!.file], text: message });
-    } catch (e) {
-      // Closed without choosing where to send: nothing to say.
-      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(errorText(e));
-    }
-  };
-
+  const customer = name.trim();
   return (
-    <Sheet title="فاتورة PDF للزبون">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="flex min-h-72 items-center justify-center rounded-xl bg-surface p-3">
-          {made ? (
-            <img src={made.preview} alt="شكل الفاتورة" className="max-h-96 rounded shadow" />
-          ) : (
-            <span className="text-ink-muted">{error ? '' : 'عم تتجهّز…'}</span>
-          )}
-        </div>
-        <div className="flex flex-col gap-3">
-          <Field label="اسم الزبون (اختياري)">
-            <Input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <Field label="رقم الواتساب (اختياري)">
-            <Input
-              dir="ltr"
-              inputMode="tel"
-              value={phone}
-              placeholder="0933 123 456"
-              onChange={(e) => setPhone(e.target.value)}
-            />
-          </Field>
-          {canShare && (
-            <Button size="lg" onClick={() => void share()}>
-              📤 إرسال
-            </Button>
-          )}
-          <Button
-            size="lg"
-            variant={canShare ? 'secondary' : 'primary'}
-            disabled={!made}
-            onClick={() => {
-              save(made!.file);
-            }}
-          >
-            ⬇ نزّل الملف
-          </Button>
-          <Button
-            size="lg"
-            variant="secondary"
-            disabled={!made || digits.length < 9}
-            onClick={() => {
-              save(made!.file);
-              window.open(
-                `${whatsappLink(phone)}?text=${encodeURIComponent(message)}`,
-                '_blank',
-                'noopener',
-              );
-            }}
-          >
-            نزّل وافتح محادثته بالواتساب
-          </Button>
-          <p className="text-sm text-ink-muted">
-            الواتساب ما بيسمح للسيستم يرفق الملف لحاله: بعد ما تنفتح المحادثة، اسحب الملف من
-            التنزيلات وحطه فيها.
-          </p>
-          {error && <Alert>{error}</Alert>}
-        </div>
-      </div>
-      <Button variant="ghost" onClick={onClose}>
-        إغلاق
-      </Button>
-    </Sheet>
+    <SendPdf
+      heading="فاتورة PDF للزبون"
+      version={`${sale.id} ${customer}`}
+      phone={known ?? ''}
+      message={`مرحباً${customer ? ` ${customer}` : ''}، مرفق فاتورتك رقم ${receiptName(sale)} من الثوب العربي. شكراً لثقتك بنا.`}
+      draw={(shop) => ({
+        title: `فاتورة الثوب العربي ${receiptName(sale).replace('/', '-')}`,
+        size: A5,
+        header: <Header sale={sale} customer={customer} />,
+        nextHeader: <NextHeader sale={sale} />,
+        tableHead: <TableHead />,
+        rows: rowsOf(sale).map((row, i) => <TableRow key={i} row={row} />),
+        closing: <Totals sale={sale} customer={customer} />,
+        shop,
+      })}
+      onClose={onClose}
+    >
+      <Field label="اسم الزبون (اختياري)">
+        <Input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+      </Field>
+    </SendPdf>
   );
 }

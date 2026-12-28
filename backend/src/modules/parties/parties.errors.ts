@@ -73,3 +73,17 @@ export class ReceiptNotOfPartyError extends DomainError {
     super('RECEIPT_NOT_OF_PARTY', 'This receipt is not on that supplier', { sessionId, partyId });
   }
 }
+
+/** ADR-040: only a payment or a collection is undone here, and once. */
+export class PaymentNotUndoableError extends DomainError {
+  constructor(entryId: string) {
+    super('PAYMENT_NOT_UNDOABLE', 'Not a payment, or already undone', { entryId });
+  }
+}
+
+/** ADR-040: the balance moved since the statement that was agreed on was drawn. */
+export class StatementChangedError extends DomainError {
+  constructor(shown: bigint, right: bigint) {
+    super('STATEMENT_CHANGED', 'The balance is not what the statement showed', { shown, right });
+  }
+}
