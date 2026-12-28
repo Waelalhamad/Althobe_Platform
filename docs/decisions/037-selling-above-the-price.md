@@ -26,3 +26,13 @@ difference went unrecorded or became a surplus in the drawer. The owner asked fo
 ## Consequences
 
 - An exchange still takes the new piece at its own price.
+
+## Addendum (2026-12-28): by a percentage, and the whole bill
+
+- Beside an amount, **«٪ نسبة»** puts a percentage on top of a piece's price, or on the whole bill at once.
+- It is worked out on each piece (`withPercent`): on its dollar price, up to a cent, and its pounds follow
+  up to 100 ل.س; on its pound price when it has no other. So the bill's pounds may be a little above
+  the percentage, and a debt in dollars is the percentage itself (ADR-038).
+- Always from the original prices: 10 % twice is 10 %. It is on the pieces then on the bill; one scanned
+  later comes at its own price.
+- The server did not change: each line carries its own price, checked as before.

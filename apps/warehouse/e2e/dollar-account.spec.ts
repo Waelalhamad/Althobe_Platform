@@ -64,6 +64,7 @@ test('sell on an account in dollars, swap, and bring back', async ({ page }) => 
   const credit = page.getByRole('dialog', { name: 'بيع بالدين' });
   const save = credit.getByRole('button', { name: /سجّل البيعة|اضغط مرة أخرى/ });
   const openCredit = async () => {
+    await expect(scanner).toBeFocused();
     await page.keyboard.type(a!.barcode, { delay: 5 });
     await page.keyboard.press('Enter');
     await expect(page.getByText('2,900 ل.س').first()).toBeVisible();
@@ -126,4 +127,32 @@ test('sell on an account in dollars, swap, and bring back', async ({ page }) => 
   await giveBack.click();
   await expect(page).toHaveURL(/\/pos\/receipts\//);
   expect(await owed()).toBe('1500');
+
+  // ── 10 % on the whole bill (ADR-037): 20 $ and 30 $ are owed as 22 $ and 33 $ ────────────────
+  await page.goto('/pos');
+  await expect(scanner).toBeFocused();
+  for (const v of [a!, b!]) {
+    await page.keyboard.type(v.barcode, { delay: 5 });
+    await page.keyboard.press('Enter');
+  }
+  await expect(page.getByText('المطلوب · 2 قطعة')).toBeVisible();
+  await page.getByRole('button', { name: /المزيد/ }).click();
+  await page.getByRole('button', { name: /بيع بسعر أعلى/ }).click();
+  const raise = page.getByRole('dialog', { name: 'بيع بسعر أعلى' });
+  await raise.getByRole('button', { name: /نسبة على كل الفاتورة/ }).click();
+  await raise.getByRole('button', { name: '+10%' }).click();
+  await expect(raise.getByText('الفاتورة صارت 8,000 ل.س')).toBeVisible();
+  await expect(raise.getByText('زيادة 700 ل.س')).toBeVisible();
+  await page.screenshot({ path: '/tmp/percent-all.png' });
+  await raise.getByRole('button', { name: '✓ زيد كل الفاتورة' }).click();
+  await expect(page.getByText(/⬆ سعرها/)).toHaveCount(2);
+  const credited = page.getByRole('button', { name: /بيع بالدين/ });
+  if (!(await credited.isVisible())) await page.getByRole('button', { name: /المزيد/ }).click();
+  await credited.click();
+  await credit.getByPlaceholder('اسم الزبون…').fill(name);
+  await credit.getByRole('button', { name }).click();
+  await save.click();
+  await save.click();
+  await expect(doneBox.getByText(`على حساب ${name}: 55 $`)).toBeVisible();
+  expect(await owed()).toBe('7000');
 });

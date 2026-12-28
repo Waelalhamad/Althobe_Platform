@@ -928,10 +928,11 @@ function Register({
             quantity: l.quantity,
           }))}
           rate={shopRate}
-          onPrice={(variantId, own) => {
+          onPrice={(prices) => {
             setCart((all) =>
               all.map((l) => {
-                if (l.lookup.variant.id !== variantId) return l;
+                const own = prices.get(l.lookup.variant.id);
+                if (own === undefined) return l;
                 const listed = l.raised?.listed ?? l.lookup;
                 return own
                   ? { ...l, lookup: priced(listed, own, shopRate), raised: { own, listed } }

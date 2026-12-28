@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { dollarsDue, dollarTenders, leftInDollars, poundsOwed, shopPounds } from '../src/dollars';
+import {
+  dollarsDue,
+  dollarTenders,
+  leftInDollars,
+  withPercent,
+  poundsOwed,
+  shopPounds,
+} from '../src/dollars';
 import { api, productWithSizes } from './setup';
 
 // ADR-036: a bill paid in dollars at its dollar price, and one sent to the shop's Sham Cash wallet,
@@ -36,6 +43,16 @@ test('the till counts dollars as the server does', () => {
   expect([left(0, 0), left(0, 20), left(3_650, 0), left(3_650, 25)]).toEqual(
     [50, 30, 25, 0].map(usd),
   );
+  // ADR-037: a percentage on top, up to a cent, or to 100 ل.س.
+  expect(withPercent({ price: '290000', priceUsd: '2000' }, 10)).toEqual({
+    currency: 'USD',
+    amount: '2200',
+  });
+  expect(withPercent({ price: '290000', priceUsd: '2555' }, 7).amount).toBe('2734');
+  expect(withPercent({ price: '290000', priceUsd: null }, 10)).toEqual({
+    currency: 'SYP',
+    amount: '320000',
+  });
   expect(dollarTenders(usd(47))).toEqual([usd(50), usd(100)]);
   expect(dollarTenders(usd(20))).toEqual([usd(30), usd(50), usd(100)]);
 });
@@ -182,6 +199,13 @@ test('pay in dollars, then by Sham Cash, and give each back its own way', async 
   await expect(raise.getByText(/أقل من سعرها/)).toBeVisible();
   await expect(put).toBeDisabled();
   for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+  // 10 % on 20 $ is 22 $: 3,168 ل.س, charged as 3,200.
+  await raise.getByRole('button', { name: '٪ نسبة' }).click();
+  await raise.getByRole('button', { name: '+10%' }).click();
+  await expect(raise.getByText(/سعرها صار 3,200 ل.س \(22 \$\)/)).toBeVisible();
+  await expect(raise.getByText('زيادة 300 ل.س')).toBeVisible();
+  await page.screenshot({ path: '/tmp/percent.png' });
+  await raise.getByRole('button', { name: 'بالليرة' }).click();
   await page.keyboard.type('3500');
   await expect(raise.getByText('زيادة 600 ل.س')).toBeVisible();
   await page.screenshot({ path: 'e2e/screenshots/raise-price.png' });

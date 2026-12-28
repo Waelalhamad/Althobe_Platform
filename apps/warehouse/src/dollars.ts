@@ -15,6 +15,23 @@ const toDollars = (syp: bigint, rate: string) => half(syp * 1_000_000n, micros(r
 export const shopPounds = (cents: bigint, rate: string) =>
   ((cents * micros(rate) + 9_999_999_999n) / 10_000_000_000n) * 10_000n;
 
+/**
+ * A price with `percent` on top, rounded up: to a cent in dollars, to 100 ل.س in pounds (ADR-037).
+ * The dollar price when there is one, so the pounds follow it as they always do.
+ */
+export function withPercent(
+  listed: { price: string | null; priceUsd: string | null },
+  percent: number,
+): { currency: 'SYP' | 'USD'; amount: string } {
+  const up = (amount: string, step: bigint) => {
+    const d = 100n * step;
+    return (((BigInt(amount) * BigInt(100 + percent) + d - 1n) / d) * step).toString();
+  };
+  return listed.priceUsd
+    ? { currency: 'USD', amount: up(listed.priceUsd, 1n) }
+    : { currency: 'SYP', amount: up(listed.price!, 10_000n) };
+}
+
 /** The bill in dollar cents: the dollar prices, less a discount or points taken off its pounds. */
 export function dollarsDue(
   lines: readonly { priceUsd: string | null; price: string; quantity: number }[],
