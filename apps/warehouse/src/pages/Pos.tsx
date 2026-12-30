@@ -25,6 +25,7 @@ import {
   type PosLookup,
   type PosSale,
   type Variant,
+  type Wallet,
 } from '../api';
 import {
   CURRENCY_NAME,
@@ -76,7 +77,8 @@ import { dollarsDue, leftInDollars } from '../dollars';
 import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
-import { DollarPay, ShamCashPay } from './PayWays';
+import { DollarPay, ShamCashPay, Sheet, WalletQr } from './PayWays';
+import { CollectDebt, WalletWarning } from './CollectDebt';
 import { priced, RaisePrice, type OwnPrice } from './RaisePrice';
 import { paidText } from './LastReceipts';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
@@ -382,6 +384,8 @@ function Register({
   const [spendOn, setSpendOn] = useState(false);
   const [choosingMember, setChoosingMember] = useState(false);
   const [calculating, setCalculating] = useState(false);
+  // قبض دين بشام كاش (ADR-042): open, and from whom once chosen.
+  const [collecting, setCollecting] = useState<{ party: Party | null } | null>(null);
   const { data: loyalty } = useQuery(loyaltySettingsQuery);
   const manager = can(user, 'retail.manage');
 
@@ -724,7 +728,8 @@ function Register({
         e.preventDefault();
         if (!onCredit) payCash();
       } else if (e.key === 'Escape') {
-        if (calculating) setCalculating(false);
+        if (collecting) setCollecting(null);
+        else if (calculating) setCalculating(false);
         else if (missing) setMissing(null);
         else if (choosingMember) setChoosingMember(false);
         else if (finding) setFinding(null);
@@ -952,6 +957,11 @@ function Register({
                 <Button variant="secondary" disabled={!canPay} onClick={() => setOnCredit(true)}>
                   📒 بيع بالدين — على حساب زبون
                 </Button>
+                {wallet?.isActive && can(user, 'parties.manage') && (
+                  <Button variant="secondary" onClick={() => setCollecting({ party: null })}>
+                    📱 زبون عم يسدد دينه بشام كاش
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={() => setMissing({})}>
                   ❓ قطعة مش موجودة بالسيستم
                 </Button>
@@ -1080,10 +1090,35 @@ function Register({
         />
       )}
 
+      {collecting && !collecting.party && (
+        <Sheet title="مين عم يسدد؟">
+          <CustomerPicker
+            onPick={(party) => setCollecting({ party })}
+            onClose={() => {
+              setCollecting(null);
+              focusScan();
+            }}
+          />
+        </Sheet>
+      )}
+      {collecting?.party && wallet && (
+        <CollectDebt
+          key={collecting.party.id}
+          party={collecting.party}
+          wallet={wallet}
+          onOther={() => setCollecting({ party: null })}
+          onClose={() => {
+            setCollecting(null);
+            focusScan();
+          }}
+        />
+      )}
+
       {onCredit && due !== null && (
         <CreditSale
           due={due}
           dollars={shopRate ? inDollars(due, shopRate) : null}
+          wallet={wallet?.isActive ? wallet : null}
           busy={sell.isPending}
           error={sell.isError ? errorText(sell.error) : null}
           onSell={(payments, party, amount) => sell.mutate({ payments, owes: { party, amount } })}
@@ -1429,6 +1464,7 @@ function DiscountField({ value, onChange }: { value: string; onChange: (v: strin
 function CreditSale({
   due,
   dollars,
+  wallet,
   busy,
   error,
   onSell,
@@ -1437,6 +1473,8 @@ function CreditSale({
   due: bigint;
   /** The bill at its dollar prices; null: no rate to count it with. */
   dollars: bigint | null;
+  /** The shop's Sham Cash wallet, when it is on. */
+  wallet: Wallet | null;
   busy: boolean;
   error: string | null;
   /** `amount`: what they owe, in the currency their account is kept in. */
@@ -1445,9 +1483,17 @@ function CreditSale({
 }) {
   const [party, setParty] = useState<Party | null>(null);
   const [typed, setTyped] = useState('');
+  const [way, setWay] = useState<'CASH' | 'SHAM_CASH'>('CASH');
   const [cashIn, setCashIn] = useState<'SYP' | 'USD'>('SYP');
   const usd = party?.currency === 'USD';
   const paidIn = usd ? cashIn : 'SYP';
+  // What may be paid now: pounds, and dollars too for an account kept in them; in cash, or sent to the
+  // shop's wallet (ADR-042).
+  const ways = (['CASH', 'SHAM_CASH'] as const)
+    .filter((w) => w === 'CASH' || wallet !== null)
+    .flatMap((w) =>
+      (usd ? (['SYP', 'USD'] as const) : (['SYP'] as const)).map((c) => [w, c] as const),
+    );
   const minor = typed.trim() ? toMinorUnits(typed, paidIn) : '0';
   const paid = minor === null ? null : BigInt(minor);
   const owed =
@@ -1494,24 +1540,36 @@ function CreditSale({
                   الفاتورة: <b>{bill}</b>{' '}
                   <span className="text-ink-muted">({formatMoney(due.toString(), 'SYP')})</span>
                 </p>
-                <div className="flex gap-2">
-                  {(['SYP', 'USD'] as const).map((c) => (
-                    <Chip
-                      key={c}
-                      selected={cashIn === c}
-                      onClick={() => {
-                        setCashIn(c);
-                        setTyped('');
-                      }}
-                    >
-                      {c === 'USD' ? 'دفع دولار' : 'دفع ليرة'}
-                    </Chip>
-                  ))}
-                </div>
               </>
             )}
+            {ways.length > 1 && (
+              <div className="flex flex-wrap gap-2">
+                {ways.map(([w, c]) => (
+                  <Chip
+                    key={`${w}-${c}`}
+                    selected={way === w && paidIn === c}
+                    onClick={() => {
+                      setWay(w);
+                      setCashIn(c);
+                      setTyped('');
+                    }}
+                  >
+                    {w === 'SHAM_CASH' ? '📱 شام كاش' : '💵 كاش'} {c === 'USD' ? 'دولار' : 'ليرة'}
+                  </Chip>
+                ))}
+              </div>
+            )}
+            {way === 'SHAM_CASH' && wallet && (
+              <div className="flex flex-wrap items-center gap-4">
+                <WalletQr address={wallet.address} className="size-40" />
+                <div className="min-w-48 flex-1">
+                  <b>{wallet.ownerName}</b>
+                  <WalletWarning />
+                </div>
+              </div>
+            )}
             <Field
-              label={`دفع هلق كاش (${CURRENCY_SYMBOL[paidIn]})`}
+              label={`دفع هلق ${way === 'SHAM_CASH' ? 'شام كاش' : 'كاش'} (${CURRENCY_SYMBOL[paidIn]})`}
               hint="إذا ما دفع شي، خليها فاضية"
             >
               <Input
@@ -1539,9 +1597,7 @@ function CreditSale({
                 disabled={cash === null || busy}
                 onConfirm={() =>
                   onSell(
-                    cash! > 0n
-                      ? [{ method: 'CASH', currency: paidIn, amount: cash!.toString() }]
-                      : [],
+                    cash! > 0n ? [{ method: way, currency: paidIn, amount: cash!.toString() }] : [],
                     party,
                     owed,
                   )

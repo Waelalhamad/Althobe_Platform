@@ -550,15 +550,19 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
             if (!party.isActive) throw new PartyNotUsableError(partyId, 'INACTIVE');
             const today = businessDate(new Date());
             const paidOn = data.paidOn && data.paidOn !== today ? data.paidOn : null;
+            const boxId = data.wallet
+              ? await deps.accounting.walletBox(tx, data.wallet)
+              : data.boxId;
+            const note = [data.wallet && 'شام كاش', data.note].filter(Boolean).join(' — ') || null;
             const row = await settleWithBox(
               tx,
               party,
-              data.boxId ? { boxId: data.boxId, amount: data.amount } : { amount: data.amount },
+              boxId ? { boxId, amount: data.amount } : { amount: data.amount },
               {
                 sourceType: OWN,
                 sourceId: '',
-                note: data.note ?? null,
-                memo: `${party.kind === 'CUSTOMER' ? 'قبض من' : 'دفعة إلى'} ${party.nameAr}${data.byOwner ? ' — من المالك، برا الصناديق' : ''}${paidOn ? ` — صارت ${paidOn} وانسجّلت ${today}` : ''}${data.note ? ` — ${data.note}` : ''}`,
+                note,
+                memo: `${party.kind === 'CUSTOMER' ? 'قبض من' : 'دفعة إلى'} ${party.nameAr}${data.byOwner ? ' — من المالك، برا الصناديق' : ''}${paidOn ? ` — صارت ${paidOn} وانسجّلت ${today}` : ''}${note ? ` — ${note}` : ''}`,
                 paidOn,
                 ctx,
               },
@@ -569,7 +573,7 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
               entityType: 'party',
               entityId: partyId,
               after: {
-                boxId: data.boxId ?? null,
+                boxId: boxId ?? null,
                 byOwner: data.byOwner,
                 paidOn,
                 amount: data.amount,

@@ -184,3 +184,28 @@ describe('a balance agreed on', () => {
     expect((await parties.statement(haik, {}, reader)).closing).toBe(6_700n);
   });
 });
+
+describe('a customer pays their debt by Sham Cash (ADR-042)', () => {
+  it('into the wallet, in its dollars or its pounds, and says so on the statement', async () => {
+    await t.services.rates.setRate({ currency: 'SYP', rate: '144' }, w.owner);
+    const { id } = await parties.createParty(
+      { kind: 'CUSTOMER', nameAr: 'عبدالقادر', currency: 'USD' },
+      w.owner,
+    );
+    const collect = async (over: object) => parties.settle(id, over, write(w.owner));
+    expect((await collect({ wallet: 'USD', amount: 2_000n })).balance).toBe(-2_000n);
+    // 1,440 ل.س at 144 is 10 $.
+    expect((await collect({ wallet: 'SYP', amount: 144_000n, note: 'أول دفعة' })).balance).toBe(
+      -3_000n,
+    );
+    expect(await closing('110107')).toBe(1_000n);
+    expect(await closing('110108')).toBe(2_000n);
+    expect((await parties.statement(id, {}, w.owner)).rows.map((r) => r.text)).toEqual([
+      'شام كاش',
+      'شام كاش — أول دفعة',
+    ]);
+    await expect(collect({ wallet: 'USD', byOwner: true, amount: 1n })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+    });
+  });
+});

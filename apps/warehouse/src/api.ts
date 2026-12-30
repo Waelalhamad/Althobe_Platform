@@ -1702,7 +1702,14 @@ export const api = {
   ) => request<Party>('PATCH', `/parties/${id}`, patch),
   settleParty: async (
     id: string,
-    input: { boxId?: string; byOwner?: boolean; amount: string; paidOn?: string; note?: string },
+    input: {
+      boxId?: string;
+      byOwner?: boolean;
+      wallet?: 'SYP' | 'USD';
+      amount: string;
+      paidOn?: string;
+      note?: string;
+    },
     idempotencyKey: string,
   ) =>
     request<{ balance: string }>('POST', `/parties/${id}/settle`, input, {

@@ -78,7 +78,7 @@ test('sell on an account in dollars, swap, and bring back', async ({ page }) => 
   // ── 20 $, of which 5 $ are paid now: 15 $ are owed ───────────────────────────────────────────
   await openCredit();
   await expect(credit.getByText(/بينكتب على حسابه/)).toContainText('20 $');
-  await credit.getByRole('button', { name: 'دفع دولار' }).click();
+  await credit.getByRole('button', { name: '💵 كاش دولار' }).click();
   const cash = credit.getByLabel('دفع هلق كاش ($)');
   await cash.fill(a!.barcode);
   await expect(save).toBeDisabled();

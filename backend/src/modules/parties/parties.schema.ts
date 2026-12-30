@@ -33,13 +33,15 @@ export const partyCashSchema = z
     boxId: z.uuid().optional(),
     /** ADR-040: the owner's own money, through no box; `amount` in the party's currency. */
     byOwner: z.boolean().default(false),
+    /** ADR-042: through the shop's Sham Cash wallet, in its pounds or its dollars. */
+    wallet: z.enum(['SYP', 'USD']).optional(),
     amount: positive,
     /** The day it was really paid, when written later. */
     paidOn: z.iso.date().optional(),
     note: text(300).optional(),
   })
-  .refine((v) => v.byOwner !== Boolean(v.boxId), {
-    message: 'From a box, or by the owner',
+  .refine((v) => [v.byOwner, v.boxId, v.wallet].filter(Boolean).length === 1, {
+    message: 'A box, the wallet, or the owner',
     path: ['boxId'],
   });
 

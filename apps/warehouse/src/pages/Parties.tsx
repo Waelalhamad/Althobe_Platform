@@ -33,6 +33,7 @@ import {
   toUsdCents,
 } from '../format';
 import { PAGES } from '../help';
+import { CollectDebt } from './CollectDebt';
 import { StatementCard } from './Statement';
 import {
   boxesQuery,
@@ -42,6 +43,7 @@ import {
   partiesSummaryQuery,
   partyQuery,
   ratesQuery,
+  walletQuery,
 } from '../queries';
 
 // Suppliers and customers (ADR-016): «مين إلك عنده، ومين إله عليك», each in their own currency.
@@ -443,6 +445,8 @@ export function PartyPage() {
   const [editing, setEditing] = useState(false);
   const [settling, setSettling] = useState(false);
   const [showEntries, setShowEntries] = useState(false);
+  const [byWallet, setByWallet] = useState(false);
+  const { data: wallet } = useQuery({ ...walletQuery, retry: false });
   const refresh = useRefreshParties();
   const toggle = useMutation({
     mutationFn: async () => api.updateParty(partyId, { isActive: !p!.isActive }),
@@ -484,6 +488,11 @@ export function PartyPage() {
           {manage && (
             <div className="mt-3 flex flex-wrap gap-2">
               <Button onClick={() => setSettling(true)}>{customer ? 'قبض منه' : 'دفعة له'}</Button>
+              {customer && owes > 0n && wallet?.isActive && (
+                <Button variant="secondary" onClick={() => setByWallet(true)}>
+                  📱 قبض بشام كاش
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => setEditing(true)}>
                 تعديل
               </Button>
@@ -503,6 +512,9 @@ export function PartyPage() {
 
       {editing && <PartyForm kind={p.kind} party={p} onDone={() => setEditing(false)} />}
       {settling && <SettleForm party={p} onDone={() => setSettling(false)} />}
+      {byWallet && wallet && (
+        <CollectDebt party={p} wallet={wallet} onClose={() => setByWallet(false)} />
+      )}
       <StatementCard party={p} manage={manage} />
       {manage && !customer && p.isActive && p.currency === 'USD' && <SupplierBills party={p} />}
       {manage && !customer && p.isActive && <ClaimReceipts party={p} />}

@@ -720,6 +720,11 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
       return id!;
     },
 
+    /** The shop's Sham Cash wallet in a currency (ADR-036): a box like any other. */
+    async walletBox(q: Queryable, currency: 'SYP' | 'USD'): Promise<string> {
+      return accountByRole(q, `SHAM_CASH_${currency}`);
+    },
+
     /** A cash box's currency, for a caller choosing whom a box can pay. */
     async cashBox(q: Queryable, id: string): Promise<{ id: string; currency: Currency }> {
       const row = await q.glAccount.findUnique({ where: { id } });

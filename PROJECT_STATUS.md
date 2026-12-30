@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Debts by Sham Cash (2026-12-30, ADR-042):** part of a bill on account, or a debt, paid into the shop's wallet from the
+till or the customer's page.
+
 **Cancelling and correcting a sale (2026-12-30, ADR-041):** «آخر الفواتير» from the till: «إلغاء» (it never was: not
 sold, not returned), «تعديل» (back on the till, the right one replaces it), and returns as before.
 

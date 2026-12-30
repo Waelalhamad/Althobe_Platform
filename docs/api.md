@@ -203,7 +203,7 @@ Amounts in minor units of the party's currency. Settling and closing the unnamed
 | `POST` | `/parties/:id/move-receipts` — `{ toPartyId, sessionIds, reason }` (Idempotency-Key); `RECEIPT_NOT_OF_PARTY` | `parties.manage` |
 | `POST` / `PATCH` | `/parties` · `/parties/:id` — `{ kind, nameAr, phone?, currency, branch, notes?, isActive? }` | `parties.manage` |
 | `GET` | `/parties/:id` (statement with running balance) · `/parties/summary` (totals, unnamed balance) | `parties.read` |
-| `POST` | `/parties/:id/settle` — `{ boxId? \| byOwner?, amount, paidOn?, note? }` (box currency) | `parties.manage` |
+| `POST` | `/parties/:id/settle` — `{ boxId? \| byOwner? \| wallet? (SYP, USD: Sham Cash, ADR-042), amount, paidOn?, note? }` (box currency) | `parties.manage` |
 | `GET` | `/parties/:id/statement?from=&to=` — a statement to send (ADR-040); no `from`: since the last confirmation | `parties.read` |
 | `POST` | `/parties/:id/confirmations` — `{ through, balance, note? }`; `STATEMENT_CHANGED`. Idempotency-Key | `parties.manage` |
 | `POST` | `/parties/:id/payments/:entryId/undo` — `{ reason }`; `PAYMENT_NOT_UNDOABLE`. Idempotency-Key | `parties.manage` |
