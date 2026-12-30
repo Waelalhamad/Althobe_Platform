@@ -107,6 +107,7 @@ const ERRORS: Record<string, string> = {
   SHIPMENT_EXCESS: 'في قطع ما انبعتت بهالشحنة، أو أكتر من يلي انبعت — شيلها قبل التأكيد',
   SHIPMENT_NOT_IN_TRANSIT: 'هالشحنة انستلمت قبل',
   GIFT_NEEDS_RECIPIENT: 'اكتب لمين الهدية وشو المناسبة قبل التأكيد',
+  NOT_IN_GIFT: 'هالقطعة مو معه من هالهدية (أو تبدّلت قبل)',
   NOT_A_GIFT: 'هالجلسة مو هدية',
   MOVEMENT_UNDO_NOT_POSSIBLE: 'ما بينفع التراجع: القطع انباعت أو انتقلت بعدها — صحّحها بالجرد',
   MOVEMENT_NOT_UNDOABLE: 'هالحركة ما بينفع التراجع عنها (أو تراجعت عنها قبل)',

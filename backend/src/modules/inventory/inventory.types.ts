@@ -27,6 +27,8 @@ export interface MovementEntry extends BalanceKey {
   pairedWith?: number;
   /** An undo: the movement it undoes and exactly the value that leaves or returns with it. */
   undo?: { movementId: string; value: bigint };
+  /** Inbound only (ADR-043): a gifted piece brought back, at exactly the value it left with. */
+  returnedValue?: bigint;
   /**
    * COST_ADJUSTMENT only (ADR-029): `toUnitCost` puts every piece at the location at this cost
    * (USD cents); `by` moves the stock's value by this much, for a receipt corrected after it.

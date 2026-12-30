@@ -32,6 +32,22 @@ export const confirmGiftSchema = z
     message: 'Choose who received it, or name them',
   });
 
+/** ADR-043: `quantity` of one gifted piece for as many of another, where the swap happens. */
+export const swapGiftSchema = z
+  .object({
+    variantId: z.uuid(),
+    toVariantId: z.uuid(),
+    locationId: z.uuid(),
+    quantity: z.number().int().min(1).max(1000).default(1),
+    reason: text(200),
+    /** Not fit to sell: it is written off as damage. */
+    damaged: z.boolean().default(false),
+  })
+  .refine((s) => s.damaged || s.variantId !== s.toVariantId, {
+    path: ['toVariantId'],
+    message: 'The same piece is given again only for a faulty one',
+  });
+
 export const giftsQuerySchema = z.object({
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),

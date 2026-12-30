@@ -549,6 +549,12 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await s.gifts.confirmGift(request.params.id, request.body, actorOf(request)),
     }));
 
+    // ADR-043: { variantId, toVariantId, locationId, quantity?, reason, damaged? }. Requires
+    // Idempotency-Key.
+    priv.post('/gifts/:id/swap', async (request: Params<{ id: string }>) => ({
+      data: await s.gifts.swapGift(request.params.id, request.body, writeContextOf(request)),
+    }));
+
     // The delivery receipt, base64 in JSON like product photos.
     priv.post(
       '/gifts/:id/photo',

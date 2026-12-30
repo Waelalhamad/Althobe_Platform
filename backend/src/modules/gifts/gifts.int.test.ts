@@ -128,3 +128,98 @@ describe('gifts (developer report F-06)', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   });
 });
+
+describe('a gifted piece swapped for another (ADR-043)', () => {
+  const swap = async (sessionId: string, body: object, ctx = write(w.owner)) =>
+    gifts.swapGift(sessionId, { locationId: w.wh1.id, reason: 'القياس', ...body }, ctx);
+  const giftMove = async (v: VariantView) =>
+    (await inv.getMovements({ variantId: v.id }, w.owner)).filter((m) => m.type === 'GIFT');
+
+  it('moves stock both ways, and 5212 holds what they have now', async () => {
+    const gift = await gifts.confirmGift(await scanned([[w.x, 2]]), shipper, w.owner);
+    // The average moves after the gift: the piece still comes back at what it left with.
+    await stock(t.services, w, w.x, w.wh1, 8, USD(31));
+    const before = (await inv.getBalance({ variantId: w.x.id, locationId: w.wh1.id }, w.owner))
+      .valueBaseAmount!;
+    const ctx = write(w.owner);
+    const body = { variantId: w.x.id, toVariantId: w.y.id };
+    const after = await swap(gift.sessionId, body, ctx);
+    expect(after).toMatchObject({ quantity: 2, valueBaseAmount: 3_100n, undone: false });
+    expect(after.lines.map((l) => [l.variant!.id, l.quantity])).toEqual([
+      [w.x.id, 1],
+      [w.y.id, 1],
+    ]);
+    expect(after.swaps).toHaveLength(1);
+    expect(after.swaps[0]).toMatchObject({ quantity: 1, reason: 'تبديل هدية — القياس' });
+    expect([after.swaps[0]!.from!.id, after.swaps[0]!.to!.id]).toEqual([w.x.id, w.y.id]);
+    expect([await at(w.x), await at(w.y)]).toEqual([17, 9]);
+    const x = await inv.getBalance({ variantId: w.x.id, locationId: w.wh1.id }, w.owner);
+    expect(x.valueBaseAmount).toBe(before + 2_100n);
+    expect(await account('5212')).toBe(3_100n);
+
+    // Sent twice, it is one swap.
+    expect((await swap(gift.sessionId, body, ctx)).swaps).toHaveLength(1);
+    expect(await at(w.y)).toBe(9);
+
+    // Swapped back, the gift is as it was, to the cent.
+    const back = await swap(gift.sessionId, { variantId: w.y.id, toVariantId: w.x.id });
+    expect(back).toMatchObject({ quantity: 2 });
+    expect(back.swaps).toHaveLength(2);
+    expect(await account('5212')).toBe(back.valueBaseAmount);
+  });
+
+  it('happens at another place than the gift, and a faulty piece is damage', async () => {
+    await stock(t.services, w, w.x, w.store, 3, USD(21));
+    const gift = await gifts.confirmGift(await scanned([[w.x, 1]]), shipper, w.owner);
+    const after = await swap(gift.sessionId, {
+      variantId: w.x.id,
+      toVariantId: w.x.id,
+      locationId: w.store.id,
+      reason: 'عيب بالقطعة',
+      damaged: true,
+    });
+    expect(after).toMatchObject({ quantity: 1, valueBaseAmount: 2_100n });
+    const store = await inv.getBalance({ variantId: w.x.id, locationId: w.store.id }, w.owner);
+    expect(store.quantity).toBe(2);
+    expect(await at(w.x)).toBe(9);
+    expect(await account('5102')).toBe(2_100n);
+    expect(await account('5212')).toBe(2_100n);
+  });
+
+  it('refuses what they do not have, what is not in stock, and the same piece', async () => {
+    const gift = await gifts.confirmGift(await scanned([[w.x, 1]]), shipper, w.owner);
+    const body = { variantId: w.x.id, toVariantId: w.y.id };
+    await expect(swap(gift.sessionId, { ...body, quantity: 2 })).rejects.toMatchObject({
+      code: 'NOT_IN_GIFT',
+    });
+    await expect(swap(gift.sessionId, { ...body, locationId: w.store.id })).rejects.toMatchObject({
+      code: 'INSUFFICIENT_STOCK',
+    });
+    await expect(
+      swap(gift.sessionId, { variantId: w.x.id, toVariantId: w.x.id }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(swap(randomUUID(), body)).rejects.toMatchObject({ code: 'GIFT_NOT_FOUND' });
+    // Nothing moved, not even what came back before the refusal.
+    expect([await at(w.x), await at(w.y)]).toEqual([9, 10]);
+
+    // Two at once for the one piece: only one goes through.
+    const both = await Promise.allSettled([swap(gift.sessionId, body), swap(gift.sessionId, body)]);
+    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect([await at(w.x), await at(w.y)]).toEqual([10, 9]);
+  });
+
+  it('is the owner’s alone, and «تراجع» never brings a swapped piece back twice', async () => {
+    const gift = await gifts.confirmGift(await scanned([[w.x, 1]]), shipper, w.owner);
+    const body = { variantId: w.x.id, toVariantId: w.y.id };
+    await expect(
+      swap(gift.sessionId, body, write(withoutPermission(w.owner, 'admin.gifts'))),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await swap(gift.sessionId, body);
+    for (const m of [...(await giftMove(w.x)), ...(await giftMove(w.y))]) {
+      await expect(
+        inv.undoMovement(m.id, { reason: 'بالغلط' }, write(w.owner)),
+      ).rejects.toMatchObject({ code: 'MOVEMENT_NOT_UNDOABLE' });
+    }
+    expect(await at(w.x)).toBe(10);
+  });
+});

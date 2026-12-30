@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeAudit } from '../../shared/audit.js';
 import { inTransaction, type Db, type Queryable, type Tx } from '../../shared/db.js';
 import { NotFoundError } from '../../shared/errors.js';
+import { divRoundHalfUp } from '../../shared/money.js';
 import { withIdempotency } from '../../shared/idempotency.js';
 import {
   assertPermission,
@@ -20,6 +21,7 @@ import {
   ReservationNotFoundError,
   LocationInactiveError,
   MovementNotUndoableError,
+  NotInGiftError,
 } from './inventory.errors.js';
 import {
   applyMovements,
@@ -115,6 +117,35 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
     return inTransaction(db, async (tx) =>
       withIdempotency(tx, { key: ctx.idempotencyKey, operation, request }, async () => fn(tx)),
     );
+  }
+
+  /**
+   * What a gift's receiver still has of one piece, and the value it left with. Locks the gift's
+   * first movements, so a swap and an undo of the same gift take turns.
+   */
+  async function giftHeld(
+    tx: Tx,
+    sessionId: string,
+    variantId: string,
+  ): Promise<{ quantity: number; value: bigint }> {
+    await tx.$queryRaw`
+      SELECT id FROM inventory_movements
+      WHERE type = 'GIFT' AND reference_type = 'SCAN_SESSION' AND reference_id = ${sessionId}::uuid
+      ORDER BY seq FOR UPDATE`;
+    const rows = await tx.inventoryMovement.findMany({
+      where: {
+        type: 'GIFT',
+        referenceType: 'SCAN_SESSION',
+        referenceId: sessionId,
+        variantId,
+        reversedBy: null,
+      },
+      select: { quantity: true, valueBaseAmount: true },
+    });
+    return {
+      quantity: -rows.reduce((n, r) => n + r.quantity, 0),
+      value: -rows.reduce((n, r) => n + r.valueBaseAmount, 0n),
+    };
   }
 
   const canSeeCost = (ctx: ActorContext) => ctx.permissions.has(PERMISSIONS.inventory.costView);
@@ -474,6 +505,13 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
           original.referenceType === 'MANUAL' &&
           (original.type === 'ADJUSTMENT' || original.type === 'DAMAGE');
         if (!manual && original.type !== 'GIFT') throw new MovementNotUndoableError(id, 'KIND');
+        if (original.type === 'GIFT') {
+          // Half of a swap is put right by swapping back; and a piece already swapped is not
+          // with them any more, so it cannot come back a second time.
+          if (original.transferId) throw new MovementNotUndoableError(id, 'KIND');
+          const held = await giftHeld(tx, original.referenceId!, original.variantId);
+          if (held.quantity < -original.quantity) throw new MovementNotUndoableError(id, 'SWAPPED');
+        }
         return applyMovements(
           tx,
           deps,
@@ -757,6 +795,74 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
         include: { reversedBy: { select: { id: true } } },
       });
       return rows.map((r) => ({ movement: toMovementView(r), undone: r.reversedBy !== null }));
+    },
+
+    /**
+     * Trusted call for gifts (ADR-043): a gifted piece comes back and another goes in its place.
+     * What comes back enters at the value it left with, and what goes leaves at today's average, so
+     * 5212 ends up holding what they really have. A faulty one leaves again as damage.
+     */
+    async swapGift(
+      tx: Tx,
+      input: {
+        sessionId: string;
+        locationId: string;
+        variantId: string;
+        toVariantId: string;
+        quantity: number;
+        reason: string;
+        damaged: boolean;
+      },
+      ctx: ActorContext,
+    ): Promise<void> {
+      const held = await giftHeld(tx, input.sessionId, input.variantId);
+      if (input.quantity > held.quantity) {
+        throw new NotInGiftError({
+          variantId: input.variantId,
+          requested: input.quantity,
+          held: held.quantity,
+        });
+      }
+      const swapId = randomUUID();
+      const shared = {
+        locationId: input.locationId,
+        type: 'GIFT' as const,
+        referenceType: 'SCAN_SESSION' as const,
+        referenceId: input.sessionId,
+        transferId: swapId,
+        reason: `تبديل هدية — ${input.reason}`,
+      };
+      await applyMovements(
+        tx,
+        deps,
+        [
+          {
+            ...shared,
+            variantId: input.variantId,
+            quantity: input.quantity,
+            returnedValue:
+              input.quantity === held.quantity
+                ? held.value
+                : divRoundHalfUp(held.value * BigInt(input.quantity), BigInt(held.quantity)),
+          },
+          ...(input.damaged
+            ? [
+                {
+                  locationId: input.locationId,
+                  variantId: input.variantId,
+                  type: 'DAMAGE' as const,
+                  quantity: -input.quantity,
+                  referenceType: 'MANUAL' as const,
+                  referenceId: swapId,
+                  reason: shared.reason,
+                },
+              ]
+            : []),
+          { ...shared, variantId: input.toVariantId, quantity: -input.quantity },
+        ],
+        ctx,
+        { action: 'gifts.swap', entityType: 'scan_session', entityId: input.sessionId },
+      );
     },
 
     /**

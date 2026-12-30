@@ -330,6 +330,13 @@ function valueOf(
     return { value, unitCostBase: divRoundHalfUp(value, BigInt(qty)) };
   }
 
+  if (entry.returnedValue !== undefined) {
+    return {
+      value: entry.returnedValue,
+      unitCostBase: divRoundHalfUp(entry.returnedValue, BigInt(qty)),
+    };
+  }
+
   if (entry.unitCost) {
     const unitCostBase = toBaseAmount(
       entry.unitCost.amount,

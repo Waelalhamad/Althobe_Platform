@@ -29,6 +29,15 @@ export interface Gift {
   hasPhoto: boolean;
   createdBy: string;
   lines: { variant: Variant | null; quantity: number; valueBaseAmount: string }[];
+  /** ADR-043: what was swapped since. */
+  swaps: {
+    id: string;
+    at: string;
+    reason: string;
+    quantity: number;
+    from: Variant | null;
+    to: Variant | null;
+  }[];
   quantity: number;
   valueBaseAmount: string;
   undone: boolean;
@@ -865,6 +874,8 @@ export interface Movement {
   referenceType: string;
   reason: string | null;
   note: string | null;
+  /** Two halves of one thing: a transfer, a recode or a gift swap. */
+  transferId: string | null;
   createdById: string;
   createdAt: string;
   /** ADJUSTMENT: its fixed reason; WRONG_CODE is half of «بدّل الكود» (ADR-032). */
@@ -1630,6 +1641,19 @@ export const api = {
     },
   ) => post<Gift>(`/gifts/${id}`, body),
   giftPhoto: async (id: string, image: string) => post<Gift>(`/gifts/${id}/photo`, { image }),
+  /** ADR-043: a gifted piece for another. */
+  swapGift: async (
+    id: string,
+    input: {
+      variantId: string;
+      toVariantId: string;
+      locationId: string;
+      quantity: number;
+      reason: string;
+      damaged: boolean;
+    },
+    idempotencyKey: string,
+  ) => request<Gift>('POST', `/gifts/${id}/swap`, input, { 'idempotency-key': idempotencyKey }),
   gift: async (id: string) => get<Gift>(`/gifts/${id}`),
   // Hiring (ADR-023)
   jobs: async () => get<Job[]>('/hiring/jobs'),

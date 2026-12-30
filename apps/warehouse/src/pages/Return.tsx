@@ -9,7 +9,7 @@ import {
 } from '@althobe/ui/components';
 import { sound } from '@althobe/ui/sound';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getRouteApi, useNavigate } from '@tanstack/react-router';
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type ReactNode } from 'react';
 import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
 import { dollarsDue } from '../dollars';
@@ -43,6 +43,7 @@ function worth(line: PosSaleLine, quantity: number): bigint {
 /** إرجاع أو استبدال (ADR-032): find the sale, tick what came back, then swap it or pay it back. */
 export function ReturnPage() {
   const store = useStore();
+  const { data: user } = useQuery(meQuery);
   const { saleId } = route.useSearch();
   const navigate = useNavigate();
   const { data: sale, error } = useQuery({
@@ -61,7 +62,14 @@ export function ReturnPage() {
       </PageTitle>
       {error && <Alert>{errorText(error)}</Alert>}
       {!saleId ? (
-        <LastReceipts storeId={store.id} onReturn={choose} />
+        <>
+          {can(user, 'admin.gifts') && (
+            <Link to="/gifts" className="mb-3 inline-block font-medium text-brand underline">
+              🎁 القطعة كانت هدية؟ بدّلها من الهدايا ←
+            </Link>
+          )}
+          <LastReceipts storeId={store.id} onReturn={choose} />
+        </>
       ) : sale ? (
         <Return key={sale.id} sale={sale} storeId={store.id} onOther={() => choose(undefined)} />
       ) : (

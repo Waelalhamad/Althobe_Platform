@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { writeAudit } from '../../shared/audit.js';
 import { inTransaction, type Db, type Tx } from '../../shared/db.js';
 import { NotFoundError } from '../../shared/errors.js';
-import { assertPermission, PERMISSIONS, type ActorContext } from '../../shared/permissions.js';
+import { withIdempotency } from '../../shared/idempotency.js';
+import {
+  assertPermission,
+  PERMISSIONS,
+  type ActorContext,
+  type WriteContext,
+} from '../../shared/permissions.js';
 import type { PhotoStorage } from '../../shared/storage.js';
 import { parse } from '../../shared/validation.js';
 import type { CatalogueService, VariantView } from '../catalogue/catalogue.service.js';
@@ -21,6 +27,7 @@ import {
   confirmGiftSchema,
   giftPhotoSchema,
   giftsQuerySchema,
+  swapGiftSchema,
   type RecipientKind,
 } from './gifts.schema.js';
 
@@ -49,7 +56,17 @@ export interface GiftView {
   reference: string | null;
   hasPhoto: boolean;
   createdBy: string;
+  /** Each piece once, with how many of it they have now; 0 when it was put back or swapped. */
   lines: { variant: VariantView | null; quantity: number; valueBaseAmount: bigint }[];
+  /** ADR-043: what was swapped since, oldest first. */
+  swaps: {
+    id: string;
+    at: Date;
+    reason: string;
+    quantity: number;
+    from: VariantView | null;
+    to: VariantView | null;
+  }[];
   /** What really left: pieces put back («تراجع») are not counted. */
   quantity: number;
   /** At cost, USD cents: what 5212 holds for it. */
@@ -121,11 +138,35 @@ export function createGiftsService(db: Db, deps: GiftsDeps) {
     const variantById = new Map(variants.map((v) => [v.id, v]));
     return gifts.map((g) => {
       const own = moves.filter((m) => m.movement.referenceId === g.sessionId);
-      const lines = own.map(({ movement: m, undone }) => ({
-        variant: variantById.get(m.variantId) ?? null,
-        quantity: undone ? 0 : -m.quantity,
-        valueBaseAmount: undone ? 0n : -(m.valueBaseAmount ?? 0n),
+      const net = new Map<string, { quantity: number; valueBaseAmount: bigint }>();
+      for (const { movement: m, undone } of own) {
+        const line = net.get(m.variantId) ?? { quantity: 0, valueBaseAmount: 0n };
+        if (!undone) {
+          line.quantity -= m.quantity;
+          line.valueBaseAmount -= m.valueBaseAmount ?? 0n;
+        }
+        net.set(m.variantId, line);
+      }
+      const lines = [...net].map(([id, line]) => ({
+        variant: variantById.get(id) ?? null,
+        ...line,
       }));
+      const swaps = own.flatMap(({ movement: back }) => {
+        if (!back.transferId || back.quantity < 0) return [];
+        const out = own.find(
+          ({ movement: m }) => m.transferId === back.transferId && m.quantity < 0,
+        );
+        return [
+          {
+            id: back.transferId,
+            at: back.createdAt,
+            reason: back.reason ?? '',
+            quantity: back.quantity,
+            from: variantById.get(back.variantId) ?? null,
+            to: (out && variantById.get(out.movement.variantId)) ?? null,
+          },
+        ];
+      });
       const givenAt = g.session.committedAt ?? g.createdAt;
       return {
         sessionId: g.sessionId,
@@ -138,6 +179,7 @@ export function createGiftsService(db: Db, deps: GiftsDeps) {
         hasPhoto: g.photoKey !== null,
         createdBy: g.createdBy.nameAr,
         lines,
+        swaps,
         quantity: lines.reduce((s, l) => s + l.quantity, 0),
         valueBaseAmount: lines.reduce((s, l) => s + l.valueBaseAmount, 0n),
         undone: own.length > 0 && own.every((m) => m.undone),
@@ -187,6 +229,28 @@ export function createGiftsService(db: Db, deps: GiftsDeps) {
           after: { recipientId: recipient.id, occasion: data.occasion },
         });
       });
+      return oneGift(sessionId);
+    },
+
+    /**
+     * «تبديل» (ADR-043): whoever received it brings a piece back and takes another. Stock moves
+     * both ways in one transaction, and the gift says what they have now.
+     */
+    async swapGift(sessionId: string, input: unknown, ctx: WriteContext): Promise<GiftView> {
+      assertPermission(ctx, PERMISSIONS.admin.gifts);
+      const data = parse(swapGiftSchema, input);
+      await inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          { key: ctx.idempotencyKey, operation: 'gifts.swap', request: { sessionId, ...data } },
+          async () => {
+            const gift = await tx.gift.findUnique({ where: { sessionId } });
+            if (!gift) throw new NotFoundError('gift', sessionId);
+            await deps.inventory.swapGift(tx, { sessionId, ...data }, ctx);
+            return { sessionId };
+          },
+        ),
+      );
       return oneGift(sessionId);
     },
 

@@ -46,8 +46,15 @@ export class MovementUndoNotPossibleError extends DomainError {
 
 /** Only a manual adjustment or damage write-off, not yet undone and not itself an undo. */
 export class MovementNotUndoableError extends DomainError {
-  constructor(id: string, why: 'KIND' | 'IS_UNDO' | 'ALREADY_UNDONE') {
+  constructor(id: string, why: 'KIND' | 'IS_UNDO' | 'ALREADY_UNDONE' | 'SWAPPED') {
     super('MOVEMENT_NOT_UNDOABLE', 'This movement cannot be undone', { id, why });
+  }
+}
+
+/** ADR-043: more pieces brought back than this gift still has with whoever received it. */
+export class NotInGiftError extends DomainError {
+  constructor(details: { variantId: string; requested: number; held: number }) {
+    super('NOT_IN_GIFT', 'The gift does not hold that many of this piece', details);
   }
 }
 
