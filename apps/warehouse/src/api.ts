@@ -448,6 +448,7 @@ export interface Shift {
     createdAt: string;
   }[];
   salesCount: number;
+  cancelledCount: number;
   refundsCount: number;
   salesTotal: string;
   refundsTotal: string;
@@ -472,9 +473,16 @@ export interface PosSaleLine {
   refunded: number;
 }
 
+export interface ReceiptRef {
+  id: string;
+  receiptYear: number;
+  receiptNo: number;
+}
+
 export interface PosSale {
   id: string;
-  kind: 'SALE' | 'REFUND';
+  /** VOID: a sale of an earlier shift, cancelled in this one (ADR-041). */
+  kind: 'SALE' | 'REFUND' | 'VOID';
   receiptYear: number;
   receiptNo: number;
   shiftId: string;
@@ -499,6 +507,10 @@ export interface PosSale {
   note: string | null;
   createdBy: { id: string; nameAr: string };
   createdAt: string;
+  /** ADR-041: made by mistake: neither sold nor refunded. */
+  cancelled: { at: string; by: string; reason: string; replacedBy: ReceiptRef | null } | null;
+  replaces: ReceiptRef | null;
+  refundOf: ReceiptRef | null;
   /** ADR-026, on the till only: a sale kept while offline has this number until it is sent. */
   offlineNo?: string;
   /**
@@ -1934,6 +1946,8 @@ export const api = {
       /** `amount` in the currency the customer's account is kept in (ADR-038). */
       account?: { partyId: string; currency: 'SYP' | 'USD'; amount: string };
       member?: { memberId: string; spend: number };
+      /** ADR-041: the wrong sale this one is made in place of. */
+      replaces?: { saleId: string; reason: string };
       /** ADR-026: the till's own id for the sale; sent again, it is the same receipt. */
       clientRef?: string;
       /** ADR-026: sold without internet, at these prices and rates, at this moment. */
@@ -1945,6 +1959,15 @@ export const api = {
     },
     idempotencyKey: string,
   ) => request<PosSale>('POST', '/retail/sales', input, { 'idempotency-key': idempotencyKey }),
+  /** ADR-041: a sale made by mistake, whole. */
+  cancelSale: async (
+    id: string,
+    input: { shiftId: string; reason: string },
+    idempotencyKey: string,
+  ) =>
+    request<PosSale>('POST', `/retail/sales/${id}/cancel`, input, {
+      'idempotency-key': idempotencyKey,
+    }),
   /** ADR-026: what the till keeps on itself to sell without internet. */
   offlinePack: async (locationId: string) =>
     get<OfflinePack>(`/retail/offline-pack?${query({ locationId })}`),

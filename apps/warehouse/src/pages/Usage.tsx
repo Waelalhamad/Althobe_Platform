@@ -61,7 +61,7 @@ const PAGE_NAME: Record<string, string> = {
   '/finance/payroll/$runId': 'كشف رواتب',
   '/finance/employees/$employeeId': 'صفحة موظف',
   '/pos': 'نقطة البيع',
-  '/pos/return': 'إرجاع أو استبدال',
+  '/pos/return': 'آخر الفواتير: إلغاء، تعديل، إرجاع',
   '/recode': 'بدّل الكود',
   '/pos/receipts/$saleId': 'فاتورة',
   '/pos/shifts': 'الورديات والفواتير',

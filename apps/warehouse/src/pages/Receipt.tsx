@@ -73,9 +73,11 @@ export function ReceiptPage() {
         <Button variant="secondary" onClick={() => void printReceipt(sale, store?.nameAr ?? '')}>
           طباعة مرة أخرى
         </Button>
-        <Button variant="secondary" onClick={() => setSending(true)}>
-          📄 PDF للزبون
-        </Button>
+        {!sale.cancelled && sale.kind !== 'VOID' && (
+          <Button variant="secondary" onClick={() => setSending(true)}>
+            📄 PDF للزبون
+          </Button>
+        )}
         {sale.kind === 'SALE' &&
           can(user, 'retail.sell') &&
           sale.lines.some((l) => l.quantity > l.refunded) && (
@@ -88,6 +90,16 @@ export function ReceiptPage() {
         </Link>
       </div>
 
+      {sale.cancelled && (
+        <div className="mb-4 print:hidden">
+          <Alert>
+            ملغاة: {sale.cancelled.reason} — {sale.cancelled.by}،{' '}
+            {new Date(sale.cancelled.at).toLocaleString('ar-SY-u-nu-latn')}
+            {sale.cancelled.replacedBy &&
+              `. الصحيحة فاتورة ${sale.cancelled.replacedBy.receiptYear}/${sale.cancelled.replacedBy.receiptNo}`}
+          </Alert>
+        </div>
+      )}
       <Paper sale={sale} storeName={store?.nameAr ?? ''} />
       {sending && <SendInvoice sale={sale} onClose={() => setSending(false)} />}
     </>
@@ -95,7 +107,7 @@ export function ReceiptPage() {
 }
 
 export function Paper({ sale, storeName }: { sale: PosSale; storeName: string }) {
-  const refund = sale.kind === 'REFUND';
+  const refund = sale.kind !== 'SALE';
   // ADR-032: on the new sale of an exchange, what came back and what was really paid for the rest.
   const back = refund ? null : (sale.exchange ?? null);
   const settled = back
@@ -110,8 +122,22 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
         <div className="text-lg font-bold">الثوب العربي</div>
         <div>{storeName}</div>
         <div className="mt-1 font-bold">
-          {refund ? 'إيصال مرتجع' : back ? 'إيصال استبدال' : 'فاتورة بيع'}
+          {sale.kind === 'VOID'
+            ? 'إلغاء فاتورة'
+            : refund
+              ? 'إيصال مرتجع'
+              : back
+                ? 'إيصال استبدال'
+                : 'فاتورة بيع'}
         </div>
+        {sale.cancelled && (
+          <div className="my-1 border-2 border-black py-1 text-lg font-bold">ملغاة</div>
+        )}
+        {sale.replaces && (
+          <div className="tabular text-xs">
+            بدل فاتورة {sale.replaces.receiptYear}/{sale.replaces.receiptNo}
+          </div>
+        )}
         <div className="tabular">
           {/* ADR-026: made without internet; its number comes when the server has it. */}
           {sale.offlineNo

@@ -160,3 +160,13 @@ export class AccountAmountChangedError extends DomainError {
     });
   }
 }
+
+/** ADR-041: cancelling is for a whole sale made by mistake; what a customer brought back is not. */
+export class SaleNotCancellableError extends DomainError {
+  constructor(
+    saleId: string,
+    reason: 'NOT_A_SALE' | 'ALREADY_CANCELLED' | 'HAS_RETURNS' | 'EXCHANGE',
+  ) {
+    super('SALE_NOT_CANCELLABLE', 'This receipt cannot be cancelled', { saleId, reason });
+  }
+}

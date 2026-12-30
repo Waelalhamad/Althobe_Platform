@@ -10,7 +10,7 @@ import {
 import { sound } from '@althobe/ui/sound';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, useNavigate } from '@tanstack/react-router';
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
 import { dollarsDue } from '../dollars';
 import { errorText, formatMoney, payWayName } from '../format';
@@ -18,6 +18,7 @@ import { PAGES } from '../help';
 import { can, meQuery, shopRateQuery } from '../queries';
 import { useWorking } from '../update';
 import { FindPiece } from './FindPiece';
+import { LastReceipts } from './LastReceipts';
 import { currentShiftQuery, useStore } from './Pos';
 
 const route = getRouteApi('/app/pos/return');
@@ -55,10 +56,12 @@ export function ReturnPage() {
   if (!store) return <p className="text-ink-muted">جارٍ التحميل…</p>;
   return (
     <>
-      <PageTitle intro={PAGES.posReturn}>إرجاع أو استبدال</PageTitle>
+      <PageTitle intro={saleId ? PAGES.posReturn : PAGES.posReceipts}>
+        {saleId ? 'إرجاع أو استبدال' : 'آخر الفواتير'}
+      </PageTitle>
       {error && <Alert>{errorText(error)}</Alert>}
       {!saleId ? (
-        <FindSale locationId={store.id} onPick={choose} />
+        <LastReceipts storeId={store.id} onReturn={choose} />
       ) : sale ? (
         <Return key={sale.id} sale={sale} storeId={store.id} onOther={() => choose(undefined)} />
       ) : (
@@ -79,81 +82,6 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
       </h2>
       {children}
     </Card>
-  );
-}
-
-/** By the number on the paper, or by scanning the piece itself when the paper is lost. */
-function FindSale({ locationId, onPick }: { locationId: string; onPick: (id: string) => void }) {
-  const [text, setText] = useState('');
-  const find = useMutation({
-    mutationFn: async (typed: string) =>
-      // A receipt has at most 7 digits; anything longer, or with letters, is a piece's code.
-      /^(\d{4}\/)?\d{1,7}$/.test(typed)
-        ? api.posSales({ receipt: typed })
-        : api.posSales({ barcode: typed, locationId }),
-    onSuccess: (found, typed) => {
-      if (found.length) sound.ok();
-      else sound.bad();
-      if (found.length === 1 && /^(\d{4}\/)?\d{1,7}$/.test(typed)) onPick(found[0]!.id);
-    },
-    onError: () => sound.bad(),
-  });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const typed = text.trim().replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
-    if (typed) find.mutate(typed);
-  };
-  const open = (s: PosSale) => s.lines.some((l) => l.quantity > l.refunded);
-
-  return (
-    <Step n={1} title="لاقي الفاتورة">
-      <form onSubmit={submit} className="flex flex-wrap gap-2">
-        <Input
-          autoFocus
-          dir="ltr"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="رقم الفاتورة، أو امسح القطعة…"
-          aria-label="رقم الفاتورة أو باركود القطعة"
-          className="min-h-14 min-w-60 flex-1 text-xl"
-        />
-        <Button type="submit" size="lg" disabled={!text.trim() || find.isPending}>
-          ابحث
-        </Button>
-      </form>
-      {find.isError && (
-        <div className="mt-3">
-          <Alert>{errorText(find.error)}</Alert>
-        </div>
-      )}
-      {find.data?.length === 0 && (
-        <p className="mt-3 font-bold text-bad">
-          ما لقيت فاتورة. تأكد من الرقم، أو امسح القطعة نفسها.
-        </p>
-      )}
-      {find.data && find.data.length > 0 && (
-        <div className="mt-3 flex flex-col gap-2">
-          <p className="text-ink-muted">اختار الفاتورة:</p>
-          {find.data.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              disabled={!open(s)}
-              onClick={() => onPick(s.id)}
-              className="tabular flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone bg-white p-3 text-start hover:border-brand disabled:opacity-50"
-            >
-              <span className="font-bold">
-                فاتورة {s.receiptYear}/{s.receiptNo}
-              </span>
-              <span className="text-ink-muted">{dateOf(s.createdAt)}</span>
-              <span>{s.lines.reduce((n, l) => n + l.quantity, 0)} قطعة</span>
-              <span className="font-bold">{formatMoney(s.total, 'SYP')}</span>
-              {!open(s) && <span className="text-bad">رجعت كلها</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </Step>
   );
 }
 
@@ -287,7 +215,9 @@ function Return({
   if (left.length === 0) {
     return (
       <Card>
-        <p className="mb-3 text-lg font-bold">كل قطع هالفاتورة رجعت قبل.</p>
+        <p className="mb-3 text-lg font-bold">
+          {sale.cancelled ? 'هالفاتورة ملغاة.' : 'كل قطع هالفاتورة رجعت قبل.'}
+        </p>
         <Button onClick={onOther}>فاتورة تانية</Button>
       </Card>
     );

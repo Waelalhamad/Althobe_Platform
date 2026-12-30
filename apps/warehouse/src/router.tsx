@@ -288,7 +288,18 @@ const routes = [
     component: EmployeePage,
   }),
   // Point of sale (ADR-014)
-  createRoute({ getParentRoute: () => appRoute, path: '/pos', component: PosPage }),
+  createRoute({
+    getParentRoute: () => appRoute,
+    path: '/pos',
+    // edit: a wrong sale put right on the till (ADR-041), and why.
+    validateSearch: (
+      search: Record<string, unknown>,
+    ): { edit?: string | undefined; reason?: string | undefined } => ({
+      edit: optionalString(search.edit),
+      reason: optionalString(search.reason),
+    }),
+    component: PosPage,
+  }),
   createRoute({
     getParentRoute: () => appRoute,
     path: '/pos/receipts/$saleId',

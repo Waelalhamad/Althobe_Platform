@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Cancelling and correcting a sale (2026-12-30, ADR-041):** «آخر الفواتير» from the till: «إلغاء» (it never was: not
+sold, not returned), «تعديل» (back on the till, the right one replaces it), and returns as before.
+
 **Statements of account (2026-12-28, ADR-040):** on a supplier's or customer's page, goods and payments by day
 with a PDF to send, short or detailed; payments written later or paid by the owner, undoing one, and
 «تمت المطابقة», which the next statement opens on.

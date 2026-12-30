@@ -156,6 +156,7 @@ Amounts in SYP minor units, except payments (their own currency). Sales and refu
 | `GET` | `/retail/sales?shiftId=`, `?receipt=2026/15`, or `?barcode=&locationId=` (a piece's last 20 sales there) · `/retail/sales/:id` | `retail.sell` |
 | `GET` | `/retail/offline-pack?locationId=` — what the till keeps to sell without internet (ADR-026) and to find a piece by its look: `values`, and each piece's `options` as positions in it (ADR-033) | `retail.sell` |
 | `POST` | `/retail/sales/:id/refund` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, sameWay? }` (`damaged` of them are written off; `sameWay`: back in dollars or out of the wallet when the sale's `sameWay` allows it, else `REFUND_WAY_NOT_POSSIBLE`) | `retail.manage` |
+| `POST` | `/retail/sales/:id/cancel` — `{ shiftId, reason }`: a sale made by mistake, whole (ADR-041); `SALE_NOT_CANCELLABLE`. `replaces: { saleId, reason }` on `POST /retail/sales` cancels one and makes the right one. Idempotency-Key | `retail.manage` (replacing in the open shift: `retail.sell`) |
 | `POST` | `/retail/sales/:id/exchange` — `{ shiftId, lines: [{ lineNo, quantity, damaged? }], reason, items: [{ variantId, quantity }], paid? }` (SYP for the difference) → the new sale, its other half in `exchange` (ADR-032); Idempotency-Key | `retail.sell`; over 7 days (`EXCHANGE_PERIOD_OVER`): `retail.manage` |
 
 Errors: `SHIFT_ALREADY_OPEN`, `SHIFT_NOT_OPEN` (409), `LOCATION_NOT_A_STORE`, `NO_RETAIL_PRICE`,

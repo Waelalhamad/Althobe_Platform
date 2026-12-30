@@ -96,6 +96,8 @@ export const saleSchema = z
      * internet was down), it returns the same receipt instead of selling twice.
      */
     clientRef: id.optional(),
+    /** ADR-041: the right sale in place of this wrong one, which is cancelled in the same step. */
+    replaces: z.object({ saleId: id, reason: z.string().trim().min(2).max(300) }).optional(),
     /**
      * ADR-026: sold while the till had no internet. The customer paid what the till showed, so
      * the sale keeps the till's prices and rates and the moment it happened; cash only.
@@ -118,7 +120,11 @@ export const saleSchema = z
   .refine(
     (s) =>
       !s.offline ||
-      (s.clientRef && !s.account && !s.member && s.payments.every((p) => p.method === 'CASH')),
+      (s.clientRef &&
+        !s.account &&
+        !s.member &&
+        !s.replaces &&
+        s.payments.every((p) => p.method === 'CASH')),
     {
       message: 'A sale made offline has its clientRef, and is paid in cash with no member',
       path: ['offline'],
@@ -148,6 +154,12 @@ export const refundSchema = z.object({
   reason: z.string().trim().min(1).max(300),
   /** ADR-036: back the way it was paid (dollars, the wallet); otherwise pounds from the drawer. */
   sameWay: z.boolean().default(false),
+});
+
+/** إلغاء فاتورة (ADR-041): the whole sale never was. */
+export const cancelSchema = z.object({
+  shiftId: id,
+  reason: z.string().trim().min(2).max(300),
 });
 
 /** The shop's Sham Cash wallet (ADR-036), as its QR code says it. */
@@ -186,6 +198,7 @@ export const salesQuerySchema = z.object({
     .optional(),
   /** A piece brought back without its receipt: the sales of it at this store, newest first. */
   barcode: z.string().trim().min(1).max(64).optional(),
+  /** Alone: the store's last receipts (ADR-041). */
   locationId: id.optional(),
 });
 

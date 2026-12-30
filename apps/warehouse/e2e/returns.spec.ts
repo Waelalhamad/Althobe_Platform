@@ -64,13 +64,10 @@ test('exchange at the till, recode a piece, and close the drawer with a count', 
   await page.getByRole('button', { name: /زبون جديد/ }).click();
 
   // ── It comes back without its paper: scan the piece, take the vest, pay the difference ──────
-  await page.getByRole('link', { name: /إرجاع أو استبدال/ }).click();
+  await page.getByRole('link', { name: /الفواتير والإرجاع/ }).click();
   await page.getByLabel('رقم الفاتورة أو باركود القطعة').fill(thobe!.barcode);
   await page.keyboard.press('Enter');
-  await page
-    .getByRole('button', { name: /^فاتورة / })
-    .first()
-    .click();
+  await page.getByRole('button', { name: '↩ الزبون رجّع قطعة' }).first().click();
   await expect(page.getByText('شو رجع؟')).toBeVisible();
   await page.getByRole('button', { name: 'القياس', exact: true }).click();
   await page.getByRole('button', { name: /استبدال/ }).click();

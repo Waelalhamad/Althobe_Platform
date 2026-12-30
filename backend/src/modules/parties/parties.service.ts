@@ -1075,6 +1075,34 @@ export function createPartiesService(db: Db, deps: PartiesDeps) {
       });
     },
 
+    /** ADR-041: a sale cancelled as a mistake: its entry is reversed, and a statement shows neither. */
+    async undoPosSale(
+      tx: Tx,
+      r: { saleId: string; reason: string; createdById: string },
+    ): Promise<void> {
+      const entry = await tx.partyEntry.findUniqueOrThrow({
+        where: { kind_sourceId: { kind: 'POS_SALE', sourceId: r.saleId } },
+      });
+      await lockParty(tx, entry.partyId);
+      const journalEntryId = await deps.accounting.reverseSystemEntry(tx, entry.journalEntryId!, {
+        createdById: r.createdById,
+        memo: r.reason,
+      });
+      await tx.partyEntry.create({
+        data: {
+          partyId: entry.partyId,
+          kind: 'POS_SALE_UNDO',
+          amount: -entry.amount,
+          amountBase: -entry.amountBase,
+          sourceType: OWN,
+          sourceId: entry.id,
+          journalEntryId,
+          note: r.reason,
+          createdById: r.createdById,
+        },
+      });
+    },
+
     /**
      * A refund of a sale on account goes back onto the account: the returns at today's value
      * (`returnsBase`), the account at the value it carried, an exchange difference between.

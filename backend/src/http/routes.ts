@@ -972,6 +972,11 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       ),
     }));
 
+    // إلغاء (ADR-041): a sale made by mistake, whole; not a refund.
+    priv.post('/retail/sales/:id/cancel', async (request: Id) => ({
+      data: await pos.cancelSale(request.params.id, request.body, writeContextOf(request)),
+    }));
+
     priv.post('/retail/sales/:id/refund', async (request: Id) => ({
       data: await pos.refund(request.params.id, request.body as never, writeContextOf(request)),
     }));

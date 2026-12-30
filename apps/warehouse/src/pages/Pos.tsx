@@ -10,7 +10,7 @@ import {
 } from '@althobe/ui/components';
 import { sound } from '@althobe/ui/sound';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   api,
@@ -55,6 +55,7 @@ import {
   syncOutbox,
   useTill,
   withLocalCopy,
+  refreshPack,
 } from '../offline';
 import { PhotoThumb } from '../photo';
 import { agentErrorText } from '../print-agent';
@@ -77,6 +78,7 @@ import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
 import { DollarPay, ShamCashPay } from './PayWays';
 import { priced, RaisePrice, type OwnPrice } from './RaisePrice';
+import { paidText } from './LastReceipts';
 import { Paper, PRINT_CSS, printReceipt } from './Receipt';
 import { SaleDone } from './SaleDone';
 
@@ -96,6 +98,7 @@ export const currentShiftQuery = (locationId: string) => ({
 
 /** نقطة البيع: open the shift if none is open, then scan → pay → done, and again. */
 export function PosPage() {
+  const { edit, reason } = useSearch({ from: '/app/pos' });
   const store = useStore();
   const { data: shift, isLoading } = useQuery({
     ...currentShiftQuery(store?.id ?? ''),
@@ -117,7 +120,14 @@ export function PosPage() {
   if (!store) return <p className="text-ink-muted">جارٍ التحميل…</p>;
   if (isLoading) return <p className="text-ink-muted">جارٍ التحميل…</p>;
   if (!shift) return <OpenShift store={store} />;
-  return <Register store={store} shiftId={shift.id} openedBy={shift.openedBy.nameAr} />;
+  return (
+    <Register
+      store={store}
+      shiftId={shift.id}
+      openedBy={shift.openedBy.nameAr}
+      edit={edit ? { saleId: edit, reason: reason ?? 'تعديل' } : null}
+    />
+  );
 }
 
 /** Amounts typed per drawer currency → minor units; null while something does not parse. */
@@ -251,6 +261,50 @@ function OpenShift({ store }: { store: Location }) {
   );
 }
 
+/**
+ * ADR-041: which sale is being put right, what was paid for it, and what passes hands now. The old one
+ * is cancelled only when the right one is paid.
+ */
+function EditingBanner({
+  sale,
+  error,
+  due,
+  onLeave,
+}: {
+  sale: PosSale | null;
+  error: unknown;
+  due: bigint | null;
+  onLeave: () => void;
+}) {
+  if (error) return <Alert>{errorText(error)}</Alert>;
+  if (!sale) return <p className="text-ink-muted">جارٍ فتح الفاتورة…</p>;
+  const only = sale.payments.length === 1 ? sale.payments[0]! : null;
+  const inPounds = only?.method === 'CASH' && only.currency === 'SYP' && sale.onAccount === '0';
+  const difference =
+    inPounds && due !== null ? due - (BigInt(only.amount) - BigInt(sale.change)) : null;
+  return (
+    <div className="rounded-2xl border-2 border-warn bg-warn-soft p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <b className="tabular text-xl">
+          ✏️ عم تعدّل فاتورة {sale.receiptYear}/{sale.receiptNo}
+        </b>
+        <Button variant="secondary" onClick={onLeave}>
+          اتركها متل ما هي
+        </Button>
+      </div>
+      <p className="tabular">كان دافع: {paidText(sale).join(' + ')}</p>
+      {difference !== null && difference !== 0n && (
+        <p className="tabular text-lg font-bold">
+          {difference > 0n
+            ? `إذا كاش ليرة: خود منه ${formatMoney(difference.toString(), 'SYP')} كمان`
+            : `إذا كاش ليرة: رجّعله ${formatMoney((-difference).toString(), 'SYP')}`}
+        </p>
+      )}
+      {!inPounds && <p>إذا تغيّرت طريقة الدفع: رجّعله يلي دفعه، وخود ثمن الجديدة كاملة.</p>}
+    </div>
+  );
+}
+
 /** Pounds in the drawer, or nothing. */
 const pounds = (amount: bigint): Payment[] =>
   amount > 0n ? [{ method: 'CASH', currency: 'SYP', amount: amount.toString() }] : [];
@@ -287,11 +341,15 @@ function Register({
   store,
   shiftId,
   openedBy,
+  edit,
 }: {
   store: Location;
   shiftId: string;
   openedBy: string;
+  /** ADR-041: a wrong sale, put right here. */
+  edit: { saleId: string; reason: string } | null;
 }) {
+  const navigate = useNavigate();
   const { data: user } = useQuery(meQuery);
   const { data: rateList = [] } = useQuery(ratesQuery);
   const { data: shop } = useQuery(shopRateQuery);
@@ -344,7 +402,8 @@ function Register({
         return offlineLookup(store.id, barcode);
       }),
     onMutate: () => setUnknownCode(null),
-    onSuccess: (piece, { trail }) => {
+    onSuccess: (looked, { trail }) => {
+      const piece = withComingBack(looked);
       if (piece.price === null) {
         sound.bad();
         setScanError(
@@ -408,7 +467,58 @@ function Register({
   // A reload would lose the bill: the «new release» notice waits for the customer to leave.
   useWorking(cart.length > 0 || done !== null);
 
+  // ADR-041: the wrong sale's pieces, on the bill again. They are not in the store yet: they come back
+  // in the same step that sells them, so they count as there.
+  const { data: wrong, error: wrongError } = useQuery({
+    queryKey: ['pos', 'edit', edit?.saleId],
+    queryFn: async () => {
+      const sale = await api.posSale(edit!.saleId);
+      const lookups = await Promise.all(
+        sale.lines.map(async (l) => api.posLookup(l.variant.barcode, store.id)),
+      );
+      const holder = sale.member ? await api.member(sale.member.id) : null;
+      return { sale, lookups, holder };
+    },
+    enabled: edit !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const comingBack = (variantId: string) =>
+    wrong?.sale.lines
+      .filter((l) => l.variant.id === variantId)
+      .reduce((n, l) => n + l.quantity, 0) ?? 0;
+  const withComingBack = (l: PosLookup): PosLookup => ({
+    ...l,
+    available: l.available === null ? null : l.available + comingBack(l.variant.id),
+  });
+  useEffect(() => {
+    if (!wrong) return;
+    setCart(
+      wrong.sale.lines.flatMap((l, i): CartLine[] => {
+        const listed = withComingBack(wrong.lookups[i]!);
+        if (listed.price === null) return [];
+        // Sold for more than its price: it still is.
+        const own: OwnPrice | null =
+          l.listPrice && BigInt(l.unitPrice) > BigInt(listed.price)
+            ? { currency: 'SYP', amount: l.unitPrice }
+            : null;
+        return [
+          own && shopRate
+            ? {
+                lookup: priced(listed, own, shopRate),
+                quantity: l.quantity,
+                raised: { own, listed },
+              }
+            : { lookup: listed, quantity: l.quantity },
+        ];
+      }),
+    );
+    if (wrong.sale.discount !== '0') setDiscount(fromMinorUnits(wrong.sale.discount, 'SYP'));
+    if (wrong.holder?.isActive) setMember(wrong.holder);
+  }, [wrong]);
+
   const reset = () => {
+    if (edit) void navigate({ to: '/pos', search: {}, replace: true });
     setCart([]);
     setOnCredit(false);
     setPaying(null);
@@ -479,6 +589,9 @@ function Register({
       })),
       payments: input.payments.map((p) => ({ ...p, rate: rates[p.currency] ?? '1', base: '0' })),
       sameWay: null,
+      cancelled: null,
+      replaces: null,
+      refundOf: null,
     };
     await keepSale({ ref: key, shiftId, input: { ...input, offline }, receipt });
     return receipt;
@@ -513,6 +626,7 @@ function Register({
             }
           : {}),
         ...(member ? { member: { memberId: member.id, spend } } : {}),
+        ...(edit ? { replaces: edit } : {}),
         // ADR-026: the sale's own id; sent again after an outage, it stays one receipt.
         clientRef: key,
       };
@@ -524,6 +638,7 @@ function Register({
         // No internet: the customer is paying now. The sale is kept here and sent when the
         // server answers; all but pounds in cash needs the server.
         const inPounds = payments.every((p) => p.method === 'CASH' && p.currency === 'SYP');
+        if (input.replaces) throw new ApiError(0, 'NETWORK', 'Putting a sale right needs internet');
         if (input.account || input.member || !inPounds) {
           throw new ApiError(0, 'OFFLINE_CASH_ONLY', 'Cash only without internet');
         }
@@ -536,6 +651,7 @@ function Register({
       if (!sale.offlineNo) {
         setLastSaleId(sale.id);
         // Kept sales are counted off by themselves until they are sent.
+        if (edit) void refreshPack(store.id);
         takeFromPack(sale.lines.map((l) => ({ variantId: l.variant.id, quantity: l.quantity })));
       }
       reset();
@@ -694,6 +810,17 @@ function Register({
                 )}
               </div>
             )}
+            {edit && (
+              <EditingBanner
+                sale={wrong?.sale ?? null}
+                error={wrongError}
+                due={due}
+                onLeave={() => {
+                  setCart([]);
+                  void navigate({ to: '/pos/return' });
+                }}
+              />
+            )}
             <MissingAnswers locationId={store.id} />
             {found && (
               <FoundNotice
@@ -808,7 +935,7 @@ function Register({
             )}
             <div className="grid grid-cols-3 gap-2">
               <Link to="/pos/return" className="contents">
-                <SmallAction>↩ إرجاع أو استبدال</SmallAction>
+                <SmallAction>🧾 الفواتير والإرجاع</SmallAction>
               </Link>
               <SmallAction onClick={() => setCalculating(true)}>🧮 حاسبة</SmallAction>
               <SmallAction pressed={more} onClick={() => setMore((m) => !m)}>

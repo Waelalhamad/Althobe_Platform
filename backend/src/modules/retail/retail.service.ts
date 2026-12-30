@@ -61,6 +61,7 @@ import {
   ShiftNotClosedError,
   ShiftNotOpenError,
   WalletOffError,
+  SaleNotCancellableError,
 } from './retail.errors.js';
 import {
   closeShiftSchema,
@@ -76,6 +77,7 @@ import {
   type ExchangeInput,
   type RefundInput,
   type SaleInput,
+  cancelSchema,
 } from './retail.schema.js';
 
 export interface RetailDeps {
@@ -131,6 +133,8 @@ export interface ShiftView {
     createdAt: Date;
   }[];
   salesCount: number;
+  /** ADR-041: cancelled in this shift; in none of the other numbers. */
+  cancelledCount: number;
   refundsCount: number;
   /** SYP minor units. */
   salesTotal: bigint;
@@ -154,7 +158,8 @@ export interface SaleLineView {
 
 export interface SaleView {
   id: string;
-  kind: 'SALE' | 'REFUND';
+  /** VOID: a sale cancelled in another shift than its own (ADR-041); in its own it is not listed. */
+  kind: 'SALE' | 'REFUND' | 'VOID';
   receiptYear: number;
   receiptNo: number;
   shiftId: string;
@@ -202,12 +207,31 @@ export interface SaleView {
     rate: string;
     base: bigint;
   }[];
+  /** ADR-041: cancelled as a mistake, and the right sale made in its place, if there is one. */
+  cancelled: {
+    at: Date;
+    by: string;
+    reason: string;
+    replacedBy: ReceiptRef | null;
+  } | null;
+  /** The wrong sale this one was made in place of. */
+  replaces: ReceiptRef | null;
+  /** On a refund or a VOID: the sale it is about. */
+  refundOf: ReceiptRef | null;
   /**
    * A sale paid whole in dollars, or whole into the wallet, can go back the same way (ADR-036);
    * null: only pounds from the drawer.
    */
   sameWay: { method: PayMethod; currency: 'SYP' | 'USD' } | null;
 }
+
+export interface ReceiptRef {
+  id: string;
+  receiptYear: number;
+  receiptNo: number;
+}
+
+const receiptRef = { select: { id: true, receiptYear: true, receiptNo: true } } as const;
 
 /** The other half of an exchange (ADR-032), as its receipt prints it. */
 const otherHalf = {
@@ -228,8 +252,15 @@ const saleInclude = {
   lines: { orderBy: { lineNo: 'asc' } },
   payments: true,
   party: { select: { id: true, nameAr: true } },
+  replaces: receiptRef,
+  replacedBy: receiptRef,
+  refundOf: receiptRef,
   refunds: {
     select: {
+      kind: true,
+      note: true,
+      createdAt: true,
+      createdBy: { select: { nameAr: true } },
       total: true,
       onAccount: true,
       onAccountUsd: true,
@@ -261,6 +292,16 @@ const EXPLAIN_ABOVE_BASE = 1_000n;
 const MOST_CHANGE_BASE = 100_000n;
 /** A piece is never sold for more than this many times its price (ADR-037). */
 const MOST_TIMES = 10n;
+
+/** ADR-041: the receipts that count in a shift: a sale cancelled in it, and its undoing, do not. */
+function standing<T extends { id: string; kind: string; refundOfId: string | null }>(
+  sales: T[],
+): T[] {
+  const here = new Set(sales.map((s) => s.id));
+  const voids = sales.filter((s) => s.kind === 'VOID' && here.has(s.refundOfId!));
+  const gone = new Set(voids.flatMap((v) => [v.id, v.refundOfId!]));
+  return sales.filter((s) => !gone.has(s.id));
+}
 
 const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
@@ -316,7 +357,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
   }
 
   /** Gap-free receipt numbers per kind and year; the counter row stays locked until commit. */
-  async function nextReceipt(tx: Tx, kind: 'SALE' | 'REFUND', year: number): Promise<number> {
+  async function nextReceipt(tx: Tx, kind: SaleView['kind'], year: number): Promise<number> {
     const [row] = await tx.$queryRaw<{ last_no: number }[]>(Prisma.sql`
       INSERT INTO "pos_counters" ("kind", "year", "last_no") VALUES (${kind}, ${year}, 1)
       ON CONFLICT ("kind", "year") DO UPDATE SET "last_no" = "pos_counters"."last_no" + 1
@@ -331,7 +372,16 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         cash: true,
         openedBy: { select: { id: true, nameAr: true } },
         closedBy: { select: { id: true, nameAr: true } },
-        sales: { select: { kind: true, total: true, change: true, payments: true } },
+        sales: {
+          select: {
+            id: true,
+            kind: true,
+            total: true,
+            change: true,
+            payments: true,
+            refundOfId: true,
+          },
+        },
         corrections: {
           include: { createdBy: { select: { id: true, nameAr: true } } },
           orderBy: { createdAt: 'desc' },
@@ -339,14 +389,15 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       },
     });
     if (!shift) throw new NotFoundError('shift', id);
+    const sales = standing(shift.sales);
     const cash = DRAWER_CURRENCIES.map((currency): ShiftCashView => {
       const row = shift.cash.find((c) => c.currency === currency);
-      const paid = shift.sales.flatMap((s) =>
+      const paid = sales.flatMap((s) =>
         s.payments.filter((p) => p.method === 'CASH' && p.currency === currency),
       );
       const takings = paid.filter((p) => p.amount > 0n).reduce((s, p) => s + p.amount, 0n);
       const refunds = -paid.filter((p) => p.amount < 0n).reduce((s, p) => s + p.amount, 0n);
-      const change = currency === 'SYP' ? shift.sales.reduce((s, sale) => s + sale.change, 0n) : 0n;
+      const change = currency === 'SYP' ? sales.reduce((s, sale) => s + sale.change, 0n) : 0n;
       const opening = row?.opening ?? 0n;
       const expected = opening + takings - change - refunds;
       const counted = row?.counted ?? null;
@@ -361,7 +412,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         difference: counted === null ? null : counted - expected,
       };
     });
-    const sent = shift.sales.flatMap((s) => s.payments.filter((p) => p.method === 'SHAM_CASH'));
+    const sent = sales.flatMap((s) => s.payments.filter((p) => p.method === 'SHAM_CASH'));
     const wallet = (['SYP', 'USD'] as const)
       .map((currency) => sent.filter((p) => p.currency === currency))
       .flatMap((own) =>
@@ -375,7 +426,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             ]
           : [],
       );
-    const of = (kind: string) => shift.sales.filter((s) => s.kind === kind);
+    const of = (kind: string) => sales.filter((s) => s.kind === kind);
     return {
       id: shift.id,
       locationId: shift.locationId,
@@ -401,6 +452,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         createdAt: c.createdAt,
       })),
       salesCount: of('SALE').length,
+      cancelledCount: (shift.sales.length - sales.length) / 2 + of('VOID').length,
       refundsCount: of('REFUND').length,
       salesTotal: of('SALE').reduce((s, x) => s + x.total, 0n),
       refundsTotal: of('REFUND').reduce((s, x) => s + x.total, 0n),
@@ -511,6 +563,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     };
     return rows.map((r) => {
       const other = r.exchangeOf ?? r.exchangedFor;
+      const voided = r.refunds.find((x) => x.kind === 'VOID');
       const member = r.memberId ? members.get(r.memberId) : undefined;
       const refunded = new Map<number, number>();
       for (const refund of r.refunds) {
@@ -575,6 +628,16 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           };
         }),
         sameWay: sameWayOf(r),
+        cancelled: voided
+          ? {
+              at: voided.createdAt,
+              by: voided.createdBy.nameAr,
+              reason: voided.note ?? '',
+              replacedBy: r.replacedBy,
+            }
+          : null,
+        replaces: r.replaces,
+        refundOf: r.refundOf,
         payments: r.payments.map((p) => ({
           method: p.method as PayMethod,
           currency: p.currency as DrawerCurrency,
@@ -830,6 +893,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         note: data.note ?? null,
         clientRef: data.clientRef ?? null,
         exchangeOfId: credit?.refundId ?? null,
+        replacesId: data.replaces?.saleId ?? null,
         offline: Boolean(offline),
         // When it was sold, not when the till got through: within its shift, never ahead.
         ...(offline
@@ -875,6 +939,144 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     }
     if (points) await deps.loyalty.recordSale(tx, saleId, points, ctx.userId);
     return saleId;
+  }
+
+  /**
+   * ADR-041: a whole sale that never was, undone inside the caller's transaction: the pieces are back
+   * at the cost they left with, every payment goes back the way it came, and the customer's account
+   * and points are as they were. A receipt of the open shift is a cashier's to put right with the
+   * right sale; to cancel it, or to touch one of an earlier shift, takes a manager.
+   */
+  async function voidInTx(
+    tx: Tx,
+    saleId: string,
+    data: { shiftId: string; reason: string },
+    ctx: ActorContext,
+  ): Promise<string> {
+    const shift = await openShiftOf(tx, data.shiftId);
+    const original = await tx.posSale.findUnique({ where: { id: saleId }, include: saleInclude });
+    if (!original || original.locationId !== shift.location_id) {
+      throw new NotFoundError('sale', saleId);
+    }
+    if (original.kind !== 'SALE') throw new SaleNotCancellableError(saleId, 'NOT_A_SALE');
+    if (original.refunds.some((r) => r.kind === 'VOID')) {
+      throw new SaleNotCancellableError(saleId, 'ALREADY_CANCELLED');
+    }
+    if (original.refunds.length) throw new SaleNotCancellableError(saleId, 'HAS_RETURNS');
+    if (original.exchangeOfId) throw new SaleNotCancellableError(saleId, 'EXCHANGE');
+    if (original.shiftId !== shift.id) assertPermission(ctx, PERMISSIONS.retail.manage);
+
+    const points: RefundPoints | null = original.memberId
+      ? await deps.loyalty.refundPoints(tx, {
+          saleId,
+          memberId: original.memberId,
+          total: original.total,
+          before: 0n,
+          now: original.total,
+          spentSyp: original.pointsSyp,
+        })
+      : null;
+    // The change given is part of the pounds that went in the drawer.
+    const payments = original.payments.map((p) => ({ ...p, amount: -p.amount, base: -p.base }));
+    if (original.change !== 0n) {
+      const back = toBaseAmount(original.change, 'SYP', original.sypRate.toString());
+      const pounds = payments.find((p) => p.method === 'CASH' && p.currency === 'SYP');
+      if (pounds) {
+        pounds.amount += original.change;
+        pounds.base += back;
+      } else {
+        payments.push({
+          saleId,
+          method: 'CASH',
+          currency: 'SYP',
+          amount: original.change,
+          rate: original.sypRate,
+          base: back,
+        });
+      }
+    }
+    const voidId = uuidv7();
+    const receipt = `${original.receiptYear}/${original.receiptNo}`;
+    await deps.inventory.postRetailMovements(
+      tx,
+      {
+        kind: 'REFUND',
+        locationId: shift.location_id,
+        saleId: voidId,
+        lines: original.lines.map((l) => ({
+          variantId: l.variantId,
+          quantity: l.quantity,
+          unitCostBase: l.unitCostBase,
+        })),
+        note: `إلغاء فاتورة ${receipt} — ${data.reason}`,
+      },
+      ctx,
+    );
+    await tx.posSale.create({
+      data: {
+        id: voidId,
+        kind: 'VOID',
+        receiptYear: year(),
+        receiptNo: await nextReceipt(tx, 'VOID', year()),
+        shiftId: shift.id,
+        locationId: shift.location_id,
+        refundOfId: saleId,
+        subtotal: original.subtotal,
+        discount: original.discount,
+        total: original.total,
+        totalBase: original.totalBase,
+        sypRate: original.sypRate,
+        partyId: original.partyId,
+        onAccount: original.onAccount,
+        onAccountBase: original.onAccountBase,
+        onAccountUsd: original.onAccountUsd,
+        memberId: original.memberId,
+        pointsSpent: points?.returned ?? 0,
+        pointsSyp: points?.returnedSyp ?? 0n,
+        pointsBase: points?.returnedBase ?? 0n,
+        pointsEarned: points?.reversed ?? 0,
+        note: data.reason,
+        createdById: ctx.userId,
+        lines: {
+          create: original.lines.map((l) => ({
+            lineNo: l.lineNo,
+            variantId: l.variantId,
+            quantity: l.quantity,
+            unitPrice: l.unitPrice,
+            netTotal: l.netTotal,
+            refundOfLine: l.lineNo,
+            unitCostBase: l.unitCostBase,
+          })),
+        },
+        payments: {
+          create: payments
+            .filter((p) => p.amount !== 0n)
+            .map(({ method, currency, amount, rate, base }) => ({
+              method,
+              currency,
+              amount,
+              rate,
+              base,
+            })),
+        },
+      },
+    });
+    if (original.onAccount !== 0n) {
+      await deps.parties.undoPosSale(tx, {
+        saleId,
+        reason: `إلغاء فاتورة ${receipt} — ${data.reason}`,
+        createdById: ctx.userId,
+      });
+    }
+    if (points) await deps.loyalty.recordRefund(tx, voidId, points, ctx.userId);
+    await writeAudit(tx, {
+      actorId: ctx.userId,
+      action: 'retail.sale.cancel',
+      entityType: 'pos_sale',
+      entityId: saleId,
+      after: { receipt, total: original.total, reason: data.reason },
+    });
+    return voidId;
   }
 
   /** Pieces of one sale come back, inside the caller's transaction; what they are worth now. */
@@ -1289,6 +1491,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           kind: true,
           total: true,
           totalBase: true,
+          refunds: { select: { kind: true } },
           lines: { select: { quantity: true, unitCostBase: true } },
         },
       });
@@ -1301,7 +1504,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       );
       return {
         day,
-        receipts: rows.filter((r) => r.kind === 'SALE').length,
+        receipts: rows.filter((r) => r.kind === 'SALE' && !r.refunds.some((x) => x.kind === 'VOID'))
+          .length,
         refunds: rows.filter((r) => r.kind === 'REFUND').length,
         /** Net of refunds: SYP minor units, and USD cents. */
         total: sum((r) => r.total),
@@ -1336,7 +1540,18 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         return withIdempotency(
           tx,
           { key: ctx.idempotencyKey, operation: 'retail.sale', request: data },
-          async () => saleView(tx, await sellInTx(tx, data, ctx)),
+          async () => {
+            // ADR-041: the wrong one goes first, so its pieces can be sold again.
+            if (data.replaces) {
+              await voidInTx(
+                tx,
+                data.replaces.saleId,
+                { shiftId: data.shiftId, ...data.replaces },
+                ctx,
+              );
+            }
+            return saleView(tx, await sellInTx(tx, data, ctx));
+          },
         );
       });
     },
@@ -1410,6 +1625,22 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         },
       });
       return { receipt: `${year()}/${receiptNo}` };
+    },
+
+    /** إلغاء فاتورة (ADR-041): a sale made by mistake. Not a refund: it never was. */
+    async cancelSale(saleId: string, input: unknown, ctx: WriteContext): Promise<SaleView> {
+      assertPermission(ctx, PERMISSIONS.retail.manage);
+      const data = parse(cancelSchema, input);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          { key: ctx.idempotencyKey, operation: 'retail.cancel', request: { saleId, ...data } },
+          async () => {
+            await voidInTx(tx, saleId, data, ctx);
+            return saleView(tx, saleId);
+          },
+        ),
+      );
     },
 
     /** مرتجع: pieces of one sale come back at the cost they left with; SYP goes back. */
@@ -1542,7 +1773,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           memo: `وردية المتجر — ${before.salesCount} فاتورة، ${before.refundsCount} مرتجع${data.note ? ` — ${data.note}` : ''}`,
           cash,
           wallet: before.wallet.map((w) => ({ ...w, rate: requireRate(rates, w.currency) })),
-          salesBase: cashPart('SALE'),
+          // ADR-041: a sale of an earlier shift cancelled in this one is less sold, not more returned.
+          salesBase: cashPart('SALE') - cashPart('VOID'),
           refundsBase: cashPart('REFUND'),
           pointsEarnedBase: points.earnedBase,
           pointsSpentBase: points.spentBase,
@@ -1645,6 +1877,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           locationId: data.locationId,
           lines: { some: { variantId: piece.id } },
         };
+      } else if (data.locationId) {
+        where = { kind: 'SALE', locationId: data.locationId };
       } else {
         throw new ValidationError([
           { path: 'shiftId', message: 'Give a shift, a receipt, or a piece and its store' },
@@ -1654,9 +1888,13 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         where,
         include: saleInclude,
         orderBy: { createdAt: 'desc' },
-        take: data.barcode ? 20 : 500,
+        take: data.barcode ? 20 : data.shiftId || data.receipt ? 500 : 40,
       });
-      return saleViews(db, rows);
+      // A sale cancelled in its own shift is one line there: itself, cancelled.
+      return saleViews(
+        db,
+        rows.filter((r) => r.kind !== 'VOID' || !rows.some((sale) => sale.id === r.refundOfId)),
+      );
     },
   };
 }

@@ -992,7 +992,7 @@ model PosShiftCorrection {
 
 model PosSale {
   id            String   @id @default(uuid(7)) @db.Uuid
-  // SALE · REFUND
+  // SALE · REFUND · VOID
   kind          String
   receiptYear   Int      @map("receipt_year") @db.SmallInt
   receiptNo     Int      @map("receipt_no")
@@ -1029,6 +1029,10 @@ model PosSale {
   exchangeOfId String?       @unique(map: "uq_pos_sales_exchange_of_id") @map("exchange_of_id") @db.Uuid
   exchangeOf   PosSale?      @relation("PosExchange", fields: [exchangeOfId], references: [id])
   exchangedFor PosSale?      @relation("PosExchange")
+  // ADR-041: the right sale made in place of one cancelled as a mistake.
+  replacesId   String?       @unique(map: "uq_pos_sales_replaces_id") @map("replaces_id") @db.Uuid
+  replaces     PosSale?      @relation("PosReplacement", fields: [replacesId], references: [id])
+  replacedBy   PosSale?      @relation("PosReplacement")
   createdBy    User          @relation(fields: [createdById], references: [id])
   lines        PosSaleLine[]
   payments     PosPayment[]
@@ -1275,7 +1279,7 @@ model PartyEntry {
   id             String   @id @default(uuid(7)) @db.Uuid
   partyId        String   @map("party_id") @db.Uuid
   // BILL · BILL_CORRECTION · BILL_RECOST · BILL_MOVED · PAYMENT · PAYMENT_UNDO · INVOICE · RECEIPT ·
-  // RECEIPT_UNDO · POS_SALE · POS_REFUND
+  // RECEIPT_UNDO · POS_SALE · POS_SALE_UNDO · POS_REFUND
   kind           String
   // > 0: more outstanding; < 0: settled. Minor units of the party's currency.
   amount         BigInt

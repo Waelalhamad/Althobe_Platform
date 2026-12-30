@@ -146,6 +146,7 @@ export function PosShiftPage() {
         {shift.salesCount} فاتورة بـ {formatMoney(shift.salesTotal, 'SYP')}
         {shift.refundsCount > 0 &&
           ` · ${shift.refundsCount} مرتجع بـ ${formatMoney(shift.refundsTotal, 'SYP')}`}
+        {shift.cancelledCount > 0 && ` · ${shift.cancelledCount} ملغاة (ما بتنحسب)`}
       </p>
 
       <Drawer shift={shift} />
@@ -198,7 +199,10 @@ export function PosShiftPage() {
           <table className="w-full">
             <tbody>
               {sales.map((s) => (
-                <tr key={s.id} className="border-t border-stone first:border-0">
+                <tr
+                  key={s.id}
+                  className={`border-t border-stone first:border-0 ${s.cancelled ? 'line-through opacity-60' : ''}`}
+                >
                   <td className="tabular p-2 text-ink-muted">
                     {new Date(s.createdAt).toLocaleTimeString('ar-SY-u-nu-latn')}
                   </td>
@@ -209,9 +213,14 @@ export function PosShiftPage() {
                       search={{ print: false }}
                       className="font-medium text-brand"
                     >
-                      {s.kind === 'SALE' ? 'فاتورة' : 'مرتجع'} {s.receiptYear}/{s.receiptNo}
+                      {s.kind === 'VOID' && s.refundOf
+                        ? `إلغاء فاتورة ${s.refundOf.receiptYear}/${s.refundOf.receiptNo}`
+                        : `${s.kind === 'SALE' ? 'فاتورة' : 'مرتجع'} ${s.receiptYear}/${s.receiptNo}`}
                       {s.exchange && ' (استبدال)'}
                     </Link>
+                    {s.cancelled && (
+                      <div className="text-sm text-bad">ملغاة: {s.cancelled.reason}</div>
+                    )}
                   </td>
                   <td className="p-2 text-sm">
                     {s.lines.reduce((n, l) => n + l.quantity, 0)} قطعة
@@ -234,8 +243,8 @@ export function PosShiftPage() {
                       </div>
                     )}
                   </td>
-                  <td className={`tabular p-2 font-bold ${s.kind === 'REFUND' ? 'text-bad' : ''}`}>
-                    {s.kind === 'REFUND' ? '-' : ''}
+                  <td className={`tabular p-2 font-bold ${s.kind !== 'SALE' ? 'text-bad' : ''}`}>
+                    {s.kind !== 'SALE' ? '-' : ''}
                     {formatMoney(s.total, 'SYP')}
                     {s.payments
                       .filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP')
