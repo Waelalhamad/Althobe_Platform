@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-039: the invoice as a PDF to send. A small one owed in dollars from the till, and a long one
 // whose pieces go over more than one page. TEST database, owner login.

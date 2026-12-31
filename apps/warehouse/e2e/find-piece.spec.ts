@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import {
   answerOf,
   byCode,
@@ -12,7 +12,7 @@ import {
   type Piece,
 } from '../src/find-piece';
 import { shotOf } from '../src/photo-names';
-import { api, ensureOptionType } from './setup';
+import { api, ensureOptionType, test } from './setup';
 
 // ADR-033: a piece whose barcode is gone. First the questions themselves, without a browser; then a
 // cashier finding a thobe by tapping, a wrong one taken back, and a folder of photos.

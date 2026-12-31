@@ -122,6 +122,8 @@ Amounts are strings: `amountBase` in USD cents (debit positive), `amountCurrency
 | `PATCH` | `/accounting/accounts/:id` — `{ nameAr?, isActive?, branch? }` | `accounting.close` |
 | `GET` | `/accounting/accounts/:id/statement?from=&to=&branch=` | `accounting.view` |
 | `GET` | `/accounting/boxes` (each cash box: balance in its currency, book value in USD) | `accounting.view` |
+| `GET` | `/alerts` — what needs the owner: `{ key, kind, hide: FOREVER\|WEEK\|null, until, … }` (ADR-046) | `accounting.view` |
+| `POST` | `/alerts/dismiss` — `{ key }`: for good or for a week, as its `hide` says; `ALERT_NOT_FOUND` | `accounting.post` |
 | `GET` | `/accounting/entries?from=&to=&branch=&voucherType=` | `accounting.view` |
 | `POST` | `/accounting/entries` — a voucher (`kind`: RECEIPT, PAYMENT, TRANSFER, EXCHANGE, JOURNAL) — **requires `Idempotency-Key`** | `accounting.post` |
 | `GET` | `/accounting/entries/:id` | `accounting.view` |

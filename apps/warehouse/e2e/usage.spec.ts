@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './setup';
 
 // How the platform is used (ADR-031): pages opened, a refused scan and a search with no result
 // reach the owner's page, and nothing that was typed does. Runs against the TEST database.

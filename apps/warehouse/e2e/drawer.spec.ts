@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect, type Page } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-034, what went wrong on 2026-12-25: a shift closed on 0, the next opened on 0, and no way to put
 // either right; then a piece the system does not have, a receipt at 1 $, and the labels of a whole

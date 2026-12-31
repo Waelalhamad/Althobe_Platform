@@ -70,6 +70,8 @@ import type {
 /** At most this much taken away by hand applies without a second person (F-03). */
 const AUTO_PIECES = 3;
 const AUTO_VALUE_BASE = 5_000n;
+/** USD cents a piece: a cost typed only to get the goods in (ADR-046). */
+const PROVISIONAL_COST = 150;
 
 const ADJUSTMENT_LABEL: Record<AdjustmentReason, string> = {
   COUNT_DIFFERENCE: 'فرق جرد',
@@ -1065,6 +1067,31 @@ export function createInventoryService(db: Db, deps: LedgerDeps) {
           createdAt: { gte: from, lt: to },
         },
       });
+    },
+
+    /**
+     * ADR-046: pieces in stock at 1 $ or about: received «at any cost for now» and never put right.
+     * Nothing the shop sells costs so little; until then every sale of one shows a false profit.
+     */
+    async provisionalCosts(ctx: ActorContext): Promise<{ name: string; pieces: number }[]> {
+      assertPermission(ctx, PERMISSIONS.inventory.costView);
+      const rows = await db.$queryRaw<{ variant_id: string; quantity: number }[]>`
+        SELECT variant_id, sum(quantity)::int AS quantity FROM inventory_balances
+        WHERE quantity > 0 AND value_base_amount <= ${PROVISIONAL_COST} * quantity
+        GROUP BY variant_id`;
+      const variants = await deps.catalogue.variantsByIds(
+        db,
+        rows.map((r) => r.variant_id),
+      );
+      const nameOf = new Map(variants.map((v) => [v.id, v.product.nameAr]));
+      const pieces = new Map<string, number>();
+      for (const r of rows) {
+        const name = nameOf.get(r.variant_id) ?? '';
+        pieces.set(name, (pieces.get(name) ?? 0) + r.quantity);
+      }
+      return [...pieces]
+        .map(([name, n]) => ({ name, pieces: n }))
+        .sort((a, b) => b.pieces - a.pieces);
     },
 
     /** Trusted call for accounting's books check: total stock value per location, USD cents. */

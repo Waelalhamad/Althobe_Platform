@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { dollarsNeeded, poundsOwed, settle } from '../src/dollars';
-import { api, productWithSizes } from './setup';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-044: one bill paid in dollars, pounds and Sham Cash together, the rest given back in either
 // money, and the difference of an exchange paid the same ways. TEST database, owner login.

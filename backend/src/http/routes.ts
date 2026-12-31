@@ -896,6 +896,13 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await acc.closeMonth(request.body, actorOf(request)),
     }));
 
+    // ── What needs the owner (ADR-046) ──────────────────────────────────────────────────────
+    priv.get('/alerts', async (request) => ({ data: await s.alerts.list(actorOf(request)) }));
+    // { key }: for good, or for a week, as its `hide` says.
+    priv.post('/alerts/dismiss', async (request) => ({
+      data: await s.alerts.dismiss(request.body, actorOf(request)),
+    }));
+
     // ── Point of sale (ADR-014). Sales and refunds require Idempotency-Key. ─────────────────
     const pos = s.retail;
     type Id = FastifyRequest<{ Params: { id: string } }>;

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-026: the internet goes down in the middle of the day. The till opens again with no
 // internet, sells from what it kept, prints a receipt with a temporary number, and sends the sale

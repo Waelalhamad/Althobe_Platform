@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect, type Page } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // Phase 3 screens: transfer, damage, stocktake, adjustment → history, report, users.
 // Setup goes through the API (same session cookie) to keep the run short on a slow network.

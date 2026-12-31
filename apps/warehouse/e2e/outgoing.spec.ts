@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect, type Page } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // Goods leaving a warehouse (إخراج بضاعة) and coming back (مرتجع). The store itself sells at
 // the POS (ADR-014), whose flows are covered by the retail integration tests.

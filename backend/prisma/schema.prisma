@@ -199,6 +199,7 @@ model User {
   usageEvents          UsageEvent[]
   shiftCorrections     PosShiftCorrection[]
   shamCashWallets      ShamCashWallet[]
+  alertDismissals      AlertDismissal[]
   missingPieces        MissingPiece[]        @relation("MissingPieceCreatedBy")
   missingAnswered      MissingPiece[]        @relation("MissingPieceAnsweredBy")
 
@@ -1838,6 +1839,18 @@ model UsageWeek {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("usage_weeks")
+}
+
+// ADR-046: a warning the owner has answered: for good (until is null), or for a week.
+model AlertDismissal {
+  key           String    @id
+  until         DateTime? @db.Timestamptz(3)
+  dismissedById String    @map("dismissed_by") @db.Uuid
+  dismissedAt   DateTime  @default(now()) @map("dismissed_at") @db.Timestamptz(3)
+
+  dismissedBy User @relation(fields: [dismissedById], references: [id])
+
+  @@map("alert_dismissals")
 }
 
 // ADR-034: a piece the cashier holds and the system does not have; the stock team enters it and

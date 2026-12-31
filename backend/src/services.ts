@@ -1,5 +1,6 @@
 import type { Db } from './shared/db.js';
 import type { PhotoStorage } from './shared/storage.js';
+import { createAlertsService } from './modules/alerts/alerts.service.js';
 import { createAccountingService } from './modules/accounting/accounting.service.js';
 import { createHiringService } from './modules/hiring/hiring.service.js';
 import { createGiftsService } from './modules/gifts/gifts.service.js';
@@ -59,8 +60,22 @@ export function createServices(
     { whatsapp: options.storeWhatsapp ?? null },
   );
 
+  const payroll = createPayrollService(db, { accounting });
+  const shipments = createShipmentsService(db, ledgerDeps);
+
   return {
     auth: createAuthService(db),
+    alerts: createAlertsService(db, {
+      accounting,
+      inventory,
+      locations,
+      parties,
+      payroll,
+      rates,
+      retail,
+      scanSessions,
+      shipments,
+    }),
     catalogue,
     photos,
     locations,
@@ -77,12 +92,12 @@ export function createServices(
       catalogue,
       storage: options.storage ?? null,
     }),
-    payroll: createPayrollService(db, { accounting }),
+    payroll,
     hiring: createHiringService(db, { storage: options.storage ?? null }),
     store,
     orders: createOrdersService(db, { store, inventory, retail, locations, catalogue }),
     scanSessions,
-    shipments: createShipmentsService(db, ledgerDeps),
+    shipments,
     shelves: createShelvesService(db, { locations }),
     missingPieces: createMissingPiecesService(db, { locations }),
     costs: createCostsService(db, ledgerDeps),

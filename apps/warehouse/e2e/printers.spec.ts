@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // The print agent (public/printers/): with the agent running in -DryRun on this machine, the
 // system sends each kind of paper to its role and the agent saves the pages. Set E2E_PRINT_TOKEN

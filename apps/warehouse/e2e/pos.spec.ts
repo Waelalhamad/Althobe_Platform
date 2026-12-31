@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { keyIntoAmount, notesFor, tendersFor } from '../src/change';
-import { api, productWithSizes } from './setup';
+import { api, productWithSizes, test } from './setup';
 
 // The till in three steps (ADR-014): scan → pay → done, and the screen is empty for the next
 // customer. Runs against the TEST database with an owner login.

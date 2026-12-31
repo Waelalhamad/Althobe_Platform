@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-041: from the last receipts: one made in training is cancelled, one with the wrong size is put
 // right on the till, and one a customer brings back goes to the return. TEST database, owner login.

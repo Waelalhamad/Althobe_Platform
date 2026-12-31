@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**The owner's warnings (2027-01-01, ADR-046):** what needs the owner opens over the first page of the day, never over the
+till; counted in the header, listed on «اليوم», and answered in place.
+
 **The drawer knows the vouchers (2026-12-31, ADR-045):** whatever is posted on the store boxes while a shift is open is
 in what the drawer should hold; «سحبت للدرج» takes money out of the Sham Cash wallet, and the shift shows what is left in it.
 

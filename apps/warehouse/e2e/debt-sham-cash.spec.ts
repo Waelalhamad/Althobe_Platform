@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-042: a customer who owes in dollars pays part of a bill, and later their debt, by Sham Cash,
 // from the till: into the wallet, never the drawer. TEST database, owner login.

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // Membership at the till (ADR-021): the card is scanned like a piece, the sale earns points,
 // and the next sale spends them. Runs against the TEST database with an owner login.

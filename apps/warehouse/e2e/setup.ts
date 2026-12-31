@@ -1,4 +1,17 @@
-import { expect, type APIRequestContext } from '@playwright/test';
+import { expect, test as base, type APIRequestContext } from '@playwright/test';
+
+/**
+ * The owner's warnings open over the first page of the day (ADR-046), and every test here signs in as an
+ * owner on a database full of leftovers: closed as a person would, whenever they come. What they say
+ * is tested in alerts.spec.ts, with Playwright's own `test`.
+ */
+export const test = base.extend({
+  page: async ({ page }, use) => {
+    const close = page.getByRole('button', { name: 'شفتهن', exact: true });
+    await page.addLocatorHandler(close, async () => close.click());
+    await use(page);
+  },
+});
 
 // Setup through the API (same session cookie) keeps runs short on a slow network. The TEST
 // database is wiped by the integration suite, so each run makes sure its option types exist.

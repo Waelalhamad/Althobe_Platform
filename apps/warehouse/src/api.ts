@@ -650,6 +650,50 @@ export interface OfflinePack {
 }
 
 /** One account of the chart (دليل الحسابات). */
+/** ADR-046: what needs the owner; `hide` is how it may be answered, `until` when it was put off to. */
+export type OwnerAlert = {
+  key: string;
+  hide: 'FOREVER' | 'WEEK' | null;
+  until: string | null;
+} & (
+  | {
+      kind: 'WALLET_MONEY_ON_DRAWER';
+      entryId: string;
+      memo: string;
+      date: string;
+      currency: 'SYP' | 'USD';
+      amount: string;
+      drawerId: string;
+      walletId: string;
+    }
+  | { kind: 'BOX_NEGATIVE'; name: string; currency: Currency; amount: string }
+  | { kind: 'SHIFT_OLD'; shiftId: string; days: number }
+  | {
+      kind: 'SHIFT_DIFFERENCE';
+      shiftId: string;
+      closedAt: string;
+      cash: { currency: Currency; difference: string }[];
+    }
+  | { kind: 'BOOKS_OFF' | 'PAYROLL_BOOKS_OFF' }
+  | { kind: 'COST_UNKNOWN'; pieces: number; products: { name: string; pieces: number }[] }
+  | {
+      kind: 'SHIPMENT_LATE';
+      shipmentId: string;
+      number: number;
+      to: string;
+      pieces: number;
+      valueBase: string | null;
+      days: number;
+    }
+  | { kind: 'SCANS_LEFT'; sessions: number; pieces: number }
+  | { kind: 'UNPRICED'; variants: number }
+  | { kind: 'RATE_MISSING'; currencies: string[] }
+  | { kind: 'ADJUSTMENTS_WAITING'; count: number }
+  | { kind: 'GOODS_WITHOUT_SUPPLIER'; valueBase: string }
+  | { kind: 'PAY_UNPAID'; employees: number }
+  | { kind: 'PAY_SHEET_MISSING'; month: string }
+);
+
 export interface GlAccount {
   id: string;
   code: string;
@@ -2106,6 +2150,8 @@ export const api = {
   entries: async (params: Range & { voucherType?: VoucherType }) =>
     get<JournalEntry[]>(`/accounting/entries?${query(params)}`),
   entry: async (id: string) => get<JournalEntry>(`/accounting/entries/${id}`),
+  alerts: async () => get<OwnerAlert[]>('/alerts'),
+  dismissAlert: async (key: string) => post<{ ok: true }>('/alerts/dismiss', { key }),
   postVoucher: async (voucher: Voucher, idempotencyKey: string) =>
     request<JournalEntry>('POST', '/accounting/entries', voucher, {
       'idempotency-key': idempotencyKey,

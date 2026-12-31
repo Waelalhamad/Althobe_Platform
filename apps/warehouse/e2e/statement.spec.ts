@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-040: a supplier's statement: goods at their right cost, an old payment from the owner, one
 // undone, the PDF both ways, and the balance agreed on. TEST database, owner login.

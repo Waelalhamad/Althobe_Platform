@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect, type Page } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // بوليصة النقل: a transfer inside a branch and a shipment to the other branch each print a
 // 100 × 150 mm label with its number, from → to, and every piece. Runs against the TEST database.

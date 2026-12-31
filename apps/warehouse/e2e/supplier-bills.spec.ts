@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-030: a receipt written on the wrong supplier is moved to the right one; then its cost is put
 // right, and the supplier's debt follows it. Runs against the TEST database with an owner login.

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-043: a gift given in the wrong size is swapped from the gifts page, at the store: the piece
 // goes back on the shelf, the other leaves, and the gift shows both. TEST database, owner login.

@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { api, ensureOptionType } from './setup';
+import { expect } from '@playwright/test';
+import { api, ensureOptionType, test } from './setup';
 
 // ADR-033: a folder of photos named by product code. The test server has no photo storage, so what
 // the page sends is caught here: the right product, the right order, and nothing twice.

@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
-import { ensureOptionType } from './setup';
+import { expect, type Page } from '@playwright/test';
+import { ensureOptionType, test } from './setup';
 
 // Phase 2 done-criterion (PROJECT_STATUS / plan §7): someone logs in, creates a product, prints
 // its labels, scans an opening count at WH1, and sees the correct balance — in RTL Arabic.

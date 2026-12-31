@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-032: a piece swapped for a dearer one in one step, a wrong code put right without a loss, and
 // a drawer that cannot be closed on an empty count. Runs against the TEST database.

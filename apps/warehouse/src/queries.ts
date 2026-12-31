@@ -163,6 +163,13 @@ export const glAccountsQuery = queryOptions({
   queryFn: api.glAccounts,
 });
 export const boxesQuery = queryOptions({ queryKey: ['books', 'boxes'], queryFn: api.boxes });
+/** What needs the owner (ADR-046). Every module is asked, so not at every page. */
+export const alertsQuery = queryOptions({
+  queryKey: ['alerts'],
+  queryFn: api.alerts,
+  staleTime: 5 * 60_000,
+  refetchInterval: 15 * 60_000,
+});
 export const booksCheckQuery = queryOptions({
   queryKey: ['books', 'check'],
   queryFn: api.checkBooks,

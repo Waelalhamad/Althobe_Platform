@@ -549,6 +549,82 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
       }));
     },
 
+    /**
+     * ADR-046: money noted as Sham Cash but posted on the store drawer, in the last 90 days: before
+     * ADR-042 a debt paid by wallet had nowhere else to go. Not one that was reversed, nor one that a
+     * transfer of the same amount moved to the wallet since.
+     */
+    async walletMoneyOnDrawer(ctx: ActorContext) {
+      assertPermission(ctx, PERMISSIONS.accounting.view);
+      const all = await accounts();
+      const id = (role: string) => all.find((a) => a.systemRole === role)?.id;
+      const found = [];
+      for (const currency of ['SYP', 'USD'] as const) {
+        const drawerId = id(`STORE_CASH_${currency}`);
+        const walletId = id(`SHAM_CASH_${currency}`);
+        if (!drawerId || !walletId) continue;
+        const lines = await db.journalLine.findMany({
+          where: {
+            accountId: drawerId,
+            amountCurrency: { gt: 0n },
+            entry: {
+              createdAt: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) },
+              reversesId: null,
+              reversedBy: null,
+              OR: ['شام كاش', 'شامكاش', 'sham cash', 'shamcash'].map((name) => ({
+                memo: { contains: name, mode: 'insensitive' as const },
+              })),
+              lines: { none: { account: { systemRole: { startsWith: 'SHAM_CASH_' } } } },
+            },
+          },
+          include: { entry: true },
+          orderBy: { entry: { createdAt: 'asc' } },
+        });
+        const moves = lines.length
+          ? await db.journalEntry.findMany({
+              where: {
+                createdAt: { gte: lines[0]!.entry.createdAt },
+                reversedBy: null,
+                AND: [
+                  { lines: { some: { accountId: walletId, amountCurrency: { gt: 0n } } } },
+                  { lines: { some: { accountId: drawerId, amountCurrency: { lt: 0n } } } },
+                ],
+              },
+              include: { lines: { where: { accountId: walletId } } },
+            })
+          : [];
+        // One transfer answers for one entry: the one it names (the longest memo first: «شام كاش» alone
+        // is in every other), else the oldest of its amount.
+        const answered = new Set<string>();
+        const named = [...lines].sort((x, y) => y.entry.memo!.length - x.entry.memo!.length);
+        for (const byName of [true, false])
+          for (const l of byName ? named : lines) {
+            if (answered.has(l.id)) continue;
+            const at = moves.findIndex(
+              (m) =>
+                m.createdAt >= l.entry.createdAt &&
+                m.lines.some((x) => x.amountCurrency === l.amountCurrency) &&
+                (!byName || m.memo?.includes(l.entry.memo!)),
+            );
+            if (at < 0) continue;
+            moves.splice(at, 1);
+            answered.add(l.id);
+          }
+        for (const l of lines)
+          if (!answered.has(l.id))
+            found.push({
+              entryId: l.entryId,
+              memo: l.entry.memo ?? '',
+              date: isoDate(l.entry.entryDate),
+              currency,
+              amount: l.amountCurrency,
+              drawerId,
+              walletId,
+            });
+      }
+      return found;
+    },
+
     /** What the books hold in the Sham Cash wallet, minor units; an open shift is not in them yet. */
     async walletBalances(q: Queryable): Promise<{ SYP: bigint; USD: bigint }> {
       const of = async (role: 'SHAM_CASH_SYP' | 'SHAM_CASH_USD') => {

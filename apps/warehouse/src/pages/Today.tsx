@@ -1,23 +1,10 @@
 import { Card, PageTitle } from '@althobe/ui/components';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
-import { api } from '../api';
 import { formatMoney, formatQuantity } from '../format';
 import { PAGES } from '../help';
-import {
-  balancesQuery,
-  booksCheckQuery,
-  boxesQuery,
-  can,
-  doesStockWork,
-  meQuery,
-  openSessionsQuery,
-  partiesSummaryQuery,
-  payrollSummaryQuery,
-  posTodayQuery,
-  ratesQuery,
-} from '../queries';
+import { boxesQuery, can, doesStockWork, meQuery, posTodayQuery } from '../queries';
+import { AlertsPanel } from './Alerts';
 import { currentShiftQuery, useStore } from './Pos';
 import { StockHomePage } from './Home';
 
@@ -39,11 +26,28 @@ function TodayPage() {
   const sells = can(user, 'retail.sell');
   const { data: today } = useQuery({ ...posTodayQuery, enabled: sells });
   const { data: boxes = [] } = useQuery(boxesQuery);
+  // An open shift reaches the books when it closes: until then its drawer and wallet are the truth.
+  const store = useStore();
+  const { data: shift } = useQuery({
+    ...currentShiftQuery(store?.id ?? ''),
+    enabled: Boolean(store) && sells,
+  });
+  const inBox = (b: (typeof boxes)[number]) => {
+    const role = b.account.systemRole ?? '';
+    const { currency } = b.account;
+    const live = role.startsWith('STORE_CASH_')
+      ? shift?.cash.find((c) => c.currency === currency)?.expected
+      : role.startsWith('SHAM_CASH_')
+        ? shift?.walletLeft?.find((v) => v.currency === currency)?.left
+        : undefined;
+    return live ?? b.balance;
+  };
 
   return (
     <>
       <PageTitle intro={PAGES.today}>اليوم</PageTitle>
-      <div className="mb-6 grid gap-4 lg:grid-cols-3">
+      <AlertsPanel />
+      <div className="mb-6 grid gap-4 lg:grid-cols-2">
         <Card>
           <h2 className="mb-2 font-bold text-ink-muted">كم بعنا اليوم؟</h2>
           {today ? (
@@ -74,7 +78,7 @@ function TodayPage() {
                 <li key={b.account.id} className="flex justify-between gap-2">
                   <span className="text-sm">{b.account.nameAr}</span>
                   <span className="tabular font-bold">
-                    {formatMoney(b.balance, b.account.currency ?? 'USD')}
+                    {formatMoney(inBox(b), b.account.currency ?? 'USD')}
                   </span>
                 </li>
               ))}
@@ -83,8 +87,6 @@ function TodayPage() {
             الصناديق ←
           </Link>
         </Card>
-
-        <Attention />
       </div>
 
       <h2 className="mb-3 text-lg font-bold">ماذا تريد أن تعمل؟</h2>
@@ -155,136 +157,4 @@ function Tile({
     );
   }
   return <Link to={to}>{body}</Link>;
-}
-
-/** What needs the owner, worked out from what the app already knows; nothing = all is well. */
-function Attention() {
-  const { data: user } = useQuery(meQuery);
-  const store = useStore();
-  const { data: storeStock = [] } = useQuery({
-    ...balancesQuery(store?.id ?? ''),
-    enabled: Boolean(store) && can(user, 'inventory.view'),
-  });
-  const { data: shift } = useQuery({
-    ...currentShiftQuery(store?.id ?? ''),
-    enabled: Boolean(store) && can(user, 'retail.sell'),
-  });
-  const { data: rates = [] } = useQuery(ratesQuery);
-  const { data: sessions = [] } = useQuery(openSessionsQuery);
-  const { data: check } = useQuery(booksCheckQuery);
-  const { data: parties } = useQuery({
-    ...partiesSummaryQuery,
-    enabled: can(user, 'parties.read'),
-  });
-  const { data: pendingAdjustments = [] } = useQuery({
-    queryKey: ['adjustments', 'PENDING'],
-    queryFn: async () => api.adjustmentRequests('PENDING'),
-    enabled: can(user, 'inventory.adjust.approve'),
-  });
-  const { data: payroll } = useQuery({
-    ...payrollSummaryQuery,
-    enabled: can(user, 'payroll.manage'),
-  });
-
-  const items: ReactNode[] = [];
-  const unpriced = storeStock.filter(
-    (r) => r.balance.quantity > 0 && !r.variant.prices.retailUsd && !r.variant.prices.retailSyp,
-  );
-  if (unpriced.length) {
-    items.push(
-      <Link key="price" to="/products" className="text-brand">
-        {unpriced.length} صنف في المتجر بدون سعر مفرق — لا يُباع حتى يُسعَّر
-      </Link>,
-    );
-  }
-  const midnight = new Date(
-    `${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Damascus' }).format(new Date())}T00:00:00+03:00`,
-  );
-  if (shift && new Date(shift.openedAt) < midnight) {
-    items.push(
-      <Link
-        key="shift"
-        to="/pos/shifts/$shiftId"
-        params={{ shiftId: shift.id }}
-        className="text-brand"
-      >
-        وردية المتجر مفتوحة من يوم سابق — عُدّ الدرج وأغلقها
-      </Link>,
-    );
-  }
-  const missing = rates.filter((r) => !r.rate);
-  if (missing.length && (can(user, 'admin.rates.write') || can(user, 'accounting.view'))) {
-    items.push(
-      <Link key="rates" to="/rates" className="text-brand">
-        سعر الصرف غير محدد ({missing.map((r) => r.currency).join('، ')})
-      </Link>,
-    );
-  }
-  if (sessions.length) {
-    items.push(
-      <Link key="sessions" to="/stock" className="text-brand">
-        {sessions.length} عملية مسح لم تُؤكَّد بعد
-      </Link>,
-    );
-  }
-  // Someone else's adjustments wait for this person (developer report F-03).
-  const toDecide = pendingAdjustments.filter((r) => r.requestedById !== user?.id);
-  if (toDecide.length) {
-    items.push(
-      <Link key="adjust" to="/adjustments" className="text-brand">
-        {toDecide.length} طلب تعديل مخزون بانتظار موافقتك
-      </Link>,
-    );
-  }
-  if (parties && parties.books.payable.unassigned !== '0') {
-    items.push(
-      <Link key="unnamed" to="/finance/parties" className="text-brand">
-        بضاعة مستلمة بدون مورد ({formatMoney(parties.books.payable.unassigned)}) — سكّرها أو اختر
-        المورد في الاستلامات القادمة
-      </Link>,
-    );
-  }
-  if (payroll?.unpaidEmployees) {
-    items.push(
-      <Link key="unpaid" to="/finance/payroll" className="text-brand">
-        رواتب معتمدة لم تُدفع بعد ({payroll.unpaidEmployees} موظف)
-      </Link>,
-    );
-  }
-  if (payroll?.missingMonth) {
-    items.push(
-      <Link key="sheet" to="/finance/payroll" className="text-brand">
-        كشف رواتب شهر {payroll.missingMonth} لم يُعمل بعد
-      </Link>,
-    );
-  }
-  if (payroll && !payroll.books.ok) {
-    items.push(
-      <Link key="payroll-books" to="/finance/payroll" className="text-bad">
-        السلف أو الرواتب في الدفاتر لا تطابق صفحات الموظفين
-      </Link>,
-    );
-  }
-  if (check && !check.ok) {
-    items.push(
-      <Link key="books" to="/finance" className="text-bad">
-        قيمة المخزون في الدفاتر لا تطابق المستودع
-      </Link>,
-    );
-  }
-
-  return (
-    <Card>
-      <h2 className="mb-3 text-lg font-bold text-ink">ماذا يحتاج انتباهي؟</h2>
-      {items.length === 0 ? (
-        <p className="font-medium text-ok">✓ لا شيء — كل شيء على ما يرام</p>
-      ) : (
-        <ul className="flex list-disc flex-col gap-2 ps-5">
-          {items.map((item, i) => (
-            <li key={i}>{item}</li>
-          ))}
-        </ul>
-      )}
-    </Card>
-  );
 }

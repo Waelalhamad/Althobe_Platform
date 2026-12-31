@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, type User } from './api';
 import { can, doesStockWork, meQuery, missingPiecesQuery, modeQuery } from './queries';
 import { forgetLocalCopies } from './offline';
+import { AlertsAtOpening, AlertsBadge } from './pages/Alerts';
 import { finishUsage } from './usage';
 
 type To =
@@ -328,6 +329,7 @@ export function AppLayout() {
           </nav>
 
           <div className="ms-auto flex items-center gap-1 text-sm">
+            <AlertsBadge />
             {settings && (
               <Link to="/settings" className={linkClass} activeProps={active}>
                 ⚙ الإعدادات
@@ -399,6 +401,7 @@ export function AppLayout() {
       <main className="mx-auto max-w-6xl px-4 py-6 print:m-0 print:max-w-none print:p-0">
         <Outlet />
       </main>
+      <AlertsAtOpening />
     </div>
   );
 }

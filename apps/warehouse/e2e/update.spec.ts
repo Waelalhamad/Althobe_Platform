@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // A newer release says so in a corner: only when there is one, never over a bill, and it reloads
 // only when asked. Runs against the TEST database.

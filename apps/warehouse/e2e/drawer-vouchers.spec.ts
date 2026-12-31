@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-045: vouchers written while the shift is open are in what the drawer should hold, money is taken
 // out of the Sham Cash wallet with a button, and the count typed as it is matches. TEST database.

@@ -578,6 +578,31 @@ export function createScanSessionService(db: Db, deps: LedgerDeps) {
       }));
     },
 
+    /** ADR-046: scans with pieces in them, opened before `before` and neither confirmed nor cancelled. */
+    async leftUnconfirmed(
+      ctx: ActorContext,
+      before: Date,
+    ): Promise<{ sessions: number; pieces: number }> {
+      assertPermission(ctx, PERMISSIONS.inventory.view);
+      const mine = await deps.locations.branchLocationIds(db, ctx);
+      const rows = await db.scanSessionLine.groupBy({
+        by: ['sessionId'],
+        where: {
+          quantity: { gt: 0 },
+          session: {
+            status: 'OPEN',
+            createdAt: { lt: before },
+            ...(mine ? { locationId: { in: mine } } : {}),
+          },
+        },
+        _sum: { quantity: true },
+      });
+      return {
+        sessions: rows.length,
+        pieces: rows.reduce((n, r) => n + (r._sum.quantity ?? 0), 0),
+      };
+    },
+
     /** The last confirmed receipts, to print their labels: how many pieces, and of what. */
     async listRecentReceipts(ctx: ActorContext) {
       assertPermission(ctx, PERMISSIONS.inventory.view);

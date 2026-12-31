@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import {
   dollarsDue,
   dollarTenders,
@@ -7,7 +7,7 @@ import {
   poundsOwed,
   shopPounds,
 } from '../src/dollars';
-import { api, productWithSizes } from './setup';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-036: a bill paid in dollars at its dollar price, and one sent to the shop's Sham Cash wallet,
 // seen on the shift apart from the drawer, and given back the way it was paid. TEST database.

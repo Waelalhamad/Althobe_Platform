@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { api, productWithSizes } from './setup';
+import { expect } from '@playwright/test';
+import { api, productWithSizes, test } from './setup';
 
 // ADR-038: a customer kept in dollars takes a piece on account, pays part of it in dollars, swaps it
 // and brings it back: their debt follows the dollar prices. TEST database, owner login.

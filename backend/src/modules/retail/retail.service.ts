@@ -1455,6 +1455,20 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       return shiftView(db, id);
     },
 
+    /** ADR-046: the open shift, and those closed since `since`, for the owner's warnings. */
+    async recentShifts(locationId: string, since: Date, ctx: ActorContext): Promise<ShiftView[]> {
+      assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
+      const rows = await db.posShift.findMany({
+        where: { locationId, OR: [{ status: 'OPEN' }, { closedAt: { gte: since } }] },
+        orderBy: { openedAt: 'desc' },
+        take: 30,
+        select: { id: true },
+      });
+      const views: ShiftView[] = [];
+      for (const r of rows) views.push(await shiftView(db, r.id));
+      return views;
+    },
+
     async listShifts(input: unknown, ctx: ActorContext): Promise<ShiftView[]> {
       assertAnyPermission(ctx, PERMISSIONS.retail.sell, PERMISSIONS.retail.correct);
       const { locationId } = parse(shiftsQuerySchema, input);
