@@ -95,7 +95,7 @@ export interface ShiftCashView {
   opening: bigint;
   /** Paid in by customers. */
   takings: bigint;
-  /** Given back as change (SYP only). */
+  /** Given back as change, on sales. */
   change: bigint;
   /** Paid back on refunds. */
   refunds: bigint;
@@ -240,7 +240,7 @@ const otherHalf = {
   receiptNo: true,
   total: true,
   change: true,
-  payments: { select: { currency: true, amount: true } },
+  payments: { select: { method: true, currency: true, amount: true } },
   lines: {
     select: { variantId: true, quantity: true, netTotal: true },
     orderBy: { lineNo: 'asc' as const },
@@ -393,11 +393,17 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const cash = DRAWER_CURRENCIES.map((currency): ShiftCashView => {
       const row = shift.cash.find((c) => c.currency === currency);
       const paid = sales.flatMap((s) =>
-        s.payments.filter((p) => p.method === 'CASH' && p.currency === currency),
+        s.payments
+          .filter((p) => p.method === 'CASH' && p.currency === currency)
+          .map((p) => ({ amount: p.amount, sold: s.kind === 'SALE' })),
       );
       const takings = paid.filter((p) => p.amount > 0n).reduce((s, p) => s + p.amount, 0n);
-      const refunds = -paid.filter((p) => p.amount < 0n).reduce((s, p) => s + p.amount, 0n);
-      const change = currency === 'SYP' ? sales.reduce((s, sale) => s + sale.change, 0n) : 0n;
+      const out = (sold: boolean) =>
+        -paid.filter((p) => p.amount < 0n && p.sold === sold).reduce((s, p) => s + p.amount, 0n);
+      const refunds = out(false);
+      // Dollars given back on a sale are change too (ADR-044).
+      const change =
+        out(true) + (currency === 'SYP' ? sales.reduce((s, sale) => s + sale.change, 0n) : 0n);
       const opening = row?.opening ?? 0n;
       const expected = opening + takings - change - refunds;
       const counted = row?.counted ?? null;
@@ -606,7 +612,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
               receiptNo: other.receiptNo,
               total: other.total,
               cash: other.payments
-                .filter((p) => p.currency === 'SYP')
+                .filter((p) => p.method === 'CASH' && p.currency === 'SYP')
                 .reduce((sum, p) => sum + p.amount, -other.change),
               lines: other.lines.map((l) => ({
                 variant: pieceOf(l.variantId),
@@ -782,6 +788,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       paid.set(key, { method, currency, amount: (paid.get(key)?.amount ?? 0n) + amount });
     };
     for (const p of data.payments) pay(p.method, p.currency, p.amount);
+    // ADR-044: dollars given back leave the drawer, whatever way the bill was paid.
+    if (data.changeUsd > 0n) pay('CASH', 'USD', -data.changeUsd);
     if (data.payments.some((p) => p.method === 'SHAM_CASH') && !(await walletOf(tx))?.isActive)
       throw new WalletOffError();
     // Change comes back from cash only; what goes on account or is paid with points is
@@ -834,7 +842,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const paidSyp = pounds + toSyp(dollars, 'USD', { SYP: shopRate });
     if (pounds < owed) throw new PaymentTooLowError(cashDue, paidSyp);
     const change = pounds - owed;
-    if (toBaseAmount(change, 'SYP', sypRate) > MOST_CHANGE_BASE)
+    const changeBase = toBaseAmount(change, 'SYP', sypRate);
+    if (changeBase + data.changeUsd > MOST_CHANGE_BASE)
       throw new PaymentTooHighError(cashDue, paidSyp);
     const poundsBase = [...paid.values()].reduce(
       (s, p) =>
@@ -843,12 +852,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           : s + toBaseAmount(p.amount, p.currency, requireRate(rates, p.currency)),
       0n,
     );
-    // Paid whole in dollars: that is what it was sold for, to the cent. Owed in dollars: those, and
-    // what was paid beside them.
-    const soldBase = onAccountUsd
-      ? onAccountUsd + dollars + poundsBase + (points?.spentBase ?? 0n)
-      : dollars > 0n && pounds === 0n && change === 0n && onAccount === 0n && pointsSyp === 0n
-        ? dollars
+    const onAccountBase = onAccountUsd || toBaseAmount(onAccount, 'SYP', sypRate);
+    // With dollars in it, paid or owed, it was sold for what came in, to the cent (ADR-036, ADR-044):
+    // the dollar prices are not the rounded pounds, and the books hold no difference between them.
+    const soldBase =
+      dollars !== 0n || onAccountUsd > 0n
+        ? dollars + poundsBase - changeBase + onAccountBase + (points?.spentBase ?? 0n)
         : totalBase;
 
     const saleId = uuidv7();
@@ -866,7 +875,6 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     const costOf = new Map(movements.map((m) => [m.variantId, m.unitCostBaseAmount ?? 0n]));
     const nets = netTotals(lineTotals, discount);
     const receiptNo = await nextReceipt(tx, 'SALE', year());
-    const onAccountBase = onAccountUsd || toBaseAmount(onAccount, 'SYP', sypRate);
     await tx.posSale.create({
       data: {
         id: saleId,
@@ -916,13 +924,15 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           })),
         },
         payments: {
-          create: [...paid.values()].map(({ method, currency, amount }) => ({
-            method,
-            currency,
-            amount,
-            rate: rates[currency]!,
-            base: currency === 'USD' ? amount : toBaseAmount(amount, currency, rates[currency]!),
-          })),
+          create: [...paid.values()]
+            .filter((p) => p.amount !== 0n)
+            .map(({ method, currency, amount }) => ({
+              method,
+              currency,
+              amount,
+              rate: rates[currency]!,
+              base: currency === 'USD' ? amount : toBaseAmount(amount, currency, rates[currency]!),
+            })),
         },
       },
     });
@@ -1691,7 +1701,10 @@ export function createRetailService(db: Db, deps: RetailDeps) {
                 shiftId: data.shiftId,
                 lines: data.items,
                 payments:
-                  data.paid > 0n ? [{ method: 'CASH', currency: 'SYP', amount: data.paid }] : [],
+                  data.paid > 0n
+                    ? [{ method: 'CASH', currency: 'SYP', amount: data.paid }]
+                    : data.payments,
+                changeUsd: data.changeUsd,
                 ...(member?.isActive ? { member: { memberId: member.id, spend: 0 } } : {}),
               },
               ctx,

@@ -60,6 +60,10 @@ describe('paying in dollars (ADR-036), at 144 ل.س to the dollar', () => {
     expect(owed(100)).toBe(-lira(7_200));
     expect(poundsOwed(lira(7_300), usd(49.3), usd(50), '144')).toBe(-lira(100)); // 100.80
   });
+  it('dollars given back for pounds cost what they are worth, never less (ADR-044)', () => {
+    expect(owed(-10)).toBe(lira(7_300 + 1_440));
+    expect(owed(-0.01)).toBe(lira(7_300) + 144n);
+  });
   it('gives part of the dollars back whole, and never more than were paid', () => {
     expect(dollarsBack(usd(50), 0n, lira(2_900), lira(7_300))).toBe(usd(20));
     expect(dollarsBack(usd(50), usd(20), lira(4_400), lira(7_300))).toBe(usd(30));

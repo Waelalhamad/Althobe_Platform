@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AmountButton, AmountPad, useAmountKeys } from '../amount-pad';
 import type { PosSale } from '../api';
 import { notesFor, tendersFor } from '../change';
-import { formatMoney, owedOn } from '../format';
+import { formatMoney, owedOn, wentBack } from '../format';
 
 /** The message leaves by itself after this, unless the change is being counted. */
 const STAYS_MS = 20_000;
@@ -69,11 +69,20 @@ export function SaleDone({
             : `${sale.receiptYear}/${sale.receiptNo}`}
         </div>
         <div className="tabular text-5xl font-bold">{formatMoney(sale.total, 'SYP')}</div>
-        {otherWays.map((p) => (
-          <div key={`${p.method}-${p.currency}`} className="tabular text-2xl">
-            {p.method === 'SHAM_CASH' ? 'شام كاش' : 'دفع'}: {formatMoney(p.amount, p.currency)}
-          </div>
-        ))}
+        {otherWays.map((p) =>
+          wentBack(p) ? (
+            <div
+              key={`${p.method}-${p.currency}`}
+              className="tabular rounded-xl bg-white px-6 py-2 text-3xl font-bold text-ok"
+            >
+              رجّعله {formatMoney(p.amount.slice(1), p.currency)}
+            </div>
+          ) : (
+            <div key={`${p.method}-${p.currency}`} className="tabular text-2xl">
+              {p.method === 'SHAM_CASH' ? 'شام كاش' : 'دفع'}: {formatMoney(p.amount, p.currency)}
+            </div>
+          ),
+        )}
         {sale.change !== '0' && (
           <div className="tabular rounded-xl bg-white px-6 py-2 text-3xl font-bold text-ok">
             رجّعله {formatMoney(sale.change, 'SYP')}
@@ -92,7 +101,7 @@ export function SaleDone({
         )}
       </div>
 
-      {paid > 0n && (
+      {paid > 0n && sale.change === '0' && (
         <div className="flex w-full max-w-2xl flex-col gap-3 rounded-2xl bg-white p-4 text-ink">
           <h2 className="text-center text-xl font-bold">
             {BigInt(sale.total) === paid

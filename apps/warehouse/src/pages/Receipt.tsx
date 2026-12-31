@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { api, type PosSale } from '../api';
-import { CURRENCY_SYMBOL, errorText, formatMoney, payWayName, owedOn } from '../format';
+import { CURRENCY_SYMBOL, errorText, formatMoney, payWayName, owedOn, wentBack } from '../format';
 import { captureElement, mmToDots, padToWidth, png, printWithAgent } from '../print';
 import { can, meQuery } from '../queries';
 import { SendInvoice } from './Invoice';
@@ -111,10 +111,14 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
   // ADR-032: on the new sale of an exchange, what came back and what was really paid for the rest.
   const back = refund ? null : (sale.exchange ?? null);
   const settled = back
-    ? sale.payments.reduce((sum, p) => sum + BigInt(p.amount), 0n) -
+    ? sale.payments.reduce(
+        (sum, p) => (p.method === 'CASH' && p.currency === 'SYP' ? sum + BigInt(p.amount) : sum),
+        0n,
+      ) -
       BigInt(sale.change) +
       BigInt(back.cash)
     : 0n;
+  const otherWays = sale.payments.filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP');
   return (
     <div className="mx-auto w-[72mm] bg-white p-3 text-sm text-black shadow print:w-full print:shadow-none">
       <div className="text-center">
@@ -192,11 +196,21 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
         <>
           <Row label="قيمة الراجع" value={`- ${formatMoney(back.total, 'SYP')}`} />
           <hr className="my-2 border-dashed border-black" />
-          <Row
-            label={settled < 0n ? 'رجع للزبون كاش' : 'دفع الزبون'}
-            value={formatMoney((settled < 0n ? -settled : settled).toString(), 'SYP')}
-            strong
-          />
+          {otherWays.map((p) => (
+            <Row
+              key={`${p.method}-${p.currency}`}
+              label={wentBack(p) ? `رجع ${payWayName(p)}` : `دفع ${payWayName(p)}`}
+              value={formatMoney(p.amount.replace('-', ''), p.currency)}
+              strong
+            />
+          ))}
+          {(settled !== 0n || otherWays.length === 0) && (
+            <Row
+              label={settled < 0n ? 'رجع للزبون كاش' : 'دفع الزبون'}
+              value={formatMoney((settled < 0n ? -settled : settled).toString(), 'SYP')}
+              strong
+            />
+          )}
           {sale.onAccount !== '0' && (
             <Row label={`على الحساب — ${sale.party?.nameAr ?? ''}`} value={owedOn(sale)} />
           )}
@@ -208,8 +222,14 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
           {sale.payments.map((p) => (
             <Row
               key={`${p.method}-${p.currency}`}
-              label={p.method === 'SHAM_CASH' ? 'شام كاش' : `مدفوع ${CURRENCY_SYMBOL[p.currency]}`}
-              value={formatMoney(p.amount, p.currency)}
+              label={
+                wentBack(p)
+                  ? 'الباقي'
+                  : p.method === 'SHAM_CASH'
+                    ? 'شام كاش'
+                    : `مدفوع ${CURRENCY_SYMBOL[p.currency]}`
+              }
+              value={formatMoney(p.amount.replace('-', ''), p.currency)}
             />
           ))}
           {sale.onAccount !== '0' && (

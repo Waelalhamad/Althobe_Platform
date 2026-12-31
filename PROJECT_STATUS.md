@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Paying in several ways (2026-12-31, ADR-044):** dollars, pounds and Sham Cash on one bill, change in either money, and
+the same for the difference of an exchange and what is paid now of a bill on account.
+
 **Swapping a gift (2026-12-31, ADR-043):** «🔁 تبديل» on a gift: a piece comes back, another goes, and the gift shows
 both.
 

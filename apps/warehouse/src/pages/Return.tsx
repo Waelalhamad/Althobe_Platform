@@ -11,14 +11,15 @@ import { sound } from '@althobe/ui/sound';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
 import { useRef, useState, type ReactNode } from 'react';
-import { api, type PosLookup, type PosSale, type PosSaleLine } from '../api';
-import { dollarsDue } from '../dollars';
+import { api, type Payment, type PosLookup, type PosSale, type PosSaleLine } from '../api';
+import { dollarsDue, type Bill } from '../dollars';
 import { errorText, formatMoney, payWayName } from '../format';
 import { PAGES } from '../help';
-import { can, meQuery, shopRateQuery } from '../queries';
+import { can, meQuery, shopRateQuery, walletQuery } from '../queries';
 import { useWorking } from '../update';
 import { FindPiece } from './FindPiece';
 import { LastReceipts } from './LastReceipts';
+import { MixedPay } from './MixedPay';
 import { currentShiftQuery, useStore } from './Pos';
 
 const route = getRouteApi('/app/pos/return');
@@ -147,6 +148,9 @@ function Return({
   // ADR-038: bought on an account in dollars: what comes back goes off it, what is taken goes on it,
   // and the drawer has no part in it unless some of the sale was paid.
   const { data: shop } = useQuery(shopRateQuery);
+  const { data: wallet } = useQuery(walletQuery);
+  // ADR-044: the difference in other ways than pounds in cash.
+  const [paying, setPaying] = useState(false);
   const usdAccount = sale.onAccountUsd !== '0';
   const allOwed = sale.onAccount === sale.total;
   const everything =
@@ -166,6 +170,11 @@ function Return({
         shop.rate,
       )
     : null;
+  // The new pieces, less what came back: only when none of it is on an account.
+  const bill: Bill | null =
+    onAccount !== null && shop?.rate && sale.onAccount === '0' && difference > 0n
+      ? { due: taken, dollars: onAccount, rate: shop.rate, already: back - pointsBack }
+      : null;
   const ready = Boolean(shift) && lines.length > 0 && reason.trim().length > 0;
   const late = days > EXCHANGE_DAYS && !manager;
 
@@ -204,7 +213,7 @@ function Return({
     onError: () => sound.bad(),
   });
   const exchange = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (mixed?: { payments: Payment[]; changeUsd: bigint }) =>
       api.exchange(
         sale.id,
         {
@@ -212,7 +221,9 @@ function Return({
           lines,
           reason: reason.trim(),
           items: items.map((i) => ({ variantId: i.lookup.variant.id, quantity: i.quantity })),
-          paid: usdAccount ? '0' : due.toString(),
+          ...(mixed
+            ? { payments: mixed.payments, changeUsd: mixed.changeUsd.toString() }
+            : { paid: usdAccount ? '0' : due.toString() }),
         },
         key,
       ),
@@ -423,10 +434,35 @@ function Return({
                 size="lg"
                 className="min-h-16 w-full text-xl"
                 disabled={!ready || exchange.isPending}
-                onConfirm={() => exchange.mutate()}
+                onConfirm={() => exchange.mutate(undefined)}
               >
-                تأكيد الاستبدال وطباعة الورقة
+                {bill ? 'تأكيد الاستبدال — الفرق كاش ليرة' : 'تأكيد الاستبدال وطباعة الورقة'}
               </ConfirmButton>
+              {bill && (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  className="mt-2 min-h-16 w-full text-xl"
+                  disabled={!ready || exchange.isPending}
+                  onClick={() => {
+                    exchange.reset();
+                    setPaying(true);
+                  }}
+                >
+                  🔀 بيدفع الفرق بطريقة تانية (دولار، شام كاش…)
+                </Button>
+              )}
+              {paying && bill && (
+                <MixedPay
+                  bill={bill}
+                  wallet={wallet?.isActive ? wallet : null}
+                  busy={exchange.isPending}
+                  error={exchange.isError ? errorText(exchange.error) : null}
+                  onPay={(payments, changeUsd) => exchange.mutate({ payments, changeUsd })}
+                  onScan={() => setPaying(false)}
+                  onClose={() => setPaying(false)}
+                />
+              )}
             </>
           )}
         </Step>

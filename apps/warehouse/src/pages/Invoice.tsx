@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { PosSale } from '../api';
 import { A5 } from '../document-pdf';
-import { formatMoney, owedOn, payWayName } from '../format';
+import { formatMoney, owedOn, payWayName, wentBack } from '../format';
 import { partiesQuery } from '../queries';
 import { SendPdf } from './SendPdf';
 
@@ -118,7 +118,10 @@ function Totals({ sale }: InvoiceData) {
   const back = refund ? null : sale.exchange;
   // As on the till's paper: what really passed hands for an exchange, both halves together.
   const settled = back
-    ? sale.payments.reduce((sum, p) => sum + BigInt(p.amount), 0n) -
+    ? sale.payments.reduce(
+        (sum, p) => (p.method === 'CASH' && p.currency === 'SYP' ? sum + BigInt(p.amount) : sum),
+        0n,
+      ) -
       BigInt(sale.change) +
       BigInt(back.cash)
     : 0n;
@@ -154,6 +157,14 @@ function Totals({ sale }: InvoiceData) {
         {back && (
           <>
             {line('قيمة الراجع', `- ${formatMoney(back.total, 'SYP')}`)}
+            {sale.payments
+              .filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP')
+              .map((p) =>
+                line(
+                  `${wentBack(p) ? 'رجع للزبون' : 'دفع الزبون'} — ${payWayName(p)}`,
+                  formatMoney(p.amount.replace('-', ''), p.currency),
+                ),
+              )}
             {settled !== 0n &&
               line(
                 settled < 0n ? 'رجع للزبون نقداً' : 'دفع الزبون نقداً',
@@ -164,7 +175,7 @@ function Totals({ sale }: InvoiceData) {
         {!back &&
           sale.payments.map((p) =>
             line(
-              `${refund ? 'رجع' : 'مدفوع'} — ${payWayName(p)}`,
+              `${refund ? 'رجع' : wentBack(p) ? 'الباقي للزبون' : 'مدفوع'} — ${payWayName(p)}`,
               formatMoney(p.amount.replace('-', ''), p.currency),
             ),
           )}

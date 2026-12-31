@@ -141,6 +141,9 @@ export function payWayName(p: { method: string; currency: string }): string {
   return p.method === 'SHAM_CASH' ? `شام كاش ${currency}` : `كاش ${currency}`;
 }
 
+/** ADR-044: money that went back to the customer on a sale, not in from them. */
+export const wentBack = (p: { amount: string }): boolean => p.amount.startsWith('-');
+
 /** An error known only by its code (استخدام المنصة). */
 export const errorCodeText = (code: string): string =>
   ERRORS[code] ?? (code.endsWith('_NOT_FOUND') ? ERRORS.NOT_FOUND! : `خطأ: ${code}`);

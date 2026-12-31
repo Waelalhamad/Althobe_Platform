@@ -41,8 +41,9 @@ const SMALLEST_NOTE = 10_00n;
  * count it, and what is over is given back in notes there are.
  */
 export function poundsOwed(due: bigint, dollarsDue: bigint, usd: bigint, rate: string): bigint {
-  if (usd === 0n) return due;
   const pounds = (cents: bigint) => toSyp(cents, 'USD', { SYP: rate });
+  // ADR-044: below zero, dollars were given back for pounds: they cost what they are worth.
+  if (usd <= 0n) return due + pounds(-usd);
   if (usd >= dollarsDue) {
     return -(pounds(usd - dollarsDue) / SMALLEST_NOTE) * SMALLEST_NOTE;
   }

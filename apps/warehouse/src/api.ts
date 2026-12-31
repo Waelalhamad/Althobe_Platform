@@ -1974,6 +1974,8 @@ export const api = {
       }[];
       discount?: string;
       payments: Payment[];
+      /** Dollars given back from the drawer, cents (ADR-044). */
+      changeUsd?: string;
       /** `amount` in the currency the customer's account is kept in (ADR-038). */
       account?: { partyId: string; currency: 'SYP' | 'USD'; amount: string };
       member?: { memberId: string; spend: number };
@@ -2049,7 +2051,10 @@ export const api = {
       lines: ReturnedLine[];
       reason: string;
       items: { variantId: string; quantity: number }[];
-      paid: string;
+      /** The difference: pounds in cash, or the ways it is paid (ADR-044). */
+      paid?: string;
+      payments?: Payment[];
+      changeUsd?: string;
     },
     idempotencyKey: string,
   ) =>

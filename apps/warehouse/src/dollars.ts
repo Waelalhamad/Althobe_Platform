@@ -50,13 +50,65 @@ export function dollarsDue(
 
 /** Pounds still owed once `usd` cents are paid; below zero, the pounds to give back. */
 export function poundsOwed(due: bigint, dollars: bigint, usd: bigint, rate: string): bigint {
-  if (usd === 0n) return due;
+  // ADR-044: below zero, dollars were given back for pounds.
+  if (usd <= 0n) return due + toPounds(-usd, rate);
   if (usd >= dollars) return -(toPounds(usd - dollars, rate) / 1_000n) * 1_000n;
   const rounded = ((toPounds(dollars - usd, rate) + 9_999n) / 10_000n) * 10_000n;
   const exact = due - toPounds(usd, rate);
   if (exact < 0n) return 0n;
   return rounded < exact ? rounded : exact;
 }
+
+/** A bill in SYP minor units and in dollar cents, and the pounds an exchange already paid of it. */
+export interface Bill {
+  due: bigint;
+  dollars: bigint;
+  rate: string;
+  already?: bigint;
+}
+
+/** The fewest dollar cents that settle the bill beside `pounds`; below zero, those it could give back. */
+export function dollarsNeeded({ due, dollars, rate }: Bill, pounds: bigint): bigint {
+  // `poundsOwed` never rises with the dollars, so the answer is found by halves.
+  let short = -toDollars(pounds, rate) - 100n;
+  let enough = dollars > 0n ? dollars : 0n;
+  while (enough - short > 1n) {
+    const half = short + (enough - short) / 2n;
+    if (poundsOwed(due, dollars, half, rate) <= pounds) enough = half;
+    else short = half;
+  }
+  return enough;
+}
+
+/**
+ * ADR-044: where a bill stands after `pounds` and `dollars`, however they were paid: what is left, in
+ * either money; or how the rest may go back, all in pounds, or in whole dollars and a few pounds.
+ */
+export function settle(
+  bill: Bill,
+  pounds: bigint,
+  dollars: bigint,
+): { left: { syp: bigint; usd: bigint } | null; back: { usd: bigint; syp: bigint }[] } {
+  const paid = pounds + (bill.already ?? 0n);
+  const over = (usd: bigint) => paid - poundsOwed(bill.due, bill.dollars, usd, bill.rate);
+  const syp = over(dollars);
+  const needed = dollarsNeeded(bill, paid);
+  if (syp < 0n) {
+    // Rounded pounds leave 9.87 $ where the pieces differ by 10: whole dollars, when they come out even.
+    const least = needed - dollars;
+    const whole = ((least + 99n) / 100n) * 100n;
+    return { left: { syp: -syp, usd: over(dollars + whole) === 0n ? whole : least }, back: [] };
+  }
+  if (syp === 0n) return { left: null, back: [] };
+  const usd = ((dollars - needed) / 100n) * 100n;
+  return {
+    left: null,
+    back: [{ usd: 0n, syp }, ...(usd > 0n ? [{ usd, syp: over(dollars - usd) }] : [])],
+  };
+}
+
+/** No sale gives back more than 1,000 $: the server's rule. */
+export const tooMuchBack = (syp: bigint, rate: string) => toDollars(syp, rate) > 100_000n;
 
 /**
  * ADR-038: the dollars left to owe on a bill of `due` pounds, or `dollars` cents, after `pounds` and

@@ -31,6 +31,26 @@ export const closeShiftSchema = z.object({
 export const correctCountSchema = z.object({ counted: cashCount, reason: why });
 export const correctOpeningSchema = z.object({ opening: cashCount, reason: why });
 
+/** How it is paid: any of the ways together, each into its own box (ADR-036, ADR-044). */
+const payments = z
+  .array(
+    z
+      .object({
+        /** ADR-036: into the drawer, or into the shop's Sham Cash wallet. */
+        method: z.enum(PAY_METHODS).default('CASH'),
+        currency: drawer,
+        amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
+      })
+      .refine((p) => p.method === 'CASH' || p.currency !== 'TRY', {
+        message: 'The wallet holds pounds and dollars',
+        path: ['currency'],
+      }),
+  )
+  .max(5)
+  .default([]);
+/** ADR-044: dollars given back from the drawer, cents; pounds make up the rest of the change. */
+const changeUsd = minorAmountSchema.default(0n);
+
 export const saleSchema = z
   .object({
     shiftId: id,
@@ -59,22 +79,8 @@ export const saleSchema = z
       ),
     /** SYP minor units off the whole invoice; a manager only (retail.manage). */
     discount: minorAmountSchema.optional(),
-    payments: z
-      .array(
-        z
-          .object({
-            /** ADR-036: into the drawer, or into the shop's Sham Cash wallet. */
-            method: z.enum(PAY_METHODS).default('CASH'),
-            currency: drawer,
-            amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
-          })
-          .refine((p) => p.method === 'CASH' || p.currency !== 'TRY', {
-            message: 'The wallet holds pounds and dollars',
-            path: ['currency'],
-          }),
-      )
-      .max(5)
-      .default([]),
+    payments,
+    changeUsd,
     /**
      * على الحساب (ADR-016): what the customer owes instead of paying now, in the currency their
      * account is kept in. In dollars (ADR-038) it is all that the payments leave of the bill.
@@ -117,10 +123,15 @@ export const saleSchema = z
     message: 'Pay in cash, on account, or both',
     path: ['payments'],
   })
+  .refine((s) => s.changeUsd === 0n || (!s.account && s.payments.length > 0), {
+    message: 'Change is given on a bill paid now',
+    path: ['changeUsd'],
+  })
   .refine(
     (s) =>
       !s.offline ||
       (s.clientRef &&
+        s.changeUsd === 0n &&
         !s.account &&
         !s.member &&
         !s.replaces &&
@@ -174,18 +185,30 @@ export const walletSchema = z.object({
 });
 
 /** استبدال (ADR-032): pieces come back and others leave, in one step. */
-export const exchangeSchema = z.object({
-  shiftId: id,
-  lines: returnedLines,
-  reason: z.string().trim().min(1).max(300),
-  /** What the customer takes instead, at today's price. */
-  items: z
-    .array(z.object({ variantId: id, quantity: z.number().int().min(1).max(999) }))
-    .min(1)
-    .max(200),
-  /** What the customer hands over for the difference, SYP minor units; more than it gives change. */
-  paid: minorAmountSchema.default(0n),
-});
+export const exchangeSchema = z
+  .object({
+    shiftId: id,
+    lines: returnedLines,
+    reason: z.string().trim().min(1).max(300),
+    /** What the customer takes instead, at today's price. */
+    items: z
+      .array(z.object({ variantId: id, quantity: z.number().int().min(1).max(999) }))
+      .min(1)
+      .max(200),
+    /** What the customer hands over for the difference, SYP minor units; more than it gives change. */
+    paid: minorAmountSchema.default(0n),
+    /** ADR-044: or the difference in other ways than pounds in cash. */
+    payments,
+    changeUsd,
+  })
+  .refine((e) => e.paid === 0n || e.payments.length === 0, {
+    message: 'Either pounds in cash, or the ways it is paid',
+    path: ['payments'],
+  })
+  .refine((e) => e.changeUsd === 0n || e.payments.length > 0, {
+    message: 'Change is given on what is paid now',
+    path: ['changeUsd'],
+  });
 export type ExchangeInput = z.input<typeof exchangeSchema>;
 export type RefundInput = z.input<typeof refundSchema>;
 

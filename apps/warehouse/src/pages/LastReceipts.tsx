@@ -13,7 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
 import { api, type PosSale } from '../api';
-import { errorText, formatMoney, owedOn, payWayName } from '../format';
+import { errorText, formatMoney, owedOn, payWayName, wentBack } from '../format';
 import { refreshPack } from '../offline';
 import { can, meQuery } from '../queries';
 import { Sheet } from './PayWays';
@@ -42,8 +42,16 @@ export function paidText(sale: PosSale): string[] {
       p.method === 'CASH' && p.currency === 'SYP'
         ? (BigInt(p.amount) - BigInt(sale.change)).toString()
         : p.amount;
-    return `${formatMoney(amount, p.currency)} (${payWayName(p)})`;
+    return wentBack({ amount })
+      ? `ناقص ${formatMoney(amount.slice(1), p.currency)} رجعوا إله (${payWayName(p)})`
+      : `${formatMoney(amount, p.currency)} (${payWayName(p)})`;
   });
+  // Pounds given back when no pounds came in: they are not in any payment.
+  if (
+    sale.change !== '0' &&
+    !sale.payments.some((p) => p.method === 'CASH' && p.currency === 'SYP')
+  )
+    paid.push(`ناقص ${formatMoney(sale.change, 'SYP')} رجعوا إله (كاش ليرة)`);
   if (sale.onAccount !== '0')
     paid.push(`${owedOn(sale)} على حساب ${sale.party?.nameAr ?? 'الزبون'}`);
   return paid;

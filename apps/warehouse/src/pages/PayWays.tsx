@@ -17,6 +17,8 @@ interface PayProps {
   busy: boolean;
   error: string | null;
   onPay: (payments: Payment[]) => void;
+  /** ADR-044: the rest is not pounds in cash: go on with this much paid. */
+  onMix: (paid: Payment) => void;
   onScan: (text: string) => void;
   onClose: () => void;
 }
@@ -41,7 +43,17 @@ export function Sheet({ title, children }: { title: string; children: ReactNode 
 }
 
 /** الدفع بالدولار: how many dollars went into the drawer, and the pounds that go with them. */
-export function DollarPay({ due, dollars, rate, busy, error, onPay, onScan, onClose }: PayProps) {
+export function DollarPay({
+  due,
+  dollars,
+  rate,
+  busy,
+  error,
+  onPay,
+  onMix,
+  onScan,
+  onClose,
+}: PayProps) {
   // Dollars come in whole notes; a discount's cents are paid in pounds.
   const whole = (dollars / 100n) * 100n;
   const [picked, setPicked] = useState(whole > 0n ? whole : 100n);
@@ -103,6 +115,12 @@ export function DollarPay({ due, dollars, rate, busy, error, onPay, onScan, onCl
             <>
               <div className="text-lg">وبيكمّل بالليرة</div>
               <div className="tabular text-4xl font-bold">{syp(owed)}</div>
+              <Button
+                variant="ghost"
+                onClick={() => onMix({ method: 'CASH', currency: 'USD', amount: got.toString() })}
+              >
+                بيكمّل بطريقة تانية
+              </Button>
             </>
           ) : choose ? (
             <>
@@ -184,6 +202,7 @@ export function ShamCashPay({
   busy,
   error,
   onPay,
+  onMix,
   onScan,
   onClose,
 }: PayProps & { wallet: Wallet }) {
@@ -228,6 +247,12 @@ export function ShamCashPay({
             {ready && rest > 0n && (
               <div className="tabular mt-1 text-xl">
                 وبيدفع كاش <b>{syp(rest)}</b>
+                <Button
+                  variant="ghost"
+                  onClick={() => onMix({ method: 'SHAM_CASH', currency, amount: sent.toString() })}
+                >
+                  بيكمّل بطريقة تانية
+                </Button>
               </div>
             )}
           </div>

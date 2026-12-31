@@ -78,6 +78,7 @@ import { FindPiece, KindTiles, START, type Trail } from './FindPiece';
 import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
 import { DollarPay, ShamCashPay, Sheet, WalletQr } from './PayWays';
+import { MixedPay, startWith } from './MixedPay';
 import { CollectDebt, WalletWarning } from './CollectDebt';
 import { priced, RaisePrice, type OwnPrice } from './RaisePrice';
 import { paidText } from './LastReceipts';
@@ -372,7 +373,9 @@ function Register({
   // «على حساب زبون» (ADR-016): open while the customer is chosen.
   const [onCredit, setOnCredit] = useState(false);
   // Dollars or Sham Cash (ADR-036): open over the till.
-  const [paying, setPaying] = useState<'USD' | 'SHAM_CASH' | null>(null);
+  const [paying, setPaying] = useState<'USD' | 'SHAM_CASH' | 'MIXED' | null>(null);
+  // Some of it paid already in one of those, and the rest in other ways (ADR-044).
+  const [begun, setBegun] = useState<Payment | null>(null);
   const { data: wallet } = useQuery(walletQuery);
   // «بيع بسعر أعلى» (ADR-037).
   const [raising, setRaising] = useState(false);
@@ -606,9 +609,12 @@ function Register({
     // into that box was twice taken for 2,000,000,024,837 ل.س (2026-12-27).
     mutationFn: async ({
       payments,
+      changeUsd,
       owes,
     }: {
       payments: Payment[];
+      /** Dollars given back from the drawer, cents (ADR-044). */
+      changeUsd?: bigint;
       owes?: { party: Party; amount: bigint };
     }) => {
       const input = {
@@ -620,6 +626,7 @@ function Register({
         })),
         ...(discount && discount !== '0' ? { discount } : {}),
         payments,
+        ...(changeUsd ? { changeUsd: changeUsd.toString() } : {}),
         ...(owes
           ? {
               account: {
@@ -641,7 +648,8 @@ function Register({
         markOffline();
         // No internet: the customer is paying now. The sale is kept here and sent when the
         // server answers; all but pounds in cash needs the server.
-        const inPounds = payments.every((p) => p.method === 'CASH' && p.currency === 'SYP');
+        const inPounds =
+          !changeUsd && payments.every((p) => p.method === 'CASH' && p.currency === 'SYP');
         if (input.replaces) throw new ApiError(0, 'NETWORK', 'Putting a sale right needs internet');
         if (input.account || input.member || !inPounds) {
           throw new ApiError(0, 'OFFLINE_CASH_ONLY', 'Cash only without internet');
@@ -670,8 +678,9 @@ function Register({
     scanRef.current?.focus();
   };
 
-  const openPayment = (way: 'USD' | 'SHAM_CASH') => {
+  const openPayment = (way: 'USD' | 'SHAM_CASH' | 'MIXED', paid: Payment | null = null) => {
     sell.reset();
+    setBegun(paid);
     setPaying(way);
   };
   const inDollars = (bill: bigint, rate: string) =>
@@ -690,7 +699,8 @@ function Register({
     rate,
     busy: sell.isPending,
     error: sell.isError ? errorText(sell.error) : null,
-    onPay: (payments: Payment[]) => sell.mutate({ payments }),
+    onPay: (payments: Payment[], changeUsd = 0n) => sell.mutate({ payments, changeUsd }),
+    onMix: (paid: Payment) => openPayment('MIXED', paid),
     onScan: (text: string) => {
       setPaying(null);
       intoScanner(text);
@@ -936,6 +946,15 @@ function Register({
                     📱 شام كاش
                   </Button>
                 )}
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  className={wallet?.isActive ? 'col-span-2' : ''}
+                  disabled={!canPay || sell.isPending}
+                  onClick={() => openPayment('MIXED')}
+                >
+                  🔀 أكتر من طريقة
+                </Button>
               </div>
             )}
             <div className="grid grid-cols-3 gap-2">
@@ -1053,6 +1072,14 @@ function Register({
           {paying === 'USD' && <DollarPay {...payProps(due, shopRate)} />}
           {paying === 'SHAM_CASH' && wallet && (
             <ShamCashPay wallet={wallet} {...payProps(due, shopRate)} />
+          )}
+          {paying === 'MIXED' && (
+            <MixedPay
+              bill={{ due, dollars: inDollars(due, shopRate), rate: shopRate }}
+              wallet={wallet?.isActive ? wallet : null}
+              start={begun ? startWith(begun) : {}}
+              {...payProps(due, shopRate)}
+            />
           )}
         </>
       )}
@@ -1482,7 +1509,8 @@ function CreditSale({
   onClose: () => void;
 }) {
   const [party, setParty] = useState<Party | null>(null);
-  const [typed, setTyped] = useState('');
+  // What was paid now, by way: any of them together (ADR-044).
+  const [texts, setTexts] = useState<Record<string, string>>({});
   const [way, setWay] = useState<'CASH' | 'SHAM_CASH'>('CASH');
   const [cashIn, setCashIn] = useState<'SYP' | 'USD'>('SYP');
   const usd = party?.currency === 'USD';
@@ -1494,17 +1522,24 @@ function CreditSale({
     .flatMap((w) =>
       (usd ? (['SYP', 'USD'] as const) : (['SYP'] as const)).map((c) => [w, c] as const),
     );
-  const minor = typed.trim() ? toMinorUnits(typed, paidIn) : '0';
-  const paid = minor === null ? null : BigInt(minor);
-  const owed =
-    paid === null
-      ? 0n
-      : usd
-        ? dollars === null
-          ? 0n
-          : leftInDollars(due, dollars, paidIn === 'SYP' ? paid : 0n, paidIn === 'USD' ? paid : 0n)
-        : due - paid;
-  const cash = owed > 0n ? paid : null;
+  const typed = texts[`${way}-${paidIn}`] ?? '';
+  const paidNow = ways.map(([method, currency]) => {
+    const text = (texts[`${method}-${currency}`] ?? '').trim();
+    return { method, currency, amount: text ? toMinorUnits(text, currency) : '0' };
+  });
+  const sum = (currency: 'SYP' | 'USD') =>
+    paidNow.reduce((s, p) => (p.currency === currency ? s + BigInt(p.amount ?? 0) : s), 0n);
+  const owed = paidNow.some((p) => p.amount === null)
+    ? 0n
+    : usd
+      ? dollars === null
+        ? 0n
+        : leftInDollars(due, dollars, sum('SYP'), sum('USD'))
+      : due - sum('SYP');
+  const payments = paidNow.flatMap((p) =>
+    p.amount && p.amount !== '0' ? [{ ...p, amount: p.amount }] : [],
+  );
+  const bySham = way === 'SHAM_CASH' || payments.some((p) => p.method === 'SHAM_CASH');
   const bill =
     usd && dollars !== null
       ? formatMoney(dollars.toString(), 'USD')
@@ -1528,7 +1563,7 @@ function CreditSale({
                 variant="ghost"
                 onClick={() => {
                   setParty(null);
-                  setTyped('');
+                  setTexts({});
                 }}
               >
                 غيّر الزبون
@@ -1551,15 +1586,17 @@ function CreditSale({
                     onClick={() => {
                       setWay(w);
                       setCashIn(c);
-                      setTyped('');
                     }}
                   >
                     {w === 'SHAM_CASH' ? '📱 شام كاش' : '💵 كاش'} {c === 'USD' ? 'دولار' : 'ليرة'}
+                    {payments
+                      .filter((p) => p.method === w && p.currency === c)
+                      .map((p) => ` · ${formatMoney(p.amount, c)}`)}
                   </Chip>
                 ))}
               </div>
             )}
-            {way === 'SHAM_CASH' && wallet && (
+            {bySham && wallet && (
               <div className="flex flex-wrap items-center gap-4">
                 <WalletQr address={wallet.address} className="size-40" />
                 <div className="min-w-48 flex-1">
@@ -1577,11 +1614,11 @@ function CreditSale({
                 inputMode="decimal"
                 value={typed}
                 placeholder="0"
-                onChange={(e) => setTyped(e.target.value)}
-                className={`min-h-14 text-2xl ${cash === null ? 'border-bad' : ''}`}
+                onChange={(e) => setTexts({ ...texts, [`${way}-${paidIn}`]: e.target.value })}
+                className={`min-h-14 text-2xl ${owed <= 0n ? 'border-bad' : ''}`}
               />
             </Field>
-            {cash === null ? (
+            {owed <= 0n ? (
               <p className="font-bold text-bad">
                 لازم يكون أقل من الفاتورة ({bill}). إذا دفعها كلها، ارجع واكبس «دفع المبلغ كامل».
               </p>
@@ -1594,14 +1631,8 @@ function CreditSale({
             <div className="flex gap-2">
               <ConfirmButton
                 size="lg"
-                disabled={cash === null || busy}
-                onConfirm={() =>
-                  onSell(
-                    cash! > 0n ? [{ method: way, currency: paidIn, amount: cash!.toString() }] : [],
-                    party,
-                    owed,
-                  )
-                }
+                disabled={owed <= 0n || busy}
+                onConfirm={() => onSell(payments, party, owed)}
               >
                 {busy ? 'لحظة…' : 'سجّل البيعة واطبع'}
               </ConfirmButton>

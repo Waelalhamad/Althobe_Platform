@@ -129,4 +129,24 @@ test('part of a bill, then the debt, by Sham Cash', async ({ page }) => {
   );
   expect(await owed()).toBe('0');
   expect(await drawer()).toEqual(before);
+
+  // ── ADR-044: another 30 $: 5 $ in hand and half of it, 2,200 ل.س, by wallet: 10 $ are owed ────
+  await page.keyboard.type(piece!.barcode, { delay: 5 });
+  await page.keyboard.press('Enter');
+  const onCredit = page.getByRole('button', { name: /بيع بالدين/ });
+  await expect(page.getByText('4,400 ل.س').first()).toBeVisible();
+  if (!(await onCredit.isVisible())) await page.getByRole('button', { name: /المزيد/ }).click();
+  await onCredit.click();
+  await credit.getByPlaceholder('اسم الزبون…').fill(name);
+  await credit.getByRole('button', { name }).click();
+  await credit.getByRole('button', { name: '💵 كاش دولار' }).click();
+  await credit.getByLabel('دفع هلق كاش ($)').fill('5');
+  await credit.getByRole('button', { name: '📱 شام كاش ليرة' }).click();
+  await credit.getByLabel('دفع هلق شام كاش (ل.س)').fill('2200');
+  await expect(credit.getByRole('button', { name: /💵 كاش دولار · 5/ })).toBeVisible();
+  await expect(credit.getByText(/بينكتب على حسابه/)).toContainText('10 $');
+  await save.click();
+  await save.click();
+  await expect(doneBox.getByText(`على حساب ${name}: 10 $`)).toBeVisible();
+  expect(await owed()).toBe('1000');
 });

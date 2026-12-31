@@ -261,3 +261,111 @@ describe('sold for more than its price (ADR-037)', () => {
     expect(same.lines[0]).toMatchObject({ unitPrice: 290_000n, listPrice: null });
   });
 });
+
+describe('several ways at once, and change either way (ADR-044)', () => {
+  const paidOf = (sale: { payments: { method: string; currency: string; amount: bigint }[] }) =>
+    Object.fromEntries(sale.payments.map((p) => [`${p.method} ${p.currency}`, p.amount]));
+
+  it('dollars, pounds and the wallet on one bill, each in its own box, and nothing left over', async () => {
+    // 50 $: 10 $ + 10 $ by wallet leave 30 $ = 4,400: 1,400 by wallet and 3,000 in cash.
+    const sale = await sellBoth([
+      { currency: 'USD', amount: 1_000n },
+      { method: 'SHAM_CASH', currency: 'USD', amount: 1_000n },
+      { method: 'SHAM_CASH', currency: 'SYP', amount: 140_000n },
+      { currency: 'SYP', amount: 300_000n },
+    ]);
+    expect(sale).toMatchObject({ total: 730_000n, change: 0n, sameWay: null });
+    expect(await drawer()).toMatchObject({ USD: 1_000n, SYP: 300_000n });
+    expect((await pos.getShift(shiftId, w.owner)).wallet).toEqual([
+      { currency: 'SYP', net: 140_000n, count: 1 },
+      { currency: 'USD', net: 1_000n, count: 1 },
+    ]);
+    await close({ USD: 1_000n, SYP: 300_000n });
+    // What was sold is what came in: 20 $, 1,400 ل.س (9.72 $) and 3,000 ل.س (20.83 $).
+    expect(await balance('4101')).toBe(-(2_000n + 972n + 2_083n));
+    expect(await balance('5501')).toBeGreaterThanOrEqual(-1n);
+    expect(await balance('5501')).toBeLessThanOrEqual(1n);
+    expect((await t.services.accounting.checkBooks(w.owner)).ok).toBe(true);
+  });
+
+  it('a 100 $ note, 40 $ back in dollars and the rest in pounds', async () => {
+    const sale = await sellBoth([{ currency: 'USD', amount: 10_000n }], { changeUsd: 4_000n });
+    expect(sale.change).toBe(144_000n);
+    expect(paidOf(sale)).toEqual({ 'CASH USD': 6_000n });
+    expect(sale.totalBase).toBe(5_000n);
+    expect(await drawer()).toMatchObject({ USD: 6_000n, SYP: -144_000n });
+  });
+
+  it('more than the bill sent by wallet: the rest goes back from the drawer, in either money', async () => {
+    const pounds = await sellBoth([{ method: 'SHAM_CASH', currency: 'USD', amount: 6_000n }]);
+    expect(pounds.change).toBe(144_000n);
+    const dollars = await sellBoth([{ method: 'SHAM_CASH', currency: 'USD', amount: 6_000n }], {
+      changeUsd: 1_000n,
+    });
+    expect(dollars.change).toBe(0n);
+    expect(paidOf(dollars)).toEqual({ 'SHAM_CASH USD': 6_000n, 'CASH USD': -1_000n });
+    const shift = await pos.getShift(shiftId, w.owner);
+    expect(shift.cash.find((c) => c.currency === 'USD')).toMatchObject({
+      takings: 0n,
+      change: 1_000n,
+      refunds: 0n,
+      expected: -1_000n,
+    });
+    // Cancelled, all of it goes back as it came, and the drawer is as it was.
+    await pos.cancelSale(dollars.id, { shiftId, reason: 'بالغلط' }, write(w.owner));
+    expect(await drawer()).toMatchObject({ USD: 0n, SYP: -144_000n });
+  });
+
+  it('never gives back more than there is, nor on a bill that is owed', async () => {
+    await expect(
+      sellBoth([{ currency: 'USD', amount: 6_000n }], { changeUsd: 1_100n }),
+    ).rejects.toMatchObject({ code: 'PAYMENT_TOO_LOW' });
+    await expect(
+      sellBoth([{ currency: 'SYP', amount: 730_000n }], { changeUsd: 100n }),
+    ).rejects.toMatchObject({ code: 'PAYMENT_TOO_LOW' });
+    await expect(
+      sellBoth([{ currency: 'USD', amount: 900_000n }], { changeUsd: 890_000n }),
+    ).rejects.toMatchObject({ code: 'PAYMENT_TOO_HIGH' });
+    await expect(
+      sellBoth([], {
+        changeUsd: 100n,
+        account: { partyId: crypto.randomUUID(), currency: 'USD', amount: 5_000n },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(await t.db.posSale.count()).toBe(0);
+  });
+
+  it('the difference of an exchange in dollars, or by wallet', async () => {
+    const swapUp = async (payments: SaleInput['payments'], changeUsd = 0n) => {
+      const sold = await pos.sell(
+        {
+          shiftId,
+          lines: [{ variantId: w.x.id, quantity: 1 }],
+          payments: [{ currency: 'SYP', amount: 290_000n }],
+        },
+        write(cashier()),
+      );
+      return pos.exchange(
+        sold.id,
+        {
+          shiftId,
+          lines: [{ lineNo: 1, quantity: 1 }],
+          reason: 'القياس',
+          items: [{ variantId: w.y.id, quantity: 1 }],
+          payments: payments ?? [],
+          changeUsd,
+        },
+        write(cashier()),
+      );
+    };
+    // From 20 $ to 30 $: 10 $.
+    expect((await swapUp([{ currency: 'USD', amount: 1_000n }])).change).toBe(0n);
+    expect(await drawer()).toMatchObject({ USD: 1_000n, SYP: 290_000n });
+    await swapUp([{ method: 'SHAM_CASH', currency: 'SYP', amount: 150_000n }]);
+    await swapUp([{ currency: 'USD', amount: 2_000n }], 1_000n);
+    expect(await drawer()).toMatchObject({ USD: 2_000n, SYP: 870_000n });
+    await expect(swapUp([{ currency: 'USD', amount: 900n }])).rejects.toMatchObject({
+      code: 'PAYMENT_TOO_LOW',
+    });
+  });
+});
