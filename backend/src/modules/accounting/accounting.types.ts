@@ -61,6 +61,8 @@ export type SystemRole =
   | 'MARKETING_EXPENSE'
   | 'MISC_EXPENSE'
   | 'GIFTS_EXPENSE'
+  // What it costs to take money out of the wallet (ADR-045).
+  | 'TRANSFER_FEES'
   // Sent between branches and never arrived (F-04).
   | 'SHIPPING_LOSS'
   // Membership points (ADR-021): the store's debt to members, and what the points cost.

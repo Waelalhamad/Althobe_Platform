@@ -181,15 +181,20 @@ function OpenShift({ store }: { store: Location }) {
   const { data: last, isLoading } = useQuery({
     queryKey: ['pos', 'last-count', store.id],
     queryFn: async () => api.lastCount(store.id),
+    staleTime: 0,
   });
+  // ADR-045: the last count, and what vouchers moved since.
+  const held = (c: DrawerCurrency) =>
+    (BigInt(last?.counted[c] ?? '0') + BigInt(last?.moved[c] ?? '0')).toString();
+  const movedSince = last ? DRAWER.filter((c) => (last.moved[c] ?? '0') !== '0') : [];
   const [texts, setTexts] = useState<Record<DrawerCurrency, string> | null>(null);
   const [note, setNote] = useState('');
   const fromLast = (): Record<DrawerCurrency, string> => {
     if (!last) return EMPTY_COUNTS;
     const out = { ...EMPTY_COUNTS };
     for (const c of DRAWER) {
-      const v = last.counted[c] ?? '0';
-      out[c] = v === '0' ? '' : fromMinorUnits(v, c);
+      const v = held(c);
+      out[c] = v === '0' || v.startsWith('-') ? '' : fromMinorUnits(v, c);
     }
     return out;
   };
@@ -200,7 +205,7 @@ function OpenShift({ store }: { store: Location }) {
     last && counts
       ? DRAWER.map((c) => ({
           currency: c,
-          before: last.counted[c] ?? '0',
+          before: held(c),
           now: counts[c] ?? '0',
         })).filter((c) => c.before !== c.now)
       : [];
@@ -226,6 +231,20 @@ function OpenShift({ store }: { store: Location }) {
               ? 'هذا ما بقي في الدرج آخر مرة. إذا هو نفسه اضغط «ابدأ البيع»، وإذا تغيّر صحّح الرقم.'
               : 'عُدّ ما في الدرج الآن واكتبه بكل عملة (اترك الفارغ صفراً).'}
           </p>
+          {last && movedSince.length > 0 && (
+            <div className="rounded-xl bg-surface p-3">
+              <p className="font-bold">بعد التسكير صار سندات عالصندوق، والرقم تحت محسوبة فيه:</p>
+              <ul className="list-disc ps-5">
+                {movedSince.map((c) => (
+                  <li key={c} className="tabular">
+                    آخر معدود {formatMoney(last.counted[c] ?? '0', c)}،{' '}
+                    {last.moved[c]!.startsWith('-') ? 'طلع' : 'دخل'}{' '}
+                    {formatMoney(last.moved[c]!.replace('-', ''), c)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <CashInputs texts={shown} onChange={setTexts} />
           {changed.length > 0 && (
             <div className="rounded-xl bg-warn-soft p-3">
@@ -233,7 +252,8 @@ function OpenShift({ store }: { store: Location }) {
               <ul className="mb-2 list-disc ps-5">
                 {changed.map((c) => (
                   <li key={c.currency} className="tabular">
-                    آخر معدود {formatMoney(c.before, c.currency)}، وإنت كاتب{' '}
+                    {movedSince.includes(c.currency) ? 'المفروض' : 'آخر معدود'}{' '}
+                    {formatMoney(c.before, c.currency)}، وإنت كاتب{' '}
                     <b>{formatMoney(c.now, c.currency)}</b>
                   </li>
                 ))}

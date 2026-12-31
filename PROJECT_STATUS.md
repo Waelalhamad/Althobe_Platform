@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**The drawer knows the vouchers (2026-12-31, ADR-045):** whatever is posted on the store boxes while a shift is open is
+in what the drawer should hold; «سحبت للدرج» takes money out of the Sham Cash wallet, and the shift shows what is left in it.
+
 **Paying in several ways (2026-12-31, ADR-044):** dollars, pounds and Sham Cash on one bill, change in either money, and
 the same for the difference of an exchange and what is paid now of a bill on account.
 

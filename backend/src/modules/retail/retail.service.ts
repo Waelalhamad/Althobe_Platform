@@ -61,6 +61,7 @@ import {
   ShiftNotClosedError,
   ShiftNotOpenError,
   WalletOffError,
+  WalletShortError,
   SaleNotCancellableError,
 } from './retail.errors.js';
 import {
@@ -74,6 +75,7 @@ import {
   salesQuerySchema,
   shiftsQuerySchema,
   walletSchema,
+  withdrawalSchema,
   type ExchangeInput,
   type RefundInput,
   type SaleInput,
@@ -99,6 +101,8 @@ export interface ShiftCashView {
   change: bigint;
   /** Paid back on refunds. */
   refunds: bigint;
+  /** ADR-045: in (or, below zero, out) by vouchers while the shift was open. */
+  moved: bigint;
   expected: bigint;
   counted: bigint | null;
   difference: bigint | null;
@@ -120,6 +124,21 @@ export interface ShiftView {
   cash: ShiftCashView[];
   /** Into the Sham Cash wallet, less what went back out of it (ADR-036): compared with the app. */
   wallet: { currency: 'SYP' | 'USD'; net: bigint; count: number }[];
+  /** ADR-045: all that is in the wallet now, this shift's sales with it. Null once closed. */
+  walletLeft: { currency: 'SYP' | 'USD'; left: bigint }[] | null;
+  /** ADR-045: the vouchers behind `moved`, oldest first. */
+  moves: {
+    entryId: string;
+    at: Date;
+    voucherType: string;
+    voucherYear: number;
+    voucherNo: number;
+    /** Why; never for salaries and advances, which the till has no business reading. */
+    memo: string | null;
+    payroll: boolean;
+    currency: DrawerCurrency;
+    amount: bigint;
+  }[];
   /** What was put right afterwards, newest first (ADR-034). */
   corrections: {
     id: string;
@@ -303,6 +322,12 @@ function standing<T extends { id: string; kind: string; refundOfId: string | nul
   return sales.filter((s) => !gone.has(s.id));
 }
 
+/** Paid out of the drawer to an employee: who and how much for is not the till's to read. */
+const PAYROLL_SOURCES = new Set(['PAYROLL_PAYMENT', 'EMPLOYEE_ADVANCE']);
+
+const movedOf = (moves: { currency: string; amount: bigint }[], currency: DrawerCurrency) =>
+  moves.reduce((s, m) => (m.currency === currency ? s + m.amount : s), 0n);
+
 const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
 /** The store's point of sale (ADR-014): shifts, sales, refunds; posting to stock and the books. */
@@ -390,6 +415,12 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     });
     if (!shift) throw new NotFoundError('shift', id);
     const sales = standing(shift.sales);
+    // ADR-045: a closed shift keeps what it was counted against; one closed before that, nothing.
+    const open = shift.status === 'OPEN';
+    const known = open || shift.cash.some((c) => c.moved !== null);
+    const moves = known
+      ? await deps.accounting.drawerMovements(q, shift.openedAt, shift.closedAt)
+      : [];
     const cash = DRAWER_CURRENCIES.map((currency): ShiftCashView => {
       const row = shift.cash.find((c) => c.currency === currency);
       const paid = sales.flatMap((s) =>
@@ -405,7 +436,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       const change =
         out(true) + (currency === 'SYP' ? sales.reduce((s, sale) => s + sale.change, 0n) : 0n);
       const opening = row?.opening ?? 0n;
-      const expected = opening + takings - change - refunds;
+      const moved = open ? movedOf(moves, currency) : (row?.moved ?? 0n);
+      const expected = opening + takings - change - refunds + moved;
       const counted = row?.counted ?? null;
       return {
         currency,
@@ -413,6 +445,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         takings,
         change,
         refunds,
+        moved,
         expected,
         counted,
         difference: counted === null ? null : counted - expected,
@@ -446,6 +479,21 @@ export function createRetailService(db: Db, deps: RetailDeps) {
       journalEntryId: shift.journalEntryId,
       cash,
       wallet,
+      walletLeft: open ? await walletLeft(q) : null,
+      moves: moves.map((m) => {
+        const payroll = PAYROLL_SOURCES.has(m.sourceType ?? '');
+        return {
+          entryId: m.entryId,
+          at: m.at,
+          voucherType: m.voucherType,
+          voucherYear: m.voucherYear,
+          voucherNo: m.voucherNo,
+          memo: payroll ? null : m.memo,
+          payroll,
+          currency: m.currency,
+          amount: m.amount,
+        };
+      }),
       corrections: shift.corrections.map((c) => ({
         id: c.id,
         kind: c.kind as ShiftView['corrections'][number]['kind'],
@@ -465,17 +513,55 @@ export function createRetailService(db: Db, deps: RetailDeps) {
     };
   }
 
-  /** What the store's last closed shift counted (as corrected since), or null before the first. */
+  /**
+   * ADR-045: the wallet as the app should show it: what the books hold, and the sales of shifts still
+   * open, which reach the books when they close.
+   */
+  async function walletLeft(q: Queryable) {
+    const books = await deps.accounting.walletBalances(q);
+    const pending = await q.posPayment.groupBy({
+      by: ['currency'],
+      where: { method: 'SHAM_CASH', sale: { shift: { status: 'OPEN' } } },
+      _sum: { amount: true },
+    });
+    return (['SYP', 'USD'] as const).map((currency) => ({
+      currency,
+      left: books[currency] + (pending.find((p) => p.currency === currency)?._sum.amount ?? 0n),
+    }));
+  }
+
+  /**
+   * What the store's last closed shift counted (as corrected since), or null before the first; and
+   * what vouchers moved since, until the next one opened (ADR-045).
+   */
   async function lastCountOf(q: Queryable, locationId: string) {
     const last = await q.posShift.findFirst({
       where: { locationId, status: 'CLOSED' },
       orderBy: { closedAt: 'desc' },
       include: { cash: true },
     });
-    if (!last) return null;
+    if (!last?.closedAt) return null;
+    const next = await q.posShift.findFirst({
+      where: { locationId, status: 'OPEN' },
+      select: { openedAt: true },
+    });
+    // All since it opened, less what it was counted against: a voucher saved in the same moment as the
+    // closing is in one of the two, never in neither.
+    const known = last.cash.some((c) => c.moved !== null);
+    const moves = await deps.accounting.drawerMovements(
+      q,
+      known ? last.openedAt : last.closedAt,
+      next?.openedAt ?? null,
+    );
     return {
       closedAt: last.closedAt,
       counted: Object.fromEntries(last.cash.map((c) => [c.currency, c.counted ?? 0n])),
+      moved: Object.fromEntries(
+        last.cash.map((c) => [
+          c.currency,
+          movedOf(moves, c.currency as DrawerCurrency) - (c.moved ?? 0n),
+        ]),
+      ),
     };
   }
 
@@ -1316,7 +1402,8 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         const last = await lastCountOf(tx, location.id);
         const changed = DRAWER_CURRENCIES.map((currency) => ({
           currency,
-          lastCount: last?.counted[currency] ?? 0n,
+          // Vouchers since then moved it too (ADR-045).
+          lastCount: (last?.counted[currency] ?? 0n) + (last?.moved[currency] ?? 0n),
           opening: data.opening[currency] ?? 0n,
         })).filter((c) => c.opening !== c.lastCount);
         if (last && changed.length && !data.note) throw new OpeningUnexplainedError(changed);
@@ -1777,6 +1864,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
             net,
             difference,
             counted,
+            moved: c.moved,
             rate: net !== 0n || difference !== 0n ? requireRate(rates, c.currency) : '1',
           };
         });
@@ -1795,7 +1883,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         for (const c of cash) {
           await tx.posShiftCash.update({
             where: { shiftId_currency: { shiftId: id, currency: c.currency } },
-            data: { counted: c.counted },
+            data: { counted: c.counted, moved: c.moved },
           });
         }
         await tx.posShift.update({
@@ -1817,6 +1905,48 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         });
         return shiftView(tx, id);
       });
+    },
+
+    /**
+     * «سحبت للدرج» (ADR-045): money taken out of the shop's Sham Cash wallet and put in the drawer
+     * of the open shift. Never more than the wallet should hold: the rest was never recorded, and
+     * would be counted twice once it is.
+     */
+    async withdrawWallet(shiftId: string, input: unknown, ctx: WriteContext): Promise<ShiftView> {
+      assertPermission(ctx, PERMISSIONS.retail.manage);
+      const data = parse(withdrawalSchema, input);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          {
+            key: ctx.idempotencyKey,
+            operation: 'retail.wallet.withdraw',
+            request: { shiftId, ...data },
+          },
+          async () => {
+            // The shift's lock: two withdrawals at once are checked one after the other.
+            await openShiftOf(tx, shiftId);
+            const wanted = data.amount + data.fee;
+            const left = (await walletLeft(tx)).find((w) => w.currency === data.currency)!.left;
+            if (wanted > left) throw new WalletShortError(data.currency, left, wanted);
+            const entryId = await deps.accounting.postWalletWithdrawal(tx, {
+              currency: data.currency,
+              amount: data.amount,
+              fee: data.fee,
+              memo: `سحب من شام كاش للدرج${data.note ? ` — ${data.note}` : ''}`,
+              createdById: ctx.userId,
+            });
+            await writeAudit(tx, {
+              actorId: ctx.userId,
+              action: 'retail.wallet.withdraw',
+              entityType: 'journal_entry',
+              entityId: entryId,
+              after: { shiftId, currency: data.currency, amount: data.amount, fee: data.fee },
+            });
+            return shiftView(tx, shiftId);
+          },
+        ),
+      );
     },
 
     /**

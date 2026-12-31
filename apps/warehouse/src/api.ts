@@ -423,6 +423,8 @@ export interface ShiftCash {
   takings: string;
   change: string;
   refunds: string;
+  /** In, or below zero out, by vouchers while it was open (ADR-045). */
+  moved: string;
   expected: string;
   counted: string | null;
   difference: string | null;
@@ -444,6 +446,20 @@ export interface Shift {
   cash: ShiftCash[];
   /** Into the Sham Cash wallet, less what went back (ADR-036): compared with the app. */
   wallet: { currency: 'SYP' | 'USD'; net: string; count: number }[];
+  /** All that is in the wallet now (ADR-045); null once the shift is closed. */
+  walletLeft: { currency: 'SYP' | 'USD'; left: string }[] | null;
+  /** The vouchers behind `moved`. */
+  moves: {
+    entryId: string;
+    at: string;
+    voucherType: string;
+    voucherYear: number;
+    voucherNo: number;
+    memo: string | null;
+    payroll: boolean;
+    currency: DrawerCurrency;
+    amount: string;
+  }[];
   /** What was put right afterwards, newest first (ADR-034). */
   corrections: {
     id: string;
@@ -1936,13 +1952,22 @@ export const api = {
   shifts: async (locationId: string) => get<Shift[]>(`/retail/shifts?${query({ locationId })}`),
   /** What the drawer held when the store's last shift closed, to start the next one from. */
   lastCount: async (locationId: string) =>
-    get<{ closedAt: string; counted: CashCount } | null>(
+    get<{ closedAt: string; counted: CashCount; moved: CashCount } | null>(
       `/retail/shifts/last-count?${query({ locationId })}`,
     ),
   shift: async (id: string) => get<Shift>(`/retail/shifts/${id}`),
   /** ADR-034: `note` says why, when the opening differs from the last count. */
   openShift: async (locationId: string, opening: CashCount, note?: string) =>
     post<Shift>('/retail/shifts', { locationId, opening, ...(note ? { note } : {}) }),
+  /** «سحبت للدرج» (ADR-045): out of the Sham Cash wallet, into the drawer. */
+  withdrawWallet: async (
+    id: string,
+    input: { currency: 'SYP' | 'USD'; amount: string; fee: string },
+    idempotencyKey: string,
+  ) =>
+    request<Shift>('POST', `/retail/shifts/${id}/withdraw-wallet`, input, {
+      'idempotency-key': idempotencyKey,
+    }),
   /** ADR-034: the right count of a closed shift, or the right opening of an open one. */
   correctCount: async (id: string, counted: CashCount, reason: string) =>
     post<Shift>(`/retail/shifts/${id}/correct-count`, { counted, reason }),

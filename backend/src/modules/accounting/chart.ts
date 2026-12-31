@@ -131,7 +131,7 @@ export const DEFAULT_CHART: AccountDef[] = [
   { code: '5205', nameAr: 'الجمارك والتخليص' },
   { code: '5206', nameAr: 'الاتصالات والإنترنت' },
   { code: '5207', nameAr: 'الصيانة' },
-  { code: '5208', nameAr: 'عمولات التحويل والصرافة' },
+  { code: '5208', nameAr: 'عمولات التحويل والصرافة', role: 'TRANSFER_FEES' },
   { code: '5209', nameAr: 'الضيافة والنظافة' },
   { code: '5210', nameAr: 'الدعاية والتسويق', role: 'MARKETING_EXPENSE' },
   { code: '5211', nameAr: 'الضرائب والرسوم' },

@@ -31,6 +31,8 @@ receipts.
 - Discounts and refunds need `retail.manage`. Closing another person's shift needs it too.
 - A shift opens on the last count, or says why not. A closed count or an open opening is put right
   only through `correctCount` / `correctOpening` (`retail.correct`), which log every change.
+- What vouchers move on the store boxes while a shift is open is in what its drawer should hold,
+  without exception (ADR-045); a closed shift keeps it in `pos_shift_cash.moved`.
 - What is paid by Sham Cash (`pos_payments.method`) never enters the drawer's count (ADR-036).
 - Money rules live in `pos-money.ts` (and its mirrors in the app: `toSypMinor`, `dollars.ts`). No floats.
 

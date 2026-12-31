@@ -12,11 +12,19 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState, type FormEvent } from 'react';
-import { api, ApiError, type Shift } from '../api';
-import { CURRENCY_NAME, errorText, formatMoney, fromMinorUnits, payWayName } from '../format';
+import { api, ApiError, type Currency, type Shift } from '../api';
+import {
+  CURRENCY_NAME,
+  errorText,
+  formatMoney,
+  fromMinorUnits,
+  payWayName,
+  VOUCHER_TYPE,
+} from '../format';
 import { PAGES } from '../help';
 import { useTill } from '../offline';
 import { can, meQuery, ratesQuery } from '../queries';
+import { WalletCard } from './WalletCard';
 import { CashInputs, DRAWER, EMPTY_COUNTS, parseCounts, useStore } from './Pos';
 
 /** الورديات: every shift of the store, newest first, and a receipt by its number. */
@@ -114,6 +122,8 @@ export function PosShiftPage() {
   const { data: shift, error } = useQuery({
     queryKey: ['pos', 'shift', shiftId],
     queryFn: async () => api.shift(shiftId),
+    // A voucher may have been written a moment ago, here or on another computer.
+    staleTime: 0,
   });
   const { data: sales = [] } = useQuery({
     queryKey: ['pos', 'sales', shiftId],
@@ -150,23 +160,8 @@ export function PosShiftPage() {
       </p>
 
       <Drawer shift={shift} />
-      {shift.wallet.length > 0 && (
-        <Card className="mb-4">
-          <h2 className="text-lg font-bold">📱 شام كاش بهالوردية</h2>
-          {shift.wallet.map((v) => (
-            <div key={v.currency} className="tabular text-2xl font-bold">
-              {formatMoney(v.net, v.currency)}{' '}
-              <span className="text-base font-normal text-ink-muted">
-                ({v.count} {v.count === 1 ? 'حركة' : 'حركات'})
-              </span>
-            </div>
-          ))}
-          <p className="mt-1 text-ink-muted">
-            مو بالدرج، فلا تعدّه معه. هاد من المبيعات بس: قبض الديون بشام كاش بيبيّن بحساب المحفظة.
-            قارنه مع الحركات بتطبيق شام كاش على موبايل المحل.
-          </p>
-        </Card>
-      )}
+      <Moves shift={shift} canOpen={can(user, 'accounting.view')} />
+      <WalletCard shift={shift} />
       {shift.openingNote && (
         <p className="mb-4">
           <b>سبب اختلاف المبلغ الافتتاحي:</b> {shift.openingNote}
@@ -280,6 +275,7 @@ function Drawer({ shift }: { shift: Shift }) {
             <th className="p-2 text-start">قبض</th>
             <th className="p-2 text-start">باقي مُعطى</th>
             <th className="p-2 text-start">مرتجعات</th>
+            <th className="p-2 text-start">سندات وتصريفات</th>
             <th className="p-2 text-start">المفروض بالدرج</th>
             <th className="p-2 text-start">المعدود</th>
             <th className="p-2 text-start">الفرق</th>
@@ -296,6 +292,9 @@ function Drawer({ shift }: { shift: Shift }) {
               </td>
               <td className="tabular p-2">
                 {c.refunds === '0' ? '' : formatMoney(c.refunds, c.currency)}
+              </td>
+              <td className="tabular p-2">
+                {c.moved === '0' ? '' : <Signed amount={c.moved} currency={c.currency} />}
               </td>
               <td className="tabular p-2 font-bold">{formatMoney(c.expected, c.currency)}</td>
               <td className="tabular p-2">
@@ -314,6 +313,66 @@ function Drawer({ shift }: { shift: Shift }) {
           ))}
         </tbody>
       </table>
+    </Card>
+  );
+}
+
+/** «+100 $» or «− 14,000 ل.س»: into the drawer, or out of it. */
+function Signed({ amount, currency }: { amount: string; currency: Currency }) {
+  const out = amount.startsWith('-');
+  return (
+    <span className={out ? 'text-bad' : 'text-ok'}>
+      {out ? 'طلع' : 'دخل'} {formatMoney(amount.replace('-', ''), currency)}
+    </span>
+  );
+}
+
+/** ADR-045: every voucher that moved the drawer while the shift was open, one line each. */
+function Moves({ shift, canOpen }: { shift: Shift; canOpen: boolean }) {
+  if (shift.moves.length === 0) return null;
+  const entries = [...new Set(shift.moves.map((m) => m.entryId))].map((id) =>
+    shift.moves.filter((m) => m.entryId === id),
+  );
+  return (
+    <Card className="mb-4">
+      <details>
+        <summary className="cursor-pointer text-lg font-bold">
+          السندات والتصريفات يلي انحسبت بالدرج ({entries.length})
+        </summary>
+        <ul className="mt-2 flex flex-col">
+          {entries.map((lines) => {
+            const m = lines[0]!;
+            const name = `${VOUCHER_TYPE[m.voucherType] ?? m.voucherType} ${m.voucherYear}/${m.voucherNo}`;
+            return (
+              <li
+                key={m.entryId}
+                className="flex flex-wrap items-baseline gap-x-4 border-t border-stone py-2"
+              >
+                <span className="tabular text-sm text-ink-muted">
+                  {new Date(m.at).toLocaleString('ar-SY-u-nu-latn')}
+                </span>
+                {canOpen ? (
+                  <Link
+                    to="/finance/entries/$entryId"
+                    params={{ entryId: m.entryId }}
+                    className="font-medium text-brand"
+                  >
+                    {name}
+                  </Link>
+                ) : (
+                  <span className="font-medium">{name}</span>
+                )}
+                <span className="flex-1">{m.payroll ? 'رواتب وسلف' : m.memo}</span>
+                <span className="tabular flex gap-3 font-bold">
+                  {lines.map((l, i) => (
+                    <Signed key={i} amount={l.amount} currency={l.currency} />
+                  ))}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </details>
     </Card>
   );
 }
@@ -367,7 +426,8 @@ function CloseShift({ shift }: { shift: Shift }) {
     <Card className="mb-4 print:hidden">
       <h2 className="mb-2 text-lg font-bold">إغلاق الوردية</h2>
       <p className="mb-3 text-ink-muted">
-        عُدّ الدرج هلأ واكتب يلي فيه فعلاً، ولو كان 0. الفرق بينكتب بالدفاتر عجز أو زيادة.
+        عُدّ الدرج هلأ واكتب يلي فيه فعلاً، ولو كان 0. السندات والتصريفات محسوبة لحالها. الفرق
+        بينكتب بالدفاتر عجز أو زيادة.
       </p>
       <div className="flex flex-col gap-3">
         {drawer.map((c) => (
@@ -518,7 +578,11 @@ function CorrectShift({ shift }: { shift: Shift }) {
   });
   const wrongStart =
     closed && next?.open && next.last?.closedAt === shift.closedAt
-      ? next.open.cash.filter((c) => c.opening !== recorded[c.currency])
+      ? next.open.cash.filter(
+          (c) =>
+            BigInt(c.opening) !==
+            BigInt(recorded[c.currency]) + BigInt(next.last?.moved[c.currency] ?? '0'),
+        )
       : [];
 
   const counts = texts && parseCounts(texts);

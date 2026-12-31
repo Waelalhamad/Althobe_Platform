@@ -184,6 +184,14 @@ export const walletSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
+/** «سحبت للدرج» (ADR-045): what reached the drawer, and what the withdrawal cost beside it. */
+export const withdrawalSchema = z.object({
+  currency: z.enum(['SYP', 'USD']),
+  amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
+  fee: minorAmountSchema.default(0n),
+  note: z.string().trim().max(200).optional(),
+});
+
 /** استبدال (ADR-032): pieces come back and others leave, in one step. */
 export const exchangeSchema = z
   .object({

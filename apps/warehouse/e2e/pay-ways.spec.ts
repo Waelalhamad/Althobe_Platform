@@ -248,7 +248,8 @@ test('pay in dollars, then by Sham Cash, and give each back its own way', async 
 
   // ── The shift: dollars in the drawer, the wallet beside it ──────────────────────────────────
   await page.goto(`/pos/shifts/${sent.shiftId}`);
-  await expect(page.getByRole('heading', { name: /شام كاش بهالوردية/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '📱 شام كاش' })).toBeVisible();
+  await expect(page.getByText('مبيعات هالوردية')).toBeVisible();
   await page.screenshot({ path: 'e2e/screenshots/shift-ways.png', fullPage: true });
   const shift = await api<{
     cash: { currency: string; takings: string; refunds: string }[];

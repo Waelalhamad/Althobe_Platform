@@ -924,6 +924,12 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await pos.closeShift(request.params.id, request.body, actorOf(request)),
     }));
 
+    // ADR-045: { currency, amount, fee?, note? } out of the wallet, into the drawer. Requires
+    // Idempotency-Key.
+    priv.post('/retail/shifts/:id/withdraw-wallet', async (request: Id) => ({
+      data: await pos.withdrawWallet(request.params.id, request.body, writeContextOf(request)),
+    }));
+
     // ADR-034: a wrong count of a closed shift, or a wrong opening of an open one, put right.
     priv.post('/retail/shifts/:id/correct-count', async (request: Id) => ({
       data: await pos.correctCount(request.params.id, request.body, actorOf(request)),

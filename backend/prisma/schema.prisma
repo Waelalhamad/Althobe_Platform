@@ -961,6 +961,8 @@ model PosShiftCash {
   currency String  @db.Char(3)
   opening  BigInt
   counted  BigInt?
+  // ADR-045: vouchers on the store box while it was open, as counted at closing.
+  moved    BigInt?
 
   shift PosShift @relation(fields: [shiftId], references: [id])
 

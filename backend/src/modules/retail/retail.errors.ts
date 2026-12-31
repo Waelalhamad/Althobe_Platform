@@ -137,6 +137,13 @@ export class WalletOffError extends DomainError {
   }
 }
 
+/** ADR-045: more than the wallet holds; whatever else is in it was never recorded. */
+export class WalletShortError extends DomainError {
+  constructor(currency: string, left: bigint, wanted: bigint) {
+    super('WALLET_SHORT', 'The wallet does not hold that much', { currency, left, wanted });
+  }
+}
+
 /** ADR-037: a price of its own is for selling for more; less is a discount, a manager's. */
 export class PriceBelowListError extends DomainError {
   constructor(variantId: string, listPrice: bigint) {

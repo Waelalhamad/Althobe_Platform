@@ -113,6 +113,25 @@ export interface ShiftCorrectionPosting {
   shiftEntryId: string | null;
 }
 
+/** Money that moved in or out of the store drawer other than by a shift itself (ADR-045). */
+export interface DrawerMovement {
+  entryId: string;
+  at: Date;
+  voucherType: string;
+  voucherYear: number;
+  voucherNo: number;
+  /** PAYROLL_PAYMENT, EMPLOYEE_ADVANCE, PARTY_ENTRY…; null for a voucher made by hand. */
+  sourceType: string | null;
+  memo: string | null;
+  createdById: string;
+  currency: 'SYP' | 'USD' | 'TRY';
+  /** Minor units; below zero: it left the drawer. */
+  amount: bigint;
+}
+
+/** The entries of a shift itself: its takings, and its count put right. */
+const SHIFT_SOURCES = ['POS_SHIFT', 'POS_SHIFT_CORRECTION'];
+
 /** A change to the members' points outside a sale (ADR-021): an adjustment or a new value. */
 export interface LoyaltyPosting {
   sourceType: 'LOYALTY_ADJUST' | 'LOYALTY_REVALUE' | 'LOYALTY_EXPIRE' | 'LOYALTY_BIRTHDAY';
@@ -492,6 +511,88 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
           sourceId: c.correctionId,
           createdById: c.createdById,
           lines: [cash, line(overShort, 'USD', -cash.amountBase, '1', { branch })],
+        },
+      ]);
+      return id!;
+    },
+
+    /**
+     * Trusted call for retail (ADR-045): every entry posted on the store boxes from `from` (until
+     * `to`), by when it was posted, whatever its date. The shift's own entries are not among them.
+     * The drawer's count is posted against the boxes, so anything left out here would stay a
+     * difference between the books and the drawer for good.
+     */
+    async drawerMovements(q: Queryable, from: Date, to: Date | null): Promise<DrawerMovement[]> {
+      const rows = await q.journalLine.findMany({
+        where: {
+          account: { systemRole: { in: ['STORE_CASH_SYP', 'STORE_CASH_USD', 'STORE_CASH_TRY'] } },
+          amountCurrency: { not: 0n },
+          entry: {
+            createdAt: { gte: from, ...(to ? { lte: to } : {}) },
+            OR: [{ sourceType: null }, { sourceType: { notIn: SHIFT_SOURCES } }],
+          },
+        },
+        include: { entry: true },
+        orderBy: [{ entry: { createdAt: 'asc' } }, { lineNo: 'asc' }],
+      });
+      return rows.map((l) => ({
+        entryId: l.entryId,
+        at: l.entry.createdAt,
+        voucherType: l.entry.voucherType,
+        voucherYear: l.entry.voucherYear,
+        voucherNo: l.entry.voucherNo,
+        sourceType: l.entry.sourceType,
+        memo: l.entry.memo,
+        createdById: l.entry.createdById,
+        currency: l.currency as DrawerMovement['currency'],
+        amount: l.amountCurrency,
+      }));
+    },
+
+    /** What the books hold in the Sham Cash wallet, minor units; an open shift is not in them yet. */
+    async walletBalances(q: Queryable): Promise<{ SYP: bigint; USD: bigint }> {
+      const of = async (role: 'SHAM_CASH_SYP' | 'SHAM_CASH_USD') => {
+        const { _sum } = await q.journalLine.aggregate({
+          where: { account: { systemRole: role } },
+          _sum: { amountCurrency: true },
+        });
+        return _sum.amountCurrency ?? 0n;
+      };
+      return { SYP: await of('SHAM_CASH_SYP'), USD: await of('SHAM_CASH_USD') };
+    },
+
+    /**
+     * Trusted call for retail (ADR-045): money taken out of the wallet and put in the drawer, and
+     * what taking it out cost. A transfer like one made by hand, so it is reversed like one.
+     */
+    async postWalletWithdrawal(
+      tx: Tx,
+      w: {
+        currency: 'SYP' | 'USD';
+        amount: bigint;
+        fee: bigint;
+        memo: string;
+        createdById: string;
+      },
+    ): Promise<string> {
+      const branch: Branch = 'SY';
+      const rate = await rateFor(w.currency, undefined);
+      const wallet = await accountByRole(tx, `SHAM_CASH_${w.currency}`);
+      const drawer = await accountByRole(tx, `STORE_CASH_${w.currency}`);
+      const into = [line(drawer, w.currency, w.amount, rate, { branch })];
+      if (into[0]!.amountBase === 0n) throw new AmountTooSmallError();
+      if (w.fee > 0n) {
+        const fees = await accountByRole(tx, 'TRANSFER_FEES');
+        into.push(line(fees, w.currency, w.fee, rate, { branch, memo: 'عمولة السحب' }));
+      }
+      const base = into.reduce((s, l) => s + l.amountBase, 0n);
+      const [id] = await postEntries(tx, [
+        {
+          voucherType: 'TRANSFER',
+          entryDate: businessDate(new Date()),
+          memo: w.memo,
+          createdById: w.createdById,
+          lines: [lineAtBase(wallet, w.currency, -(w.amount + w.fee), -base, { branch }), ...into],
         },
       ]);
       return id!;

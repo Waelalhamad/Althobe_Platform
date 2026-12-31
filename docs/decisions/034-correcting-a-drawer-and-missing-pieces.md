@@ -58,7 +58,7 @@ system, and the labels page that did not open.
 ## Consequences
 
 - `POST /retail/shifts` is stricter: an opening other than the last count is refused without `note`.
-- **Not solved:** a voucher that moves money in or out of the store box during a shift (an exchange
+- **Not solved** (solved by ADR-045): a voucher that moves money in or out of the store box during a shift (an exchange
   for dollars, a payment) is in the books and not in what the drawer should hold, so the count is off
   by it. Until shifts know about vouchers, the opening carries it, with the reason.
 - A difference already corrected by a voucher must have that voucher reversed, or it counts twice.
