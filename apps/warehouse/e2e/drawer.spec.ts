@@ -27,6 +27,7 @@ async function login(page: Page) {
 async function stocked(page: Page, n: string) {
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '100' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '100', buyRate: null });
   const locations = await api<{ id: string; code: string }[]>(rq, 'GET', '/locations');
   const wh1 = locations.find((l) => l.code === 'WH1')!;
   const store = locations.find((l) => l.code === 'STORE')!;

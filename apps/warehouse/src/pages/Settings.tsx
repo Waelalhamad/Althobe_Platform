@@ -35,8 +35,8 @@ const ITEMS: { to: To; title: string; hint: string; anyOf?: string[] }[] = [
   },
   {
     to: '/rates',
-    title: 'أسعار الصرف',
-    hint: 'الليرة السورية والتركية والدينار مقابل الدولار',
+    title: '💵 سعر الدولار',
+    hint: 'بيع وشراء بالمحل، وصرف الحسابات لباقي العملات',
     anyOf: ['admin.rates.write'],
   },
   {

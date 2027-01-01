@@ -15,6 +15,7 @@ test('warnings open with the system, are answered in place, and never cover the 
   const rq = page.request;
   await api(rq, 'POST', '/auth/login', { email: EMAIL, password: PASSWORD });
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '144' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '144', buyRate: null });
   const accounts = await api<{ id: string; code: string }[]>(rq, 'GET', '/accounting/accounts');
   const of = (code: string) => accounts.find((a) => a.code === code)!.id;
   const n = Date.now().toString(36).toUpperCase();

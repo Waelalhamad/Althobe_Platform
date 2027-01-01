@@ -929,7 +929,9 @@ export function createRetailService(db: Db, deps: RetailDeps) {
         dollarsDue = dollars;
       } else customer = null;
     }
-    const owed = onAccountUsd > 0n ? cashDue : poundsOwed(cashDue, dollarsDue, dollars, shopRate);
+    const buyRate = (offline ? null : shop.buyRate) ?? shopRate;
+    const owed =
+      onAccountUsd > 0n ? cashDue : poundsOwed(cashDue, dollarsDue, dollars, shopRate, buyRate);
     const paidSyp = pounds + toSyp(dollars, 'USD', { SYP: shopRate });
     if (pounds < owed) throw new PaymentTooLowError(cashDue, paidSyp);
     const change = pounds - owed;

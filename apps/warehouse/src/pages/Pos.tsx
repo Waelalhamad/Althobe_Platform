@@ -721,6 +721,7 @@ function Register({
     due: bill,
     dollars: inDollars(bill, rate),
     rate,
+    buyRate: shop?.buyRate ?? rate,
     busy: sell.isPending,
     error: sell.isError ? errorText(sell.error) : null,
     onPay: (payments: Payment[], changeUsd = 0n) => sell.mutate({ payments, changeUsd }),
@@ -1052,6 +1053,7 @@ function Register({
       {calculating && (
         <Calculator
           rate={shopRate}
+          buyRate={shop?.buyRate ?? shopRate}
           onClose={() => {
             setCalculating(false);
             focusScan();
@@ -1102,7 +1104,12 @@ function Register({
           )}
           {paying === 'MIXED' && (
             <MixedPay
-              bill={{ due, dollars: inDollars(due, shopRate), rate: shopRate }}
+              bill={{
+                due,
+                dollars: inDollars(due, shopRate),
+                rate: shopRate,
+                buyRate: shop?.buyRate ?? shopRate,
+              }}
               wallet={wallet?.isActive ? wallet : null}
               start={begun ? startWith(begun) : {}}
               {...payProps(due, shopRate)}
@@ -1228,7 +1235,16 @@ function Register({
  * ADR-027: حاسبة — dollars to pounds and back at the shop's rate, for a customer who asks. Type in
  * either box; the other follows. The till charges in pounds only.
  */
-function Calculator({ rate, onClose }: { rate: string | null; onClose: () => void }) {
+function Calculator({
+  rate,
+  buyRate,
+  onClose,
+}: {
+  rate: string | null;
+  /** What a customer's dollars are taken at (ADR-048). */
+  buyRate: string | null;
+  onClose: () => void;
+}) {
   const [usd, setUsd] = useState('');
   const [syp, setSyp] = useState('');
   const fromUsd = (text: string) => {
@@ -1236,6 +1252,8 @@ function Calculator({ rate, onClose }: { rate: string | null; onClose: () => voi
     const cents = toMinorUnits(text, 'USD');
     setSyp(cents && rate ? fromMinorUnits(fromUsdCents(cents, 'SYP', rate), 'SYP') : '');
   };
+  const buys = rate !== null && buyRate !== null && Number(buyRate) !== Number(rate);
+  const cents = toMinorUnits(usd, 'USD');
   const fromSyp = (text: string) => {
     setSyp(text);
     const minor = toMinorUnits(text, 'SYP');
@@ -1253,6 +1271,7 @@ function Calculator({ rate, onClose }: { rate: string | null; onClose: () => voi
         {rate ? (
           <p className="text-ink-muted">
             سعر الصرف: 1 $ = {formatMoney(fromUsdCents('100', 'SYP', rate), 'SYP')}
+            {buys && ` · شراء ${formatMoney(fromUsdCents('100', 'SYP', buyRate), 'SYP')}`}
           </p>
         ) : (
           <Alert>ما في سعر صرف لليرة — المالك بيحطه من الإعدادات</Alert>
@@ -1278,6 +1297,12 @@ function Calculator({ rate, onClose }: { rate: string | null; onClose: () => voi
             className="min-h-14 text-2xl"
           />
         </Field>
+        {buys && cents && cents !== '0' && (
+          <p className="tabular text-lg">
+            إذا عم ناخدهن منه ونعطيه ليرة:{' '}
+            <b>{formatMoney(fromUsdCents(cents, 'SYP', buyRate), 'SYP')}</b>
+          </p>
+        )}
         <p className="text-sm text-ink-muted">
           هاد التحويل الدقيق. سعر القطعة بالمحل بيتدوّر لفوق لأقرب 100 ل.س.
         </p>

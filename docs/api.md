@@ -48,7 +48,7 @@ stock endpoints arriving in Phase 3 will require it.
 | `GET` | `/products?categoryId=` · `/products/:id` (with its sizes) | `products.read` |
 | `PATCH` / `DELETE` | `/products/:id` — `{ isActive }`; delete only without stock | `products.write` |
 | `POST` | `/products/prices` — `{ productIds, retailUsd?, retailSyp?, retailLyd?, wholesale? }` (minor units of USD, SYP, LYD (3 decimals), USD as strings; `null` clears — ADR-012, ADR-027: the store charges `retailUsd` in pounds, rounded up to 100 ل.س, unless `retailSyp` is set) | `prices.write` |
-| `GET` / `PUT` | `/rates/shop` / `{ rate }` (pounds per dollar the store prices at, ADR-028; `own: false` while it follows the books' rate) | session / `admin.rates.write` |
+| `GET` / `PUT` | `/rates/shop` / `{ rate, buyRate? }` (pounds per dollar the store prices at, ADR-028, and what it takes dollars at, ADR-048: at most `rate`, `null` the same; `own: false` while it follows the books' rate) | session / `admin.rates.write` |
 | `GET` | `/pricing?locationId=` (each size in stock: price charged, price printed, `need`: NONE\|NEVER\|CHANGED\|ARRIVED\|NO_PRICE, how many labels) · `/pricing/rate-preview?locationId=&rate=` | `inventory.view` with `prices.write`, `retail.manage` or `inventory.receive` |
 | `POST` | `/pricing/labels` — `{ locationId, labels: [{ variantId, price }] }` (printed at these prices) | `prices.write`, `retail.manage` or `inventory.receive` |
 | `GET` | `/variants?q=&productId=&categoryId=` | `products.read` |

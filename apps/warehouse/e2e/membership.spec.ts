@@ -23,6 +23,7 @@ test('scan a member card, earn points, then spend them on the next bill', async 
   // ── Setup: 3 pieces at the store at 1,220.00 ل.س (10 $), points at 1 per $ and 5 ¢ each ────
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '122' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '122', buyRate: null });
   await api(rq, 'PUT', '/loyalty/settings', {
     enabled: true,
     pointsPerUsd: 1,

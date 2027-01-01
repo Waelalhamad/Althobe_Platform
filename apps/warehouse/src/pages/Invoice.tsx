@@ -2,6 +2,7 @@ import { Field, Input } from '@althobe/ui/components';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { PosSale } from '../api';
+import { inPounds } from '../dollars';
 import { A5 } from '../document-pdf';
 import { formatMoney, owedOn, payWayName, wentBack } from '../format';
 import { partiesQuery } from '../queries';
@@ -116,6 +117,8 @@ function TableRow({ row }: { row: RowData }) {
 function Totals({ sale }: InvoiceData) {
   const refund = sale.kind === 'REFUND';
   const back = refund ? null : sale.exchange;
+  // ADR-048: in pounds, whatever it was paid in.
+  const payments = inPounds(sale);
   // As on the till's paper: what really passed hands for an exchange, both halves together.
   const settled = back
     ? sale.payments.reduce(
@@ -157,12 +160,12 @@ function Totals({ sale }: InvoiceData) {
         {back && (
           <>
             {line('قيمة الراجع', `- ${formatMoney(back.total, 'SYP')}`)}
-            {sale.payments
-              .filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP')
-              .map((p) =>
+            {payments
+              .filter(({ payment: p }) => p.method === 'SHAM_CASH' || p.currency !== 'SYP')
+              .map(({ payment: p, syp }) =>
                 line(
                   `${wentBack(p) ? 'رجع للزبون' : 'دفع الزبون'} — ${payWayName(p)}`,
-                  formatMoney(p.amount.replace('-', ''), p.currency),
+                  formatMoney(syp.toString().replace('-', ''), 'SYP'),
                 ),
               )}
             {settled !== 0n &&
@@ -173,10 +176,10 @@ function Totals({ sale }: InvoiceData) {
           </>
         )}
         {!back &&
-          sale.payments.map((p) =>
+          payments.map(({ payment: p, syp }) =>
             line(
               `${refund ? 'رجع' : wentBack(p) ? 'الباقي للزبون' : 'مدفوع'} — ${payWayName(p)}`,
-              formatMoney(p.amount.replace('-', ''), p.currency),
+              formatMoney(syp.toString().replace('-', ''), 'SYP'),
             ),
           )}
         {!refund &&

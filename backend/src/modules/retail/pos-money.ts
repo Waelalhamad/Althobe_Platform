@@ -40,12 +40,19 @@ const SMALLEST_NOTE = 10_00n;
  * though its pound price was rounded up to 2,900: so what is left is the smaller of the two ways to
  * count it, and what is over is given back in notes there are.
  */
-export function poundsOwed(due: bigint, dollarsDue: bigint, usd: bigint, rate: string): bigint {
+export function poundsOwed(
+  due: bigint,
+  dollarsDue: bigint,
+  usd: bigint,
+  rate: string,
+  buyRate = rate,
+): bigint {
   const pounds = (cents: bigint) => toSyp(cents, 'USD', { SYP: rate });
   // ADR-044: below zero, dollars were given back for pounds: they cost what they are worth.
   if (usd <= 0n) return due + pounds(-usd);
   if (usd >= dollarsDue) {
-    return -(pounds(usd - dollarsDue) / SMALLEST_NOTE) * SMALLEST_NOTE;
+    // ADR-048: dollars over the bill are bought from the customer, at the buying rate.
+    return -(toSyp(usd - dollarsDue, 'USD', { SYP: buyRate }) / SMALLEST_NOTE) * SMALLEST_NOTE;
   }
   const left = pounds(dollarsDue - usd);
   const rounded = ((left + PRICE_STEP - 1n) / PRICE_STEP) * PRICE_STEP;

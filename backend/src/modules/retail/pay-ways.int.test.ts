@@ -369,3 +369,33 @@ describe('several ways at once, and change either way (ADR-044)', () => {
     });
   });
 });
+
+describe('a rate to take dollars at (ADR-048)', () => {
+  const setRates = async (rate: string, buyRate?: string | null, actor = w.owner) =>
+    t.services.rates.setShopRate({ rate, ...(buyRate === undefined ? {} : { buyRate }) }, actor);
+
+  it('the prices stay, and pounds are given back for dollars at it', async () => {
+    await setRates('144', '140');
+    const exact = await sellBoth([{ currency: 'USD', amount: 5_000n }]);
+    expect(exact).toMatchObject({ total: 730_000n, change: 0n });
+    const over = await sellBoth([{ currency: 'USD', amount: 10_000n }]);
+    expect(over.change).toBe(700_000n); // 50 $ at 140
+    const back = await sellBoth([{ currency: 'USD', amount: 10_000n }], { changeUsd: 5_000n });
+    expect(back.change).toBe(0n);
+    expect(await drawer()).toMatchObject({ USD: 20_000n, SYP: -700_000n });
+  });
+
+  it('is at most the selling rate, not far under it, the owner’s alone, and never left unfit', async () => {
+    for (const buy of ['145', '100', '14'])
+      await expect(setRates('144', buy)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(setRates('144', '140', cashier())).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+    expect(await t.services.rates.shopRate()).toMatchObject({ rate: '144', buyRate: '144' });
+    await setRates('144', '140');
+    expect(await setRates('145')).toMatchObject({ rate: '145', buyRate: '140' });
+    expect(await setRates('139')).toMatchObject({ rate: '139', buyRate: '139' });
+    await setRates('144', '140');
+    expect(await setRates('144', null)).toMatchObject({ buyRate: '144' });
+  });
+});

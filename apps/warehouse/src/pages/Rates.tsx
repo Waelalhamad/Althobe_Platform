@@ -5,6 +5,8 @@ import { api, type Rate } from '../api';
 import { CURRENCY_SYMBOL, errorText } from '../format';
 import { PAGES } from '../help';
 import { can, meQuery, ratesQuery } from '../queries';
+import { useStore } from './Pos';
+import { ShopRateCard } from './ShopRateCard';
 
 const NAMES: Record<Rate['currency'], string> = {
   SYP: 'الليرة السورية',
@@ -18,9 +20,15 @@ const RATE_PATTERN = /^\d{1,12}(\.\d{1,6})?$/;
 export function RatesPage() {
   const { data: rates = [] } = useQuery(ratesQuery);
   const { data: user } = useQuery(meQuery);
+  const store = useStore();
   return (
     <>
-      <PageTitle intro={PAGES.rates}>أسعار الصرف</PageTitle>
+      <PageTitle intro={PAGES.rates}>سعر الدولار وأسعار الصرف</PageTitle>
+      <ShopRateCard locationId={store?.id} />
+      <h2 className="mt-6 mb-1 text-lg font-bold">صرف الحسابات</h2>
+      <p className="mb-3 text-ink-muted">
+        للدفاتر والأرباح: عليه بتنحسب قيمة كل عملة بالدولار. الكاشير ماشي على سعر المحل فوق.
+      </p>
       <div className="grid gap-4 md:grid-cols-2">
         {rates.map((r) => (
           <RateCard key={r.currency} rate={r} />

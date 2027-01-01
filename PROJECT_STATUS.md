@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**The dollar bought and sold (2027-01-01, ADR-048):** two rates at the shop, «بيع» and «شراء», in the settings; receipts and
+invoices in pounds whatever they are paid in.
+
 **Expenses from the drawer (2027-01-01, ADR-047):** «مصروف من الدرج» at the till: how much, on what and why, straight into
 the books and the shift.
 

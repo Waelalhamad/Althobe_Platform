@@ -173,7 +173,13 @@ function Return({
   // The new pieces, less what came back: only when none of it is on an account.
   const bill: Bill | null =
     onAccount !== null && shop?.rate && sale.onAccount === '0' && difference > 0n
-      ? { due: taken, dollars: onAccount, rate: shop.rate, already: back - pointsBack }
+      ? {
+          due: taken,
+          dollars: onAccount,
+          rate: shop.rate,
+          buyRate: shop.buyRate ?? shop.rate,
+          already: back - pointsBack,
+        }
       : null;
   const ready = Boolean(shift) && lines.length > 0 && reason.trim().length > 0;
   const late = days > EXCHANGE_DAYS && !manager;

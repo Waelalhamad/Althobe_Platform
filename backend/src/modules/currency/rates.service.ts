@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { writeAudit } from '../../shared/audit.js';
 import { inTransaction, type Db } from '../../shared/db.js';
-import { rateSchema } from '../../shared/money.js';
+import { rateSchema, rateToMicros } from '../../shared/money.js';
 import { assertPermission, PERMISSIONS, type ActorContext } from '../../shared/permissions.js';
 import { parse } from '../../shared/validation.js';
 
@@ -17,12 +17,27 @@ export const setRateSchema = z.object({
   officialRate: rateSchema.nullable().optional(),
 });
 
-export const shopRateSchema = z.object({ rate: rateSchema });
+export const shopRateSchema = z
+  .object({
+    /** بيع: what dollar prices become in pounds, and what dollars are given at. */
+    rate: rateSchema,
+    /** شراء (ADR-048): what a customer's dollars are taken at. Omit to keep it; null: as `rate`. */
+    buyRate: rateSchema.nullable().optional(),
+  })
+  // Above it, every note changed is a loss; far below it, a digit is missing.
+  .refine((r) => !r.buyRate || buysWithin(r.buyRate, r.rate), {
+    path: ['buyRate'],
+    message: 'The buying rate is at most the selling one, and not under three quarters of it',
+  });
+const buysWithin = (buy: string, sell: string) =>
+  rateToMicros(buy) <= rateToMicros(sell) && rateToMicros(buy) * 4n >= rateToMicros(sell) * 3n;
 
 /** The rate the store prices at (ADR-028). */
 export interface ShopRateView {
   /** Pounds per 1 USD; null while neither it nor the books' rate is set. */
   rate: string | null;
+  /** What the shop takes dollars at (ADR-048); `rate` while the owner has set no other. */
+  buyRate: string | null;
   /** False: the owner has not set one, so the store follows the books' rate. */
   own: boolean;
   updatedAt: Date | null;
@@ -59,29 +74,52 @@ export function createRatesService(db: Db) {
      */
     async shopRate(): Promise<ShopRateView> {
       const own = await db.shopRate.findUnique({ where: { id: 1 } });
-      if (own) return { rate: own.rate.toString(), own: true, updatedAt: own.updatedAt };
+      if (own)
+        return {
+          rate: own.rate.toString(),
+          buyRate: (own.buyRate ?? own.rate).toString(),
+          own: true,
+          updatedAt: own.updatedAt,
+        };
       const books = await db.exchangeRate.findUnique({ where: { currency: 'SYP' } });
-      return { rate: books?.rate.toString() ?? null, own: false, updatedAt: null };
+      const rate = books?.rate.toString() ?? null;
+      return { rate, buyRate: rate, own: false, updatedAt: null };
     },
 
     async setShopRate(input: unknown, ctx: ActorContext): Promise<ShopRateView> {
       assertPermission(ctx, PERMISSIONS.admin.rates);
-      const { rate } = parse(shopRateSchema, input);
+      const data = parse(shopRateSchema, input);
       return inTransaction(db, async (tx) => {
         const before = await tx.shopRate.findUnique({ where: { id: 1 } });
+        // The selling rate alone moved (an older page): a buying rate that no longer fits it goes.
+        const kept = before?.buyRate?.toString() ?? null;
+        const buyRate =
+          data.buyRate !== undefined
+            ? data.buyRate
+            : kept && buysWithin(kept, data.rate)
+              ? kept
+              : null;
+        const values = { rate: data.rate, buyRate, updatedById: ctx.userId };
         const row = await tx.shopRate.upsert({
           where: { id: 1 },
-          create: { id: 1, rate, updatedById: ctx.userId },
-          update: { rate, updatedById: ctx.userId },
+          create: { id: 1, ...values },
+          update: values,
         });
         await writeAudit(tx, {
           actorId: ctx.userId,
           action: 'rates.shop.set',
           entityType: 'shop_rate',
-          before: before ? { rate: before.rate.toString() } : null,
-          after: { rate: row.rate.toString() },
+          before: before
+            ? { rate: before.rate.toString(), buyRate: before.buyRate?.toString() ?? null }
+            : null,
+          after: { rate: row.rate.toString(), buyRate: row.buyRate?.toString() ?? null },
         });
-        return { rate: row.rate.toString(), own: true, updatedAt: row.updatedAt };
+        return {
+          rate: row.rate.toString(),
+          buyRate: (row.buyRate ?? row.rate).toString(),
+          own: true,
+          updatedAt: row.updatedAt,
+        };
       });
     },
 

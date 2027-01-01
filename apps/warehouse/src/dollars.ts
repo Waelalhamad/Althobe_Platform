@@ -1,6 +1,8 @@
 // Paying in dollars (ADR-036): what the till shows. The server decides with the same rules
 // (backend/src/modules/retail/pos-money.ts); a difference is refused there, never sold.
 
+import type { PosSale } from './api';
+
 /** «144» → 144,000,000 millionths. */
 function micros(rate: string): bigint {
   const [whole = '0', fraction = ''] = rate.split('.');
@@ -49,10 +51,17 @@ export function dollarsDue(
 }
 
 /** Pounds still owed once `usd` cents are paid; below zero, the pounds to give back. */
-export function poundsOwed(due: bigint, dollars: bigint, usd: bigint, rate: string): bigint {
+export function poundsOwed(
+  due: bigint,
+  dollars: bigint,
+  usd: bigint,
+  rate: string,
+  /** ADR-048: what dollars over the bill are bought at. */
+  buyRate = rate,
+): bigint {
   // ADR-044: below zero, dollars were given back for pounds.
   if (usd <= 0n) return due + toPounds(-usd, rate);
-  if (usd >= dollars) return -(toPounds(usd - dollars, rate) / 1_000n) * 1_000n;
+  if (usd >= dollars) return -(toPounds(usd - dollars, buyRate) / 1_000n) * 1_000n;
   const rounded = ((toPounds(dollars - usd, rate) + 9_999n) / 10_000n) * 10_000n;
   const exact = due - toPounds(usd, rate);
   if (exact < 0n) return 0n;
@@ -64,6 +73,7 @@ export interface Bill {
   due: bigint;
   dollars: bigint;
   rate: string;
+  buyRate?: string;
   already?: bigint;
 }
 
@@ -90,7 +100,8 @@ export function settle(
   dollars: bigint,
 ): { left: { syp: bigint; usd: bigint } | null; back: { usd: bigint; syp: bigint }[] } {
   const paid = pounds + (bill.already ?? 0n);
-  const over = (usd: bigint) => paid - poundsOwed(bill.due, bill.dollars, usd, bill.rate);
+  const over = (usd: bigint) =>
+    paid - poundsOwed(bill.due, bill.dollars, usd, bill.rate, bill.buyRate);
   const syp = over(dollars);
   const needed = dollarsNeeded(bill, paid);
   if (syp < 0n) {
@@ -123,4 +134,32 @@ export function leftInDollars(due: bigint, dollars: bigint, pounds: bigint, usd:
 export function dollarTenders(dollars: bigint): bigint[] {
   const above = [1_000n, 5_000n, 10_000n].map((step) => (dollars / step + 1n) * step);
   return [...new Set(above)].sort((a, b) => (a < b ? -1 : 1));
+}
+
+/**
+ * ADR-048: each payment of a receipt in pounds, as the customer's paper says it, in minor units (below
+ * zero: money that went back). Dollars stand for what the pounds leave of the bill, so the paper adds up
+ * though 20 $ settle 2,900 ل.س; of several, each at the sale's rate and the largest takes the rest.
+ */
+export function inPounds(
+  sale: Pick<
+    PosSale,
+    'kind' | 'total' | 'onAccount' | 'pointsSyp' | 'change' | 'sypRate' | 'payments'
+  >,
+): { payment: PosSale['payments'][number]; syp: bigint }[] {
+  const size = (n: bigint) => (n < 0n ? -n : n);
+  const rows = sale.payments.map((payment) => {
+    if (payment.currency === 'SYP') return { payment, syp: BigInt(payment.amount) };
+    const base = BigInt(payment.base);
+    const syp = toPounds(size(base), sale.sypRate);
+    return { payment, syp: base < 0n ? -syp : syp };
+  });
+  const foreign = rows.filter((r) => r.payment.currency !== 'SYP');
+  if (foreign.length) {
+    const settled = BigInt(sale.total) - BigInt(sale.onAccount) - BigInt(sale.pointsSyp);
+    const paid = (sale.kind === 'SALE' ? settled : -settled) + BigInt(sale.change);
+    const most = foreign.reduce((a, b) => (size(b.syp) > size(a.syp) ? b : a));
+    most.syp += paid - rows.reduce((sum, r) => sum + r.syp, 0n);
+  }
+  return rows;
 }

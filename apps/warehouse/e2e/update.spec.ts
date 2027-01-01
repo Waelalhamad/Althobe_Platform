@@ -26,6 +26,7 @@ test('offers a new release without getting in the way', async ({ page }) => {
 
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '100' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '100', buyRate: null });
   const code = `UPD-${Date.now().toString(36).toUpperCase()}`;
   const [piece] = await productWithSizes(rq, code, `ثوب ${code}`, ['56']);
   await api(rq, 'POST', '/variants/prices', { variantIds: [piece!.id], retailSyp: '100000' });

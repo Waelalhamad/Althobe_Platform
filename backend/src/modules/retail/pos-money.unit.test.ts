@@ -60,6 +60,11 @@ describe('paying in dollars (ADR-036), at 144 ل.س to the dollar', () => {
     expect(owed(100)).toBe(-lira(7_200));
     expect(poundsOwed(lira(7_300), usd(49.3), usd(50), '144')).toBe(-lira(100)); // 100.80
   });
+  it('what is over is bought at the buying rate; the bill itself is not (ADR-048)', () => {
+    const at = (paid: number) => poundsOwed(lira(7_300), usd(50), usd(paid), '144', '140');
+    expect(at(100)).toBe(-lira(7_000));
+    expect([at(50), at(20), at(0), at(-10)]).toEqual([50, 20, 0, -10].map((paid) => owed(paid)));
+  });
   it('dollars given back for pounds cost what they are worth, never less (ADR-044)', () => {
     expect(owed(-10)).toBe(lira(7_300 + 1_440));
     expect(owed(-0.01)).toBe(lira(7_300) + 144n);

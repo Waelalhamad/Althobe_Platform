@@ -18,6 +18,8 @@ import {
   CURRENCY_SYMBOL,
   errorText,
   formatMoney,
+  fromMinorUnits,
+  fromUsdCents,
   toMinorUnits,
   toUsdCents,
   today,
@@ -25,7 +27,7 @@ import {
   voucherNumber,
 } from '../format';
 import { PAGES } from '../help';
-import { can, glAccountsQuery, meQuery, ratesQuery } from '../queries';
+import { can, glAccountsQuery, meQuery, ratesQuery, shopRateQuery } from '../queries';
 import { AccountSelect, useRefreshBooks } from './finance-parts';
 
 export type VoucherKind = 'RECEIPT' | 'PAYMENT' | 'TRANSFER' | 'EXCHANGE' | 'JOURNAL';
@@ -115,6 +117,23 @@ export function VoucherPage() {
   const box = byId.get(form.boxId);
   const from = byId.get(form.fromBoxId);
   const to = byId.get(form.toBoxId);
+  // ADR-048: pounds for dollars or dollars for pounds, at the shop's own rate, in one tap.
+  const { data: shop } = useQuery(shopRateQuery);
+  const byShopRate = (() => {
+    if (kind !== 'EXCHANGE' || !from || !to || !shop?.rate || !shop.buyRate) return null;
+    const given = toMinorUnits(form.amount, from.currency!);
+    if (!given || given === '0') return null;
+    const buying = from.currency === 'SYP' && to.currency === 'USD';
+    if (!buying && !(from.currency === 'USD' && to.currency === 'SYP')) return null;
+    const rate = buying ? shop.buyRate : shop.rate;
+    const taken = buying ? toUsdCents(given, 'SYP', rate) : fromUsdCents(given, 'SYP', rate);
+    return {
+      name: buying ? 'على سعر الشراء' : 'على سعر البيع',
+      rate,
+      amount: fromMinorUnits(taken, to.currency!),
+      shown: formatMoney(taken, to.currency!),
+    };
+  })();
 
   return (
     <>
@@ -257,6 +276,16 @@ export function VoucherPage() {
                   fallback={ownerRate(from.currency)}
                   onChange={(rate) => set({ rate })}
                 />
+              )}
+              {byShopRate && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="self-start"
+                  onClick={() => set({ toAmount: byShopRate.amount })}
+                >
+                  {byShopRate.name} {Number(byShopRate.rate)}: {byShopRate.shown}
+                </Button>
               )}
               {built.dealRate && (
                 <p className="text-ink-muted">

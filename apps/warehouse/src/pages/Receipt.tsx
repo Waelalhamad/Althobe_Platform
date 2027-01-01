@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { api, type PosSale } from '../api';
-import { CURRENCY_SYMBOL, errorText, formatMoney, payWayName, owedOn, wentBack } from '../format';
+import { inPounds } from '../dollars';
+import { errorText, formatMoney, payWayName, owedOn, wentBack } from '../format';
 import { captureElement, mmToDots, padToWidth, png, printWithAgent } from '../print';
 import { can, meQuery } from '../queries';
 import { SendInvoice } from './Invoice';
@@ -118,7 +119,11 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
       BigInt(sale.change) +
       BigInt(back.cash)
     : 0n;
-  const otherWays = sale.payments.filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP');
+  // ADR-048: the paper is in pounds, whatever it was paid in.
+  const payments = inPounds(sale);
+  const otherWays = payments.filter(
+    ({ payment: p }) => p.method === 'SHAM_CASH' || p.currency !== 'SYP',
+  );
   return (
     <div className="mx-auto w-[72mm] bg-white p-3 text-sm text-black shadow print:w-full print:shadow-none">
       <div className="text-center">
@@ -196,11 +201,11 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
         <>
           <Row label="قيمة الراجع" value={`- ${formatMoney(back.total, 'SYP')}`} />
           <hr className="my-2 border-dashed border-black" />
-          {otherWays.map((p) => (
+          {otherWays.map(({ payment: p, syp }) => (
             <Row
               key={`${p.method}-${p.currency}`}
               label={wentBack(p) ? `رجع ${payWayName(p)}` : `دفع ${payWayName(p)}`}
-              value={formatMoney(p.amount.replace('-', ''), p.currency)}
+              value={formatMoney(syp.toString().replace('-', ''), 'SYP')}
               strong
             />
           ))}
@@ -219,7 +224,7 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
       {!refund && !back && (
         <>
           <hr className="my-2 border-dashed border-black" />
-          {sale.payments.map((p) => (
+          {payments.map(({ payment: p, syp }) => (
             <Row
               key={`${p.method}-${p.currency}`}
               label={
@@ -227,9 +232,11 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
                   ? 'الباقي'
                   : p.method === 'SHAM_CASH'
                     ? 'شام كاش'
-                    : `مدفوع ${CURRENCY_SYMBOL[p.currency]}`
+                    : p.currency === 'USD'
+                      ? 'مدفوع (دولار)'
+                      : 'مدفوع'
               }
-              value={formatMoney(p.amount.replace('-', ''), p.currency)}
+              value={formatMoney(syp.toString().replace('-', ''), 'SYP')}
             />
           ))}
           {sale.onAccount !== '0' && (
@@ -241,16 +248,14 @@ export function Paper({ sale, storeName }: { sale: PosSale; storeName: string })
         </>
       )}
       {refund &&
-        sale.payments
-          .filter((p) => p.method === 'SHAM_CASH' || p.currency !== 'SYP')
-          .map((p) => (
-            <Row
-              key={`${p.method}-${p.currency}`}
-              label={`رجع ${payWayName(p)}`}
-              value={formatMoney(p.amount.replace('-', ''), p.currency)}
-              strong
-            />
-          ))}
+        otherWays.map(({ payment: p, syp }) => (
+          <Row
+            key={`${p.method}-${p.currency}`}
+            label={`رجع ${payWayName(p)}`}
+            value={formatMoney(syp.toString().replace('-', ''), 'SYP')}
+            strong
+          />
+        ))}
       {refund && sale.onAccount !== '0' && (
         <Row label={`رجع على حساب ${sale.party?.nameAr ?? ''}`} value={owedOn(sale)} />
       )}

@@ -14,6 +14,8 @@ interface PayProps {
   due: bigint;
   dollars: bigint;
   rate: string;
+  /** What dollars over the bill are bought at (ADR-048). */
+  buyRate: string;
   busy: boolean;
   error: string | null;
   onPay: (payments: Payment[]) => void;
@@ -47,6 +49,7 @@ export function DollarPay({
   due,
   dollars,
   rate,
+  buyRate,
   busy,
   error,
   onPay,
@@ -68,14 +71,14 @@ export function DollarPay({
     setGiveBack(null);
   };
 
-  const owed = poundsOwed(due, dollars, got, rate);
+  const owed = poundsOwed(due, dollars, got, rate, buyRate);
   // Given back in dollars: only what covers the bill stays in the drawer.
   const kept = ((dollars + 99n) / 100n) * 100n;
   const backInDollars = got - kept;
   const tooMuch = got - dollars > 100_000n;
   const choose = backInDollars > 0n && !tooMuch;
   const taken = choose && giveBack === 'USD' ? kept : got;
-  const rest = poundsOwed(due, dollars, taken, rate);
+  const rest = poundsOwed(due, dollars, taken, rate, buyRate);
   const ready = got > 0n && !tooMuch && (!choose || giveBack !== null);
 
   return (
@@ -128,8 +131,8 @@ export function DollarPay({
               <div className="grid gap-2">
                 <AmountButton on={giveBack === 'USD'} onClick={() => setGiveBack('USD')}>
                   {usd(backInDollars)}
-                  {poundsOwed(due, dollars, kept, rate) < 0n &&
-                    ` + ${syp(-poundsOwed(due, dollars, kept, rate))}`}
+                  {poundsOwed(due, dollars, kept, rate, buyRate) < 0n &&
+                    ` + ${syp(-poundsOwed(due, dollars, kept, rate, buyRate))}`}
                 </AmountButton>
                 <AmountButton on={giveBack === 'SYP'} onClick={() => setGiveBack('SYP')}>
                   {syp(-owed)}

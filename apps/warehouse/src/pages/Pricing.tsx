@@ -29,6 +29,7 @@ import { labelSizeOf, LabelSheets, loadSettings, sendLabels, type Size } from '.
 import { PhotoThumb } from '../photo';
 import { agentErrorText } from '../print-agent';
 import { can, meQuery, pricingQuery, shopRateQuery } from '../queries';
+import { ShopRateCard } from './ShopRateCard';
 import { useVariantFilters } from '../stock-filters';
 import { useNoResult } from '../usage';
 import { EditableAmount } from './catalogue-parts';
@@ -220,7 +221,7 @@ export function PricingPage() {
           </Card>
         )}
 
-        <ShopRateCard locationId={locationId} canSet={can(user, 'admin.rates.write')} />
+        <ShopRateCard locationId={locationId} />
 
         <Card className="mb-4 grid gap-3 md:grid-cols-2">
           <div className="flex flex-wrap gap-2 md:col-span-2">
@@ -358,82 +359,6 @@ export function PricingPage() {
         render={(l) => <PriceLabel row={l.row} size={size} />}
       />
     </>
-  );
-}
-
-// ─── The shop's rate ─────────────────────────────────────────────────────────────────────────
-
-function ShopRateCard({ locationId, canSet }: { locationId: string; canSet: boolean }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const { data: shop } = useQuery(shopRateQuery);
-  const [text, setText] = useState('');
-  const clean = normalizeDigits(text).replace(/[,\s]/g, '');
-  const valid = /^\d{1,12}(\.\d{1,6})?$/.test(clean) && Number(clean) > 0;
-  const { data: preview } = useQuery({
-    queryKey: ['pricing', 'preview', locationId, clean],
-    queryFn: async () => api.shopRatePreview(locationId, clean),
-    enabled: canSet && valid,
-  });
-  const save = useMutation({
-    mutationFn: async () => api.setShopRate(clean),
-    onSuccess: async (r) => {
-      setText('');
-      queryClient.setQueryData(shopRateQuery.queryKey, r);
-      await queryClient.invalidateQueries({ queryKey: ['pricing'] });
-      toast(`صرف المحل صار: 1 $ = ${Number(r.rate)} ل.س`);
-    },
-  });
-  return (
-    <Card className="mb-4 flex flex-wrap items-end gap-4">
-      <div className="min-w-56 flex-1">
-        <h2 className="font-bold">
-          صرف المحل:{' '}
-          {shop?.rate ? <span className="tabular">1 $ = {Number(shop.rate)} ل.س</span> : 'مو محدد'}
-        </h2>
-        <p className="text-sm text-ink-muted">
-          {shop?.own
-            ? 'أسعار المحل بتنحسب عليه، وما بيتغيّر لما يتغيّر صرف الحسابات.'
-            : 'لسا ماشي على صرف الحسابات: كل ما تغيّر، بتتغيّر أسعار المحل والستيكرات. ثبّته من هون.'}
-        </p>
-      </div>
-      {canSet && (
-        <>
-          <div className="w-40">
-            <Field label="صرف جديد (ل.س لكل 1 $)">
-              <Input
-                dir="ltr"
-                inputMode="decimal"
-                value={text}
-                placeholder={shop?.rate ? String(Number(shop.rate)) : '144'}
-                onChange={(e) => setText(e.target.value)}
-              />
-            </Field>
-          </div>
-          <ConfirmButton
-            disabled={!valid || Number(clean) >= 1000 || save.isPending}
-            onConfirm={() => save.mutate()}
-          >
-            احفظ الصرف
-          </ConfirmButton>
-          {valid && Number(clean) >= 1000 ? (
-            <p className="w-full text-sm text-warn">
-              هاد يبدو سعر الليرة القديمة. بالليرة الجديدة: حوالي {Math.round(Number(clean) / 100)}.
-            </p>
-          ) : (
-            valid &&
-            preview && (
-              <p className="w-full text-sm font-semibold">
-                {preview.products
-                  ? `رح يتغيّر سعر ${preview.products} منتج، وبدهن ${preview.pieces} ستيكر جديد.`
-                  : 'ما بيتغيّر ولا سعر، وما في ستيكرات بدها تغيير.'}
-              </p>
-            )
-          )}
-        </>
-      )}
-      {save.error && <Alert>{errorText(save.error)}</Alert>}
-    </Card>
   );
 }
 

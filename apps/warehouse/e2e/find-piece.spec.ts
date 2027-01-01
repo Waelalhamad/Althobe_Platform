@@ -140,6 +140,7 @@ test('a cashier finds a thobe without its barcode, takes back a wrong one, and s
   // ── Two fabrics × two colours × two fronts × three sizes, one of each at the store ───────────
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '100' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '100', buyRate: null });
   const store = (await api<{ id: string; code: string }[]>(rq, 'GET', '/locations')).find(
     (l) => l.code === 'STORE',
   )!;

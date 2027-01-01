@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { dollarsNeeded, poundsOwed, settle } from '../src/dollars';
+import { dollarsNeeded, inPounds, poundsOwed, settle } from '../src/dollars';
 import { api, productWithSizes, test } from './setup';
 
 // ADR-044: one bill paid in dollars, pounds and Sham Cash together, the rest given back in either
@@ -45,6 +45,50 @@ test('what is left, and what goes back, in either money', () => {
   }
 });
 
+test('dollars over the bill are bought at the buying rate, and the paper adds up in pounds', () => {
+  const bill = { due: lira(7_300), dollars: usd(50), rate: '144', buyRate: '140' };
+  expect(settle(bill, 0n, 0n).left).toEqual({ syp: lira(7_300), usd: usd(50) });
+  expect(settle(bill, 0n, usd(100)).back).toEqual([
+    { usd: 0n, syp: lira(7_000) },
+    { usd: usd(50), syp: 0n },
+  ]);
+  // ADR-048: what each receipt says for what was paid.
+  const paper = (
+    total: number,
+    paid: ['CASH' | 'SHAM_CASH', 'SYP' | 'USD', number][],
+    over: { kind?: 'SALE' | 'REFUND'; change?: number; onAccount?: number } = {},
+  ) =>
+    inPounds({
+      kind: over.kind ?? 'SALE',
+      total: lira(total).toString(),
+      onAccount: lira(over.onAccount ?? 0).toString(),
+      pointsSyp: '0',
+      change: lira(over.change ?? 0).toString(),
+      sypRate: '144',
+      payments: paid.map(([method, currency, n]) => {
+        const amount = (n * 100).toString();
+        return { method, currency, amount, rate: '1', base: currency === 'USD' ? amount : '0' };
+      }),
+    }).map((r) => Number(r.syp) / 100);
+  expect(paper(2_900, [['CASH', 'USD', 20]])).toEqual([2_900]);
+  expect(paper(7_300, [['CASH', 'USD', 100]], { change: 7_000 })).toEqual([14_300]);
+  expect(
+    paper(7_300, [
+      ['CASH', 'USD', 10],
+      ['SHAM_CASH', 'SYP', 1_000],
+      ['CASH', 'SYP', 4_800],
+    ]),
+  ).toEqual([1_500, 1_000, 4_800]);
+  expect(
+    paper(4_400, [
+      ['SHAM_CASH', 'USD', 40],
+      ['CASH', 'USD', -10],
+    ]),
+  ).toEqual([5_840, -1_440]);
+  expect(paper(4_400, [['CASH', 'USD', 10]], { onAccount: 2_933 })).toEqual([1_467]);
+  expect(paper(2_900, [['CASH', 'USD', -20]], { kind: 'REFUND' })).toEqual([-2_900]);
+});
+
 test('dollars, pounds and Sham Cash on one bill, and the change in either money', async ({
   page,
 }) => {
@@ -62,6 +106,7 @@ test('dollars, pounds and Sham Cash on one bill, and the change in either money'
 
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '144' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '144', buyRate: null });
   await api(rq, 'PUT', '/retail/wallet', {
     address: '0123456789abcdef'.repeat(2),
     ownerName: 'محل التجربة',
@@ -222,4 +267,33 @@ test('dollars, pounds and Sham Cash on one bill, and the change in either money'
   await expect(page.getByText('إيصال استبدال')).toBeVisible();
   await expect(page.getByText('دفع كاش دولار')).toBeVisible();
   await page.screenshot({ path: '/tmp/mix-exchange-paper.png', fullPage: true });
+  await expect(page.getByText('دفع كاش دولار').locator('..')).toContainText('1,500 ل.س');
+
+  // ── The owner sets what dollars are taken at; 50 $ for 20 $ then give 4,200 ل.س back (ADR-048) ─
+  await page.goto('/settings');
+  await page.getByRole('link', { name: /سعر الدولار/ }).click();
+  await page.getByLabel(/^بيع/).fill('144');
+  await page.getByLabel(/^شراء/).fill('150');
+  await expect(page.getByText('الشراء لازم يكون متل البيع أو أقل.')).toBeVisible();
+  const keep = page.getByRole('button', { name: /احفظ السعر|اضغط مرة أخرى/ });
+  await expect(keep).toBeDisabled();
+  await page.getByLabel(/^شراء/).fill('140');
+  await page.screenshot({ path: '/tmp/rates.png', fullPage: true });
+  await keep.click();
+  await keep.click();
+  await expect(page.getByText('انحفظ سعر الدولار: بيع 144، شراء 140')).toBeVisible();
+  await page.goto('/pos');
+  await expect(scanner).toBeFocused();
+  await scan(small!);
+  await page.getByRole('button', { name: '💵 دولار' }).click();
+  await dollars.getByRole('button', { name: '50 $', exact: true }).click();
+  await dollars.getByRole('button', { name: '4,200 ل.س', exact: true }).click();
+  await dollars.getByRole('button', { name: /تم الدفع/ }).click();
+  await expect(done.getByText('رجّعله 4,200 ل.س')).toBeVisible();
+  const bought = await last(small!);
+  expect([bought.total, bought.change]).toEqual(['290000', '420000']);
+  await page.goto(`/pos/receipts/${bought.id}`);
+  await expect(page.getByText('مدفوع (دولار)').locator('..')).toContainText('7,100 ل.س');
+  await page.screenshot({ path: '/tmp/paper-syp.png' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '144', buyRate: null });
 });

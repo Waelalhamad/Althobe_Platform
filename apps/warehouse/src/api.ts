@@ -136,7 +136,10 @@ export interface JobApplication {
 
 /** ADR-028. */
 export interface ShopRate {
+  /** بيع. */
   rate: string | null;
+  /** شراء (ADR-048): what a customer's dollars are taken at. */
+  buyRate: string | null;
   own: boolean;
   updatedAt: string | null;
 }
@@ -1541,7 +1544,8 @@ export const api = {
     request<Rate>('PUT', '/rates', { currency, rate, officialRate }),
   /** The rate the store prices at (ADR-028); `own` false: it follows the books' rate. */
   shopRate: async () => get<ShopRate>('/rates/shop'),
-  setShopRate: async (rate: string) => request<ShopRate>('PUT', '/rates/shop', { rate }),
+  setShopRate: async (rate: string, buyRate: string | null) =>
+    request<ShopRate>('PUT', '/rates/shop', { rate, buyRate }),
   /** Every size in stock at a store: what it charges, and whether it needs a price label. */
   pricing: async (locationId: string) => get<PricingRow[]>(`/pricing?locationId=${locationId}`),
   shopRatePreview: async (locationId: string, rate: string) =>

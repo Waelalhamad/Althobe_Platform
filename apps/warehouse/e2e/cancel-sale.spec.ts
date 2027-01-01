@@ -26,6 +26,7 @@ test('cancel a mistake, put another right, and keep returns apart', async ({ pag
   // ── One piece of each size at the store: 20 $ = 2,900 and 30 $ = 4,400 ل.س ───────────────────
   const rq = page.request;
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '144' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '144', buyRate: null });
   const locations = await api<{ id: string; code: string }[]>(rq, 'GET', '/locations');
   const wh1 = locations.find((l) => l.code === 'WH1')!;
   const store = locations.find((l) => l.code === 'STORE')!;

@@ -82,6 +82,7 @@ test('settings, test pages, a waybill and labels go to the agent', async ({ page
 
   // ── A sale at the till: its receipt on the XP-T80Q, with no dialog ─────────────────────────
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '122' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '122', buyRate: null });
   await api(rq, 'POST', '/variants/prices', { variantIds: [pieces[0]!.id], retailSyp: '122000' });
   await page.addInitScript(() => {
     (window as unknown as { dialogs: number }).dialogs = 0;

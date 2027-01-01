@@ -1777,7 +1777,10 @@ model ProductShelf {
  */
 model ShopRate {
   id          Int      @id @default(1)
+  // What the shop prices and gives dollars at (بيع).
   rate        Decimal  @db.Decimal(18, 6)
+  // What it takes them at (شراء), ADR-048; null: the same.
+  buyRate     Decimal? @map("buy_rate") @db.Decimal(18, 6)
   updatedById String   @map("updated_by") @db.Uuid
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

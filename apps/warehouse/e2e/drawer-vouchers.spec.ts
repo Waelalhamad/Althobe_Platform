@@ -34,6 +34,7 @@ test('vouchers and a wallet withdrawal are counted, and the drawer closes on its
     return ((await res.json()) as { data: T }).data;
   };
   await api(rq, 'PUT', '/rates', { currency: 'SYP', rate: '144' });
+  await api(rq, 'PUT', '/rates/shop', { rate: '144', buyRate: null });
   await api(rq, 'PUT', '/retail/wallet', {
     address: '0123456789abcdef'.repeat(2),
     ownerName: 'محل التجربة',
