@@ -417,6 +417,18 @@ export interface Wallet {
   isActive: boolean;
 }
 
+/** What money is taken out of the drawer for (ADR-047). */
+export type DrawerExpenseKind =
+  | 'ELECTRICITY'
+  | 'HOSPITALITY'
+  | 'TRANSPORT'
+  | 'MAINTENANCE'
+  | 'INTERNET'
+  | 'RENT'
+  | 'MARKETING'
+  | 'OTHER'
+  | 'OWNER';
+
 export interface ShiftCash {
   currency: DrawerCurrency;
   opening: string;
@@ -457,6 +469,7 @@ export interface Shift {
     voucherNo: number;
     memo: string | null;
     payroll: boolean;
+    by: string;
     currency: DrawerCurrency;
     amount: string;
   }[];
@@ -2003,6 +2016,15 @@ export const api = {
   /** ADR-034: `note` says why, when the opening differs from the last count. */
   openShift: async (locationId: string, opening: CashCount, note?: string) =>
     post<Shift>('/retail/shifts', { locationId, opening, ...(note ? { note } : {}) }),
+  /** «مصروف من الدرج» (ADR-047). */
+  drawerExpense: async (
+    id: string,
+    input: { kind: DrawerExpenseKind; currency: 'SYP' | 'USD'; amount: string; reason: string },
+    idempotencyKey: string,
+  ) =>
+    request<Shift>('POST', `/retail/shifts/${id}/expense`, input, {
+      'idempotency-key': idempotencyKey,
+    }),
   /** «سحبت للدرج» (ADR-045): out of the Sham Cash wallet, into the drawer. */
   withdrawWallet: async (
     id: string,

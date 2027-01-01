@@ -192,6 +192,24 @@ export const withdrawalSchema = z.object({
   note: z.string().trim().max(200).optional(),
 });
 
+/** «مصروف من الدرج» (ADR-047): never without what it was for. */
+export const drawerExpenseSchema = z.object({
+  kind: z.enum([
+    'ELECTRICITY',
+    'HOSPITALITY',
+    'TRANSPORT',
+    'MAINTENANCE',
+    'INTERNET',
+    'RENT',
+    'MARKETING',
+    'OTHER',
+    'OWNER',
+  ]),
+  currency: z.enum(['SYP', 'USD']),
+  amount: minorAmountSchema.refine((v) => v > 0n, 'Amount must be greater than zero'),
+  reason: why,
+});
+
 /** استبدال (ADR-032): pieces come back and others leave, in one step. */
 export const exchangeSchema = z
   .object({

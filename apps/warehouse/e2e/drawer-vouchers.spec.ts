@@ -123,8 +123,30 @@ test('vouchers and a wallet withdrawal are counted, and the drawer closes on its
     90_000n,
   );
 
+  // ── 695 ل.س out of the drawer for coffee, from the till, with why (ADR-047) ──────────────────
+  await page.goto('/pos');
+  await page.getByRole('button', { name: /المزيد/ }).click();
+  await page.getByRole('button', { name: /مصروف من الدرج/ }).click();
+  const expense = page.getByRole('dialog', { name: '💸 مصروف من الدرج' });
+  const spend = expense.getByRole('button', { name: /سجّل المصروف|اضغط مرة أخرى/ });
+  await expense.getByLabel(/كم طلع من الدرج/).fill('7696');
+  await expect(expense.getByText(/المفروض بالدرج 7,695 ل.س بس/)).toBeVisible();
+  await expense.getByLabel(/كم طلع من الدرج/).fill('695');
+  await expense.getByRole('button', { name: /ضيافة/ }).click();
+  await expect(spend).toBeDisabled(); // not without a reason
+  await expense.getByLabel('السبب (إجباري)').fill('قهوة للزباين');
+  await expect(expense.getByText('المفروض يضل بالدرج: 7,000 ل.س')).toBeVisible();
+  await page.screenshot({ path: '/tmp/expense.png' });
+  await spend.click();
+  await spend.click();
+  await expect(expense).toBeHidden();
+  await expect(page.getByLabel('الباركود')).toBeFocused();
+  await page.goto(`/pos/shifts/${shift.id}`);
+  await page.getByText(/السندات والتصريفات يلي انحسبت بالدرج \(3\)/).click();
+  await expect(page.getByText('مصروف من الدرج (الضيافة والنظافة) — قهوة للزباين')).toBeVisible();
+
   // ── The count as it is: it matches, and no reason is asked for ───────────────────────────────
-  await page.getByLabel('المعدود — ليرة سورية').fill('7695');
+  await page.getByLabel('المعدود — ليرة سورية').fill('7000');
   await page.getByLabel('المعدود — دولار').fill('50');
   await expect(page.getByText('✓ مطابق')).toHaveCount(2);
   const close = page.getByRole('button', { name: /^إغلاق الوردية$|اضغط مرة أخرى/ });
@@ -137,12 +159,12 @@ test('vouchers and a wallet withdrawal are counted, and the drawer closes on its
     kind: 'PAYMENT',
     boxId: of('110101'),
     counterAccountId: of('5203'),
-    amount: '69500',
+    amount: '50000',
     memo: 'كهرباء',
   });
   await page.goto('/pos');
-  await expect(page.getByText(/آخر معدود 7,695 ل.س، طلع 695 ل.س/)).toBeVisible();
-  await expect(page.getByLabel('ليرة سورية (ل.س)')).toHaveValue('7000');
+  await expect(page.getByText(/آخر معدود 7,000 ل.س، طلع 500 ل.س/)).toBeVisible();
+  await expect(page.getByLabel('ليرة سورية (ل.س)')).toHaveValue('6500');
   await page.screenshot({ path: '/tmp/open-moved.png' });
   await page.getByRole('button', { name: 'ابدأ البيع' }).click();
   await expect(page.getByLabel('الباركود')).toBeVisible();

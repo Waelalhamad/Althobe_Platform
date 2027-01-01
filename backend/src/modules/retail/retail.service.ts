@@ -62,6 +62,7 @@ import {
   ShiftNotOpenError,
   WalletOffError,
   WalletShortError,
+  DrawerShortError,
   SaleNotCancellableError,
 } from './retail.errors.js';
 import {
@@ -76,6 +77,7 @@ import {
   shiftsQuerySchema,
   walletSchema,
   withdrawalSchema,
+  drawerExpenseSchema,
   type ExchangeInput,
   type RefundInput,
   type SaleInput,
@@ -136,6 +138,8 @@ export interface ShiftView {
     /** Why; never for salaries and advances, which the till has no business reading. */
     memo: string | null;
     payroll: boolean;
+    /** Who wrote it. */
+    by: string;
     currency: DrawerCurrency;
     amount: bigint;
   }[];
@@ -490,6 +494,7 @@ export function createRetailService(db: Db, deps: RetailDeps) {
           voucherNo: m.voucherNo,
           memo: payroll ? null : m.memo,
           payroll,
+          by: m.createdBy,
           currency: m.currency,
           amount: m.amount,
         };
@@ -1956,6 +1961,45 @@ export function createRetailService(db: Db, deps: RetailDeps) {
               entityType: 'journal_entry',
               entityId: entryId,
               after: { shiftId, currency: data.currency, amount: data.amount, fee: data.fee },
+            });
+            return shiftView(tx, shiftId);
+          },
+        ),
+      );
+    },
+
+    /**
+     * «مصروف من الدرج» (ADR-047): money taken out of the open shift's drawer, on what and why. A
+     * cashier records what they pay for the shop; what the owner takes is a manager's to record.
+     */
+    async drawerExpense(shiftId: string, input: unknown, ctx: WriteContext): Promise<ShiftView> {
+      assertPermission(ctx, PERMISSIONS.retail.sell);
+      const data = parse(drawerExpenseSchema, input);
+      if (data.kind === 'OWNER') assertPermission(ctx, PERMISSIONS.retail.manage);
+      return inTransaction(db, async (tx) =>
+        withIdempotency(
+          tx,
+          {
+            key: ctx.idempotencyKey,
+            operation: 'retail.drawer.expense',
+            request: { shiftId, ...data },
+          },
+          async () => {
+            // The shift's lock: two at once are checked one after the other.
+            await openShiftOf(tx, shiftId);
+            const before = await shiftView(tx, shiftId);
+            const left = before.cash.find((c) => c.currency === data.currency)!.expected;
+            if (data.amount > left) throw new DrawerShortError(data.currency, left, data.amount);
+            const entryId = await deps.accounting.postDrawerExpense(tx, {
+              ...data,
+              createdById: ctx.userId,
+            });
+            await writeAudit(tx, {
+              actorId: ctx.userId,
+              action: 'retail.drawer.expense',
+              entityType: 'journal_entry',
+              entityId: entryId,
+              after: { shiftId, ...data },
             });
             return shiftView(tx, shiftId);
           },

@@ -931,6 +931,11 @@ export async function registerRoutes(api: FastifyInstance, deps: RouteDeps) {
       data: await pos.closeShift(request.params.id, request.body, actorOf(request)),
     }));
 
+    // ADR-047: { kind, currency, amount, reason } out of the drawer. Requires Idempotency-Key.
+    priv.post('/retail/shifts/:id/expense', async (request: Id) => ({
+      data: await pos.drawerExpense(request.params.id, request.body, writeContextOf(request)),
+    }));
+
     // ADR-045: { currency, amount, fee?, note? } out of the wallet, into the drawer. Requires
     // Idempotency-Key.
     priv.post('/retail/shifts/:id/withdraw-wallet', async (request: Id) => ({

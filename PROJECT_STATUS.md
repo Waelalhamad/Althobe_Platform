@@ -61,6 +61,9 @@ holds, priced in dollars one by one or many at once (one price, or cost + a perc
 own rate, apart from the books'; and a price label, the barcode label's size, for every piece whose
 label is missing or shows another price.
 
+**Expenses from the drawer (2027-01-01, ADR-047):** «مصروف من الدرج» at the till: how much, on what and why, straight into
+the books and the shift.
+
 **The owner's warnings (2027-01-01, ADR-046):** what needs the owner opens over the first page of the day, never over the
 till; counted in the header, listed on «اليوم», and answered in place.
 

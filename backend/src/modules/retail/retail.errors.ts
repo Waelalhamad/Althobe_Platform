@@ -137,6 +137,13 @@ export class WalletOffError extends DomainError {
   }
 }
 
+/** ADR-047: more than the drawer should hold: a wrong number, or money in that was never recorded. */
+export class DrawerShortError extends DomainError {
+  constructor(currency: string, left: bigint, wanted: bigint) {
+    super('DRAWER_SHORT', 'The drawer does not hold that much', { currency, left, wanted });
+  }
+}
+
 /** ADR-045: more than the wallet holds; whatever else is in it was never recorded. */
 export class WalletShortError extends DomainError {
   constructor(currency: string, left: bigint, wanted: bigint) {

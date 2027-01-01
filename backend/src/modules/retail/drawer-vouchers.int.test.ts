@@ -224,3 +224,69 @@ describe('«سحبت للدرج»', () => {
     await expect(withdraw({ amount: 100n })).rejects.toMatchObject({ code: 'SHIFT_NOT_OPEN' });
   });
 });
+
+describe('«مصروف من الدرج» (ADR-047)', () => {
+  const spend = async (body: object, ctx = write(as('store_staff'))) =>
+    pos.drawerExpense(
+      shiftId,
+      { kind: 'ELECTRICITY', currency: 'SYP', amount: 50_000n, reason: 'فاتورة المولدة', ...body },
+      ctx,
+    );
+  const closing = async (code: string) =>
+    (await books.trialBalance({}, w.owner)).rows.find((r) => r.account.code === code)?.closing ??
+    0n;
+
+  it('leaves the drawer and is an expense in the books, with why and by whom, once', async () => {
+    await sell('CASH');
+    const ctx = write(as('store_staff'));
+    await spend({}, ctx);
+    const view = await spend({}, ctx); // the same press again
+    expect(view.cash.find((c) => c.currency === 'SYP')).toMatchObject({
+      moved: -50_000n,
+      expected: 240_000n,
+    });
+    expect(view.moves).toHaveLength(1);
+    expect(view.moves[0]).toMatchObject({
+      voucherType: 'PAYMENT',
+      memo: 'مصروف من الدرج (الكهرباء والمولدة) — فاتورة المولدة',
+      amount: -50_000n,
+    });
+    expect(view.moves[0]!.by).not.toBe('');
+    expect(await closing('5203')).toBe(347n); // 500.00 ل.س at 144
+    await pos.closeShift(shiftId, { counted: { SYP: 240_000n } }, w.owner);
+    expect(await box('110101')).toBe(240_000n);
+    expect((await books.checkBooks(w.owner)).ok).toBe(true);
+  });
+
+  it('never without a reason, nor more than the drawer holds, even twice at once', async () => {
+    await sell('CASH');
+    await expect(spend({ reason: '  ' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(spend({ amount: 290_100n })).rejects.toMatchObject({ code: 'DRAWER_SHORT' });
+    await expect(spend({ currency: 'USD', amount: 100n })).rejects.toMatchObject({
+      code: 'DRAWER_SHORT',
+    });
+    const both = await Promise.allSettled([
+      spend({ amount: 200_000n }),
+      spend({ amount: 200_000n }),
+    ]);
+    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await expected()).toMatchObject({ SYP: 90_000n });
+  });
+
+  it('what the owner takes is no expense, and not a cashier’s; a mistake is reversed', async () => {
+    await sell('CASH');
+    await expect(spend({ kind: 'OWNER', reason: 'للبيت' })).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+    await expect(spend({}, write(as('accountant')))).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    });
+    const view = await spend({ kind: 'OWNER', reason: 'للبيت' }, write(w.owner));
+    expect(await closing('3201')).toBe(347n);
+    expect(view.moves[0]!.memo).toBe('سحب المالك من الدرج — للبيت');
+    await books.reverseEntry(view.moves[0]!.entryId, {}, write(w.owner));
+    expect(await expected()).toMatchObject({ SYP: 290_000n });
+    await pos.closeShift(shiftId, { counted: { SYP: 290_000n } }, w.owner);
+    await expect(spend({})).rejects.toMatchObject({ code: 'SHIFT_NOT_OPEN' });
+  });
+});

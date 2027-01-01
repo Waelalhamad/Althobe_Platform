@@ -79,6 +79,7 @@ import { NewMemberForm } from './Members';
 import { MissingAnswers, MissingPieceDialog } from './MissingPieces';
 import { DollarPay, ShamCashPay, Sheet, WalletQr } from './PayWays';
 import { MixedPay, startWith } from './MixedPay';
+import { DrawerExpense } from './DrawerExpense';
 import { CollectDebt, WalletWarning } from './CollectDebt';
 import { priced, RaisePrice, type OwnPrice } from './RaisePrice';
 import { paidText } from './LastReceipts';
@@ -408,6 +409,9 @@ function Register({
   const [choosingMember, setChoosingMember] = useState(false);
   const [calculating, setCalculating] = useState(false);
   // قبض دين بشام كاش (ADR-042): open, and from whom once chosen.
+  // «مصروف من الدرج» (ADR-047).
+  const [spending, setSpending] = useState(false);
+  const { data: drawer } = useQuery({ ...currentShiftQuery(store.id), enabled: spending });
   const [collecting, setCollecting] = useState<{ party: Party | null } | null>(null);
   const { data: loyalty } = useQuery(loyaltySettingsQuery);
   const manager = can(user, 'retail.manage');
@@ -750,7 +754,7 @@ function Register({
   // Keys for a PC: F2 search, F4 pays, Esc goes back. Enter never pays: every scan ends with one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (done || paying || raising) return; // The message or the payment has the keys.
+      if (done || paying || raising || spending) return; // The message or the payment has the keys.
       if (e.key === 'F2') {
         e.preventDefault();
         setFinding(START);
@@ -1001,6 +1005,9 @@ function Register({
                     📱 زبون عم يسدد دينه بشام كاش
                   </Button>
                 )}
+                <Button variant="secondary" onClick={() => setSpending(true)}>
+                  💸 مصروف من الدرج — سحب مصاري
+                </Button>
                 <Button variant="secondary" onClick={() => setMissing({})}>
                   ❓ قطعة مش موجودة بالسيستم
                 </Button>
@@ -1132,6 +1139,16 @@ function Register({
           }}
           onClose={() => {
             setRaising(false);
+            focusScan();
+          }}
+        />
+      )}
+
+      {spending && drawer && (
+        <DrawerExpense
+          shift={drawer}
+          onClose={() => {
+            setSpending(false);
             focusScan();
           }}
         />

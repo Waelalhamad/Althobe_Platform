@@ -123,11 +123,28 @@ export interface DrawerMovement {
   /** PAYROLL_PAYMENT, EMPLOYEE_ADVANCE, PARTY_ENTRY…; null for a voucher made by hand. */
   sourceType: string | null;
   memo: string | null;
-  createdById: string;
+  createdBy: string;
   currency: 'SYP' | 'USD' | 'TRY';
   /** Minor units; below zero: it left the drawer. */
   amount: bigint;
 }
+
+/**
+ * What money is taken out of the drawer for at the till (ADR-047), and the account of each. Salaries,
+ * advances and suppliers are not among them: those are paid on their own pages, which know who.
+ */
+const EXPENSE_ACCOUNT = {
+  ELECTRICITY: '5203',
+  HOSPITALITY: '5209',
+  TRANSPORT: '5204',
+  MAINTENANCE: '5207',
+  INTERNET: '5206',
+  RENT: '5201',
+  MARKETING: '5210',
+  OTHER: '5299',
+  OWNER: '3201',
+} as const;
+export type DrawerExpenseKind = keyof typeof EXPENSE_ACCOUNT;
 
 /** The entries of a shift itself: its takings, and its count put right. */
 const SHIFT_SOURCES = ['POS_SHIFT', 'POS_SHIFT_CORRECTION'];
@@ -532,7 +549,7 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
             OR: [{ sourceType: null }, { sourceType: { notIn: SHIFT_SOURCES } }],
           },
         },
-        include: { entry: true },
+        include: { entry: { include: { createdBy: { select: { nameAr: true } } } } },
         orderBy: [{ entry: { createdAt: 'asc' } }, { lineNo: 'asc' }],
       });
       return rows.map((l) => ({
@@ -543,7 +560,7 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
         voucherNo: l.entry.voucherNo,
         sourceType: l.entry.sourceType,
         memo: l.entry.memo,
-        createdById: l.entry.createdById,
+        createdBy: l.entry.createdBy.nameAr,
         currency: l.currency as DrawerMovement['currency'],
         amount: l.amountCurrency,
       }));
@@ -669,6 +686,40 @@ export function createAccountingService(db: Db, deps: AccountingDeps) {
           memo: w.memo,
           createdById: w.createdById,
           lines: [lineAtBase(wallet, w.currency, -(w.amount + w.fee), -base, { branch }), ...into],
+        },
+      ]);
+      return id!;
+    },
+
+    /**
+     * Trusted call for retail (ADR-047): money taken out of the store drawer, on what, and why. A payment
+     * voucher like one made by hand, so the books show it and reverse it like one.
+     */
+    async postDrawerExpense(
+      tx: Tx,
+      e: {
+        kind: DrawerExpenseKind;
+        currency: 'SYP' | 'USD';
+        amount: bigint;
+        reason: string;
+        createdById: string;
+      },
+    ): Promise<string> {
+      const branch: Branch = 'SY';
+      const box = await accountByRole(tx, `STORE_CASH_${e.currency}`);
+      const row = await tx.glAccount.findUnique({ where: { code: EXPENSE_ACCOUNT[e.kind] } });
+      if (!row) throw new NotFoundError('account', EXPENSE_ACCOUNT[e.kind]);
+      const account = await usableAccount(tx, row.id, 'counter');
+      const rate = await rateFor(e.currency, undefined);
+      const out = line(box, e.currency, -e.amount, rate, { branch });
+      if (out.amountBase === 0n) throw new AmountTooSmallError();
+      const [id] = await postEntries(tx, [
+        {
+          voucherType: 'PAYMENT',
+          entryDate: businessDate(new Date()),
+          memo: `${e.kind === 'OWNER' ? 'سحب المالك من الدرج' : `مصروف من الدرج (${account.nameAr})`} — ${e.reason}`,
+          createdById: e.createdById,
+          lines: [out, opposite(account.id, out)],
         },
       ]);
       return id!;

@@ -24,6 +24,7 @@ import {
 import { PAGES } from '../help';
 import { useTill } from '../offline';
 import { can, meQuery, ratesQuery } from '../queries';
+import { DrawerExpense } from './DrawerExpense';
 import { WalletCard } from './WalletCard';
 import { CashInputs, DRAWER, EMPTY_COUNTS, parseCounts, useStore } from './Pos';
 
@@ -118,6 +119,7 @@ export function PosShiftsPage() {
 /** One shift: its drawer per currency, its receipts, and closing it. */
 export function PosShiftPage() {
   const { shiftId } = useParams({ from: '/app/pos/shifts/$shiftId' });
+  const [spending, setSpending] = useState(false);
   const { data: user } = useQuery(meQuery);
   const { data: shift, error } = useQuery({
     queryKey: ['pos', 'shift', shiftId],
@@ -160,6 +162,14 @@ export function PosShiftPage() {
       </p>
 
       <Drawer shift={shift} />
+      {shift.status === 'OPEN' && can(user, 'retail.sell') && (
+        <div className="mb-4 print:hidden">
+          <Button variant="secondary" size="lg" onClick={() => setSpending(true)}>
+            💸 مصروف من الدرج
+          </Button>
+        </div>
+      )}
+      {spending && <DrawerExpense shift={shift} onClose={() => setSpending(false)} />}
       <Moves shift={shift} canOpen={can(user, 'accounting.view')} />
       <WalletCard shift={shift} />
       {shift.openingNote && (
@@ -362,7 +372,10 @@ function Moves({ shift, canOpen }: { shift: Shift; canOpen: boolean }) {
                 ) : (
                   <span className="font-medium">{name}</span>
                 )}
-                <span className="flex-1">{m.payroll ? 'رواتب وسلف' : m.memo}</span>
+                <span className="flex-1">
+                  {m.payroll ? 'رواتب وسلف' : m.memo}{' '}
+                  <span className="text-sm text-ink-muted">· {m.by}</span>
+                </span>
                 <span className="tabular flex gap-3 font-bold">
                   {lines.map((l, i) => (
                     <Signed key={i} amount={l.amount} currency={l.currency} />
